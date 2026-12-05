@@ -1,0 +1,547 @@
+/*
+ * The valley, drawn.
+ *
+ * Two layers, because they answer different questions and change at different rates.
+ *
+ * The ground is a 220 x 150 field of elevation and fuel, which is far coarser than any
+ * screen. It is painted into an image at its own resolution and scaled up with the
+ * browser's bilinear filter, so the relief reads as a continuous slope rather than as a
+ * grid of tiles -- which is the difference between a map and a mosaic, and the whole
+ * reason the ground is not drawn as rectangles at device resolution. Fuel colour is
+ * interpolated the same way, so a boundary between heath and forest is a soft transition,
+ * as it is on the ground.
+ *
+ * Everything that moves is drawn crisp on top of it at full device resolution: the fire,
+ * the smoke, the houses, the brush cursor. A visitor cutting a line has to see the edge
+ * of the line they cut, not a blur where a cell used to be.
+ */
+
+import { CELL, FUEL, SUN, normalOf } from './world.js';
+import { BURNING, BURNT } from './fire.js';
+
+/** Per-fuel colour, and the tints that make the same fuel read differently on a cold
+ *  south face and a hot north one. These are the colours of the country in February, not
+ *  of a palette: cured grass gold, heath grey-green, dry forest dark, rock pale, and burnt
+ *  ground the near-black of ash. */
+const FUEL_COLOUR = [
+  [126, 118, 106], // barren: pale rock and scree
+  [188, 162, 88], // grass: cured gold
+  [114, 120, 84], // heath: grey-green
+  [42, 68, 47], // forest: dark, and dense enough to look it
+];
+
+// Water reads as a dark ribbon at this scale, not as a blue line: a bright blue one over
+// gold grass is the loudest thing on the map and it is one cell wide.
+const WATER = [30, 50, 62];
+const CUT_COLOUR = [154, 126, 92];
+// Ash, not charcoal. Ground that has burnt is pale grey with a dark crust in places, and
+// painting it near-black turns the map into a silhouette of where the fire has been.
+const BURNT_COLOUR = [52, 45, 40];
+// A green flush where the creek keeps the grass alive into February.
+const GREEN_FLUSH = [146, 168, 98];
+
+const SMOKE_LIMIT = 220;
+/** Burning cells per puff of smoke. Ten is tuned so a storm front of a few hundred
+ *  alight cells fills the budget and a smouldering corner still shows a thread. */
+const PUFF_PER_CELLS = 10;
+/** A puff's life in simulated seconds, and how wide it has spread by the end of it.
+ *
+ *  Two to three minutes, which at the afternoon wind streams the column one-and-a-half to
+ *  two kilometres downwind -- about a third of the map. Real smoke crosses the whole
+ *  valley in minutes and leaves nothing to look at; this is the near field of the plume,
+ *  the part that tells you where the fire is and which way it is going, and it is the part
+ *  a map at this scale can actually show. */
+const PUFF_LIFE = [95, 175];
+const PUFF_SPREAD = 9;
+/** A puff's own opacity: it fades in over the first sixth of its life and thins away
+ *  linearly after that. Kept high on purpose -- a column you cannot see is not the tell
+ *  this exists to be, and the sprite already carries the soft edge. */
+const PUFF_PEAK = 0.55;
+
+/** How much steeper the light falls across the ground than the ground really is.
+ *  A map of a valley with 30 m of relief across 2 km is a map of a flat plain unless the
+ *  shading is exaggerated, and every one of them is: this multiplies the gradient used to
+ *  draw, and nothing else. `fire.js` reads the true slope out of `world.elev` and never
+ *  sees this number. */
+const RELIEF_EXAGGERATION = 2.6;
+
+/** One radial flame sprite per decade of size, so a frame of 400 flames is 400
+ *  `drawImage` calls of three cached bitmaps rather than 400 gradients. */
+function flameSprite(radius) {
+  const c = document.createElement('canvas');
+  c.width = radius * 2;
+  c.height = radius * 2;
+  const g = c.getContext('2d');
+  const grad = g.createRadialGradient(radius, radius, 0, radius, radius, radius);
+  grad.addColorStop(0, 'rgba(255,242,206,0.95)');
+  grad.addColorStop(0.35, 'rgba(255,168,58,0.72)');
+  grad.addColorStop(0.7, 'rgba(214,74,20,0.30)');
+  grad.addColorStop(1, 'rgba(120,26,4,0)');
+  g.fillStyle = grad;
+  g.fillRect(0, 0, radius * 2, radius * 2);
+  return c;
+}
+
+function smokeSprite(radius) {
+  const c = document.createElement('canvas');
+  c.width = radius * 2;
+  c.height = radius * 2;
+  const g = c.getContext('2d');
+  // Pale and dense. Measured against the shipped map, a grey matched to the grass (118,
+  // 108, 100) composited at a quarter alpha leaves the ground within four units of where
+  // it started: the plume was being drawn and was simply the same brightness as the
+  // country behind it. Light ash grey reads against cured gold and against dark forest,
+  // which are the two ends the map actually has to work over.
+  const grad = g.createRadialGradient(radius, radius, 0, radius, radius, radius);
+  grad.addColorStop(0, 'rgba(226,218,206,0.9)');
+  grad.addColorStop(0.5, 'rgba(200,192,182,0.5)');
+  grad.addColorStop(1, 'rgba(184,178,170,0)');
+  g.fillStyle = grad;
+  g.fillRect(0, 0, radius * 2, radius * 2);
+  return c;
+}
+
+export class Painter {
+  constructor(canvas, world) {
+    this.canvas = canvas;
+    this.ctx = canvas.getContext('2d');
+    this.world = world;
+    // The relief, at three times the grid, interpolated: elevation is continuous ground,
+    // and drawing it at cell resolution is what turned the valley into a mosaic.
+    this.fieldScale = 3;
+    this.field = document.createElement('canvas');
+    this.field.width = world.cols * this.fieldScale;
+    this.field.height = world.rows * this.fieldScale;
+    this.fieldCtx = this.field.getContext('2d');
+    this.fieldPixels = this.fieldCtx.createImageData(this.field.width, this.field.height);
+    // What has changed on the ground, in two layers because the two halves of the answer
+    // are different kinds of thing.
+    //
+    // Ground that has burnt is continuous: it gets the bilinear filter on the way up, so
+    // the edge of the fire is a scorched boundary rather than a staircase of tiles.
+    this.scar = document.createElement('canvas');
+    this.scar.width = world.cols;
+    this.scar.height = world.rows;
+    this.scarCtx = this.scar.getContext('2d');
+    this.scarPixels = this.scarCtx.createImageData(world.cols, world.rows);
+    // A line you cut is a decision with an edge, made at cell resolution: the filter stays
+    // off, because smoothing it would lie about where the line ends and how wide it is --
+    // and width is the whole question about a firebreak.
+    this.line = document.createElement('canvas');
+    this.line.width = world.cols;
+    this.line.height = world.rows;
+    this.lineCtx = this.line.getContext('2d');
+    this.linePixels = this.lineCtx.createImageData(world.cols, world.rows);
+    this.base = null;
+    this.gradient = null;
+    // The page's own face, read once from CSS rather than restated here, so map labels
+    // and panel text cannot drift onto different fonts.
+    this.uiFont = getComputedStyle(document.body).fontFamily;
+    this.flames = [flameSprite(24), flameSprite(56), flameSprite(120)];
+    this.smoke = smokeSprite(64);
+    this.puffs = [];
+    this.spawned = 0;
+    this.scale = 1;
+    this.ox = 0;
+    this.oy = 0;
+    this.dpr = 1;
+    // Two invalidation levels, not three. The shaded base layer only changes when the fuel
+    // itself changes (a cut), so it is never rebuilt on a frame that merely advances the
+    // fire; the burnt/cut overlay changes on every step.
+    this.terrainDirty = true;
+    this.stateDirty = true;
+  }
+
+  /** Fit the whole valley into the element, and keep the backing store honest about the
+   *  device pixel ratio. A canvas sized in CSS pixels and stretched by the browser is the
+   *  usual source of blur, and blur is the complaint this project has been given twice. */
+  resize(width, height, dpr) {
+    this.dpr = dpr;
+    this.canvas.width = Math.round(width * dpr);
+    this.canvas.height = Math.round(height * dpr);
+    const { cols, rows } = this.world;
+    this.scale = Math.min(width / cols, height / rows);
+    this.ox = (width - cols * this.scale) / 2;
+    this.oy = (height - rows * this.scale) / 2;
+    this.cellPx = this.scale;
+  }
+
+  cellAt(clientX, clientY) {
+    const r = this.canvas.getBoundingClientRect();
+    const x = Math.floor((clientX - r.left - this.ox) / this.cellPx);
+    const y = Math.floor((clientY - r.top - this.oy) / this.cellPx);
+    if (x < 0 || y < 0 || x >= this.world.cols || y >= this.world.rows) return null;
+    return { x, y, i: y * this.world.cols + x };
+  }
+
+  /** Per-cell colour with no light in it, and the slope, both of which only the ground
+   *  itself can change. */
+  buildBase() {
+    const { cols, rows, elev, fuel, wet } = this.world;
+    const n = cols * rows;
+    const colour = new Float32Array(n * 3);
+    const gradient = new Float32Array(n * 2);
+    for (let y = 0; y < rows; y += 1) {
+      for (let x = 0; x < cols; x += 1) {
+        const i = y * cols + x;
+        // Half a cell either side: a creek in a 15 m lattice is one cell of water, and a
+        // wider band turned the valley floor into a canal.
+        const near = Math.abs(y - this.world.creek[x]) < 0.5;
+        let base = near ? WATER : FUEL_COLOUR[fuel[i]];
+        if (!near && wet[i] > 0.25 && fuel[i] !== FUEL.BARREN) {
+          const t = Math.min(1, (wet[i] - 0.25) / 0.6);
+          base = [
+            base[0] + (GREEN_FLUSH[0] - base[0]) * t,
+            base[1] + (GREEN_FLUSH[1] - base[1]) * t,
+            base[2] + (GREEN_FLUSH[2] - base[2]) * t,
+          ];
+        }
+        // Height cools the valley floor's gold and warms the ridges, which is what the
+        // country does and what makes the ridge lines legible without contour lines.
+        const alt = Math.max(-0.35, Math.min(0.35, (elev[i] - 260) / 700));
+        const dry = (this.world.site[i] - 16) / 26;
+        colour[i * 3] = base[0] * (1 + alt * 0.24 + dry * 0.12);
+        colour[i * 3 + 1] = base[1] * (1 + alt * 0.07);
+        colour[i * 3 + 2] = base[2] * (1 - alt * 0.18);
+        const l = elev[x > 0 ? i - 1 : i];
+        const r = elev[x < cols - 1 ? i + 1 : i];
+        const u = elev[y > 0 ? i - cols : i];
+        const d = elev[y < rows - 1 ? i + cols : i];
+        gradient[i * 2] = (l - r) / (2 * CELL) * RELIEF_EXAGGERATION;
+        gradient[i * 2 + 1] = (u - d) / (2 * CELL) * RELIEF_EXAGGERATION;
+      }
+    }
+    this.base = colour;
+    this.gradient = gradient;
+  }
+
+  paintField() {
+    const { cols, rows } = this.world;
+    const f = this.fieldScale;
+    const data = this.fieldPixels.data;
+    let o = 0;
+    for (let fy = 0; fy < rows * f; fy += 1) {
+      const gy = fy / f - 0.5;
+      const y0 = Math.max(0, Math.min(rows - 1, Math.floor(gy)));
+      const y1 = Math.max(0, Math.min(rows - 1, y0 + 1));
+      const ty = Math.max(0, Math.min(1, gy - y0));
+      for (let fx = 0; fx < cols * f; fx += 1) {
+        const gx = fx / f - 0.5;
+        const x0 = Math.max(0, Math.min(cols - 1, Math.floor(gx)));
+        const x1 = Math.max(0, Math.min(cols - 1, x0 + 1));
+        const tx = Math.max(0, Math.min(1, gx - x0));
+        const a = y0 * cols + x0;
+        const b = y0 * cols + x1;
+        const c = y1 * cols + x0;
+        const d = y1 * cols + x1;
+        const wa = (1 - tx) * (1 - ty);
+        const wb = tx * (1 - ty);
+        const wc = (1 - tx) * ty;
+        const wd = tx * ty;
+        let nx = (this.gradient[a * 2] * wa + this.gradient[b * 2] * wb + this.gradient[c * 2] * wc + this.gradient[d * 2] * wd);
+        let ny = (this.gradient[a * 2 + 1] * wa + this.gradient[b * 2 + 1] * wb + this.gradient[c * 2 + 1] * wc + this.gradient[d * 2 + 1] * wd);
+        const len = Math.hypot(nx, ny, 1);
+        nx /= len;
+        ny /= len;
+        const nz = 1 / len;
+        const lightness = Math.max(0, nx * SUN.x + ny * SUN.y + nz * SUN.z);
+        const shade = 0.58 + 0.80 * lightness;
+        const cool = (1 - lightness) * 16;
+        data[o] = clamp255((this.base[a * 3] * wa + this.base[b * 3] * wb + this.base[c * 3] * wc + this.base[d * 3] * wd) * shade - cool);
+        data[o + 1] = clamp255((this.base[a * 3 + 1] * wa + this.base[b * 3 + 1] * wb + this.base[c * 3 + 1] * wc + this.base[d * 3 + 1] * wd) * shade);
+        data[o + 2] = clamp255((this.base[a * 3 + 2] * wa + this.base[b * 3 + 2] * wb + this.base[c * 3 + 2] * wc + this.base[d * 3 + 2] * wd) * shade + cool);
+        data[o + 3] = 255;
+        o += 4;
+      }
+    }
+    this.fieldCtx.putImageData(this.fieldPixels, 0, 0);
+    this.terrainDirty = false;
+  }
+
+  paintState(fire) {
+    const { cols, rows, cut } = this.world;
+    const scar = this.scarPixels.data;
+    const line = this.linePixels.data;
+    let o = 0;
+    for (let i = 0; i < cols * rows; i += 1, o += 4) {
+      if (fire && fire.state[i] === BURNT) {
+        // Ash is not one colour. Ground is pale where the grass went up fast and dark
+        // where the roots cooked, and one flat fill made the burn read as a stamped
+        // polygon. The variation is hashed from the cell, so it is the same ash every
+        // time that cell is drawn and the pixel baselines stay reproducible.
+        const v = 1 + hash2(i + 1)[0] * 0.5;
+        scar[o] = clamp255(BURNT_COLOUR[0] * v);
+        scar[o + 1] = clamp255(BURNT_COLOUR[1] * v * 0.98);
+        scar[o + 2] = clamp255(BURNT_COLOUR[2] * v * 0.94);
+        scar[o + 3] = 236;
+      } else {
+        scar[o + 3] = 0;
+      }
+      if (cut[i] === 1) {
+        line[o] = CUT_COLOUR[0];
+        line[o + 1] = CUT_COLOUR[1];
+        line[o + 2] = CUT_COLOUR[2];
+        line[o + 3] = 255;
+      } else {
+        line[o + 3] = 0;
+      }
+    }
+    this.scarCtx.putImageData(this.scarPixels, 0, 0);
+    this.lineCtx.putImageData(this.linePixels, 0, 0);
+    this.stateDirty = false;
+  }
+
+  /** `dtSim` is simulated seconds since the last frame: the plume drifts with the day,
+   *  and a paused day draws a still one. */
+  render(fire, game, dtSim) {
+    const ctx = this.ctx;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+    if (this.terrainDirty) {
+      this.buildBase();
+      this.paintField();
+    }
+    if (this.stateDirty) this.paintState(fire);
+
+    const w = this.world.cols * this.cellPx * this.dpr;
+    const h = this.world.rows * this.cellPx * this.dpr;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(this.field, this.ox * this.dpr, this.oy * this.dpr, w, h);
+    ctx.drawImage(this.scar, this.ox * this.dpr, this.oy * this.dpr, w, h);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(this.line, this.ox * this.dpr, this.oy * this.dpr, w, h);
+    ctx.imageSmoothingEnabled = true;
+
+    const cell = this.cellPx * this.dpr;
+    const px = (x) => (this.ox + x * this.cellPx + this.cellPx / 2) * this.dpr;
+    const py = (y) => (this.oy + y * this.cellPx + this.cellPx / 2) * this.dpr;
+
+    // A front has to read as one line of flame, not a row of lights. Cell centres are
+    // five samples apart on a laptop, so a flame drawn at the size of its cell leaves dark
+    // gaps the eye reads as separate fires: a head flame is drawn two and a half cells
+    // across, which overlaps its neighbours into a band, and grows from there with the
+    // flame length the model computed rather than with anything the painter invents.
+    // Behind the head the ground is still alight and gets a dim ember -- a third of the
+    // cells, one and a half times a cell, because that is what a fire looks like from the
+    // air and a few thousand bright sprites is a frame budget.
+    ctx.globalCompositeOperation = 'lighter';
+    const { cols, rows } = this.world;
+    let drawn = 0;
+    for (let i = 0; i < fire.state.length; i += 1) {
+      if (fire.state[i] !== BURNING) continue;
+      const flame = fire.flame[i];
+      if (flame <= 0) continue;
+      const x = i % cols;
+      const y = (i / cols) | 0;
+      const head = touchesFuel(fire, cols, rows, x, y);
+      if (!head) {
+        drawn += 1;
+        if (drawn % 3 !== 0) continue;
+      }
+      const n = hash2(i + 1);
+      // Ragged, on purpose. Cell centres sit on a lattice, and a flame drawn at each one
+      // exactly draws the front as a stroked path with 45 degree corners, which is the
+      // single most convincing tell that a picture is a diagram. Half a cell of offset and
+      // a third of a size of variation, hashed from the cell so the same fire shuffles the
+      // same way every frame and every baseline.
+      const size = (head ? cell * (2.5 + Math.min(4.5, flame / 3)) : cell * 1.5) * (0.78 + n[1] * 0.44);
+      const sprite = size < cell * 2.5 ? this.flames[0] : size < cell * 4 ? this.flames[1] : this.flames[2];
+      ctx.globalAlpha = head ? Math.min(0.95, 0.5 + flame / 14) : 0.2;
+      ctx.drawImage(sprite,
+        px(x) + n[0] * cell - size / 2,
+        py(y) + n[2] * cell - size / 2, size, size);
+    }
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+
+    this.#smoke(fire, game, dtSim, px, py, cell);
+    if (game) this.#houses(game, px, py, cell);
+  }
+
+  /**
+   * The plume.
+   *
+   * Smoke is the cheapest honest tell on the map: it drifts with the same wind the front
+   * is reading, so a column leaning south-west says where the day is going an hour before
+   * the fire does.
+   *
+   * Two choices make it both a picture and a test. It advances on simulated seconds, so a
+   * paused day has a still plume and a pixel baseline of a burning valley reproduces. And
+   * it holds a target population rather than a spawn rate, with each puff born partway
+   * through its own life and back-displaced upwind by exactly the distance it would have
+   * travelled: a rate would need hundreds of integration steps to fill the plume after a
+   * four-hour jump, and a tell that only looks right after five minutes of watching is
+   * not much of a tell.
+   */
+  #smoke(fire, game, dtSim, px, py, cell) {
+    const wind = game.wind;
+    // Cells of horizontal travel per simulated second. The weather's speed is metres per
+    // second, and a cell is CELL metres. Smoke rides the mean wind over the flame, which
+    // is what makes the streak lie down at the angle it does.
+    const drift = wind.speed / CELL;
+    const puffs = this.puffs;
+    if (dtSim > 0) {
+      for (const p of puffs) {
+        p.age += dtSim;
+        p.x += wind.x * drift * dtSim;
+        p.y += wind.y * drift * dtSim;
+      }
+      for (let i = puffs.length - 1; i >= 0; i -= 1) {
+        if (puffs[i].age >= puffs[i].life) puffs.splice(i, 1);
+      }
+    }
+    const want = Math.min(SMOKE_LIMIT, Math.floor(fire.burningCount / PUFF_PER_CELLS));
+    const { cols } = this.world;
+    const lit = fire.burningCells;
+    while (puffs.length < want && lit.length > 0) {
+      // Counted up rather than drawn at random: the same fire has to throw the same plume
+      // in the same places in every frame and every baseline.
+      const i = lit[this.spawned % lit.length];
+      const n = hash2(this.spawned += 1);
+      const life = PUFF_LIFE[0] + (n[0] + 0.5) * (PUFF_LIFE[1] - PUFF_LIFE[0]);
+      const age = (n[1] + 0.5) * life;
+      puffs.push({
+        x: (i % cols) + n[2] * 0.9 - wind.x * drift * age,
+        y: Math.floor(i / cols) + n[0] * 0.9 - wind.y * drift * age,
+        age,
+        life,
+      });
+    }
+    const ctx = this.ctx;
+    for (const p of puffs) {
+      const t = p.age / p.life;
+      const size = cell * (2 + PUFF_SPREAD * t);
+      const alpha = PUFF_PEAK * Math.min(1, t * 6) * (1 - t);
+      if (alpha < 0.012) continue;
+      ctx.globalAlpha = alpha;
+      ctx.drawImage(this.smoke, px(p.x) - size / 2, py(p.y) - size / 2, size, size);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  /**
+   * The three places a person lives, which is what the day is actually about.
+   *
+   * On a laptop a cell is five samples wide, so a house drawn at the size of its cell is a
+   *  smudge: the icon has a floor in device pixels instead, and stands in a clearing --
+   * ground the farm has already cleared -- so it reads as a place rather than as a dot. A
+   * lost house becomes a collapsed stub on pale ash, because 'the fire reached it' has to
+   * be legible on the map and not only in the log.
+   *
+   * The amber ring is the one piece of advice the map gives. The day decides it, out of
+   * the same radiant reach that decides whether a house is lost, so the ring cannot
+   * promise a safety the rules then take away; the painter only draws what `day` settled.
+   */
+  #houses(game, px, py, cell) {
+    const ctx = this.ctx;
+    const size = Math.max(11 * this.dpr, cell * 2.1);
+    {
+      ctx.font = `600 ${Math.round(11 * this.dpr)}px ${this.uiFont}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+    }
+    for (const house of game.houses) {
+      const cx = px(house.x);
+      const cy = py(house.y);
+
+      // The clearing: opened, pale ground, and the widest thing about the place.
+      ctx.fillStyle = house.lost ? 'rgba(138,130,122,0.50)' : 'rgba(198,180,146,0.46)';
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, size * 1.02, size * 0.8, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      const w = size * 0.5;
+      const h = size * 0.36;
+      ctx.save();
+      ctx.translate(cx, cy);
+      // Each place sits at the angle its own ground allows, taken from its cell index so
+      // the same map always draws the same three roofs.
+      ctx.rotate((((house.i * 2654435761) >>> 20) / 1048576 - 0.5) * 0.8);
+      if (house.lost) {
+        ctx.fillStyle = 'rgba(228,222,214,0.6)';
+        ctx.beginPath();
+        ctx.ellipse(0, 0, size * 0.5, size * 0.38, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#2b2622';
+        ctx.fillRect(-w / 2, -h / 3, w, h * 0.66);
+      } else {
+        // A gabled roof from above, one fall lit and one in shade, so the icon has volume
+        // at eleven pixels without needing an outline to be read as a building.
+        ctx.fillStyle = '#cbbfa8';
+        ctx.fillRect(-w / 2, -h / 2, w, h / 2);
+        ctx.fillStyle = '#8b8070';
+        ctx.fillRect(-w / 2, 0, w, h / 2);
+        ctx.strokeStyle = 'rgba(28,24,20,0.8)';
+        ctx.lineWidth = Math.max(1, this.dpr);
+        ctx.strokeRect(-w / 2, -h / 2, w, h);
+      }
+      ctx.restore();
+
+      if (house.threat) {
+        ctx.strokeStyle = 'rgba(255,176,64,0.95)';
+        ctx.lineWidth = 2 * this.dpr;
+        ctx.beginPath();
+        ctx.arc(cx, cy, size * 1.22, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      {
+        const ty = cy + size * 1.05;
+        ctx.lineWidth = 3.5 * this.dpr;
+        ctx.strokeStyle = 'rgba(16,13,11,0.9)';
+        ctx.strokeText(house.name, cx, ty);
+        ctx.fillStyle = house.lost ? 'rgba(206,196,184,0.72)' : 'rgba(241,231,214,0.96)';
+        ctx.fillText(house.name, cx, ty);
+      }
+    }
+  }
+
+  /** The brush the player is holding, in cells, drawn where the finger is. */
+  cursor(cellX, cellY, radius) {
+    const ctx = this.ctx;
+    const c = this.cellPx * this.dpr;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255,236,196,0.9)';
+    ctx.lineWidth = 2 * this.dpr;
+    ctx.beginPath();
+    ctx.arc((this.ox + (cellX + 0.5) * this.cellPx) * this.dpr,
+      (this.oy + (cellY + 0.5) * this.cellPx) * this.dpr, radius * c, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+
+/** Lambert against the world's one sun, in [0, 1]. */
+function light(elev, cols, rows, i, out) {
+  normalOf(elev, cols, rows, i, out);
+  return Math.max(0, out[0] * SUN.x + out[1] * SUN.y + out[2] * SUN.z);
+}
+
+/** Three deterministic numbers in [-0.5, 0.5] from one counter. Not `Math.random`: a
+ *  pixel baseline of a page with drifting smoke is only reproducible if the smoke is. */
+function hash2(n) {
+  let h = (n * 2654435761) >>> 0;
+  h ^= h >>> 13;
+  h = Math.imul(h, 2246822519) >>> 0;
+  h ^= h >>> 16;
+  return [((h & 1023) / 1024 - 0.5), (((h >>> 10) & 1023) / 1024 - 0.5), ((h >>> 20) & 1023) / 1024];
+}
+
+/** A burning cell with somewhere left to burn. */
+function touchesFuel(fire, cols, rows, x, y) {
+  for (let dy = -1; dy <= 1; dy += 1) {
+    for (let dx = -1; dx <= 1; dx += 1) {
+      if (dx === 0 && dy === 0) continue;
+      const nx = x + dx;
+      const ny = y + dy;
+      if (nx < 0 || ny < 0 || nx >= cols || ny >= rows) continue;
+      if (fire.state[ny * cols + nx] === 0 && fire.world.fuel[ny * cols + nx] !== 0) return true;
+    }
+  }
+  return false;
+}
+
+function clamp255(v) {
+  return v < 0 ? 0 : v > 255 ? 255 : v | 0;
+}
+

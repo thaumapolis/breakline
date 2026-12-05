@@ -1,0 +1,350 @@
+/*
+ * The wiring: a loop that keeps the fire honest about its own timestep, one gesture
+ * vocabulary that works with a finger or a mouse, and a readout built out of the same
+ * numbers the model is using.
+ *
+ * The loop is the part worth reading. Rate of spread here reaches 25 m/min, which is
+ * 0.42 m per second of fire time; twelve times faster than a real afternoon, sixty times
+ * a second, is 0.08 m per frame against a 15 m cell, and that is fine. What is not fine
+ * is a resized window or a backgrounded tab, where the browser hands back a second or
+ * more in one go and the front would then walk straight through a break it should have
+ * been stopped by. So the step is chopped up against the fastest front in the grid, and
+ * the fire is told how fast it was going as it goes.
+ */
+
+import { CELL, makeWorld } from './world.js';
+import { Fire } from './fire.js';
+import { Day, LABOUR_START, TOOLS } from './day.js';
+import { Painter } from './paint.js';
+import { clock, forecast } from './weather.js';
+
+const WORLD_SEED = 20261205;
+const DAY_SEED = 7;
+const FIRE_SEED = 13;
+const COLS = 220;
+const ROWS = 150;
+
+/** Fire-seconds per real second at 1x: ten hours of afternoon in six and a half minutes. */
+const SIM_PER_SECOND = 90;
+
+const el = (id) => document.getElementById(id);
+
+export function boot() {
+  const world = makeWorld(WORLD_SEED, COLS, ROWS);
+  const day = new Day(world, { seed: DAY_SEED });
+  const fire = new Fire(world, { seed: FIRE_SEED });
+  const painter = new Painter(el('map'), world);
+  const strip = el('strip');
+
+  let speed = 1;
+  let last = performance.now();
+  let hudNext = 0;
+
+  function resize() {
+    const canvas = painter.canvas;
+    const rect = canvas.getBoundingClientRect();
+    const dpr = Math.min(3, window.devicePixelRatio || 1);
+    if (rect.width < 2 || rect.height < 2) return;
+    painter.resize(rect.width, rect.height, dpr);
+    drawStrip();
+    // The ground and overlay layers are held at the world's own resolution, so a resize
+    // only needs the two cached bitmaps composited again onto the new backing store.
+    painter.render(fire, day, 0);
+  }
+
+  /** The forecast, drawn once and marked where the day has got to. */
+  function drawStrip() {
+    const rect = strip.getBoundingClientRect();
+    const dpr = Math.min(3, window.devicePixelRatio || 1);
+    strip.width = Math.max(1, Math.round(rect.width * dpr));
+    strip.height = Math.max(1, Math.round(rect.height * dpr));
+    const g = strip.getContext('2d');
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const w = rect.width;
+    const h = rect.height;
+    g.clearRect(0, 0, w, h);
+    const samples = forecast(DAY_SEED);
+    const at = (i) => (i / (samples.length - 1)) * w;
+
+    g.beginPath();
+    samples.forEach((s, i) => {
+      const y = h - 6 - (s.speed / 12) * (h - 16);
+      if (i === 0) g.moveTo(at(i), y);
+      else g.lineTo(at(i), y);
+    });
+    g.strokeStyle = '#e8a13c';
+    g.lineWidth = 2;
+    g.stroke();
+    g.lineTo(w, h);
+    g.lineTo(0, h);
+    g.closePath();
+    g.fillStyle = 'rgba(232,161,60,0.16)';
+    g.fill();
+
+    g.beginPath();
+    samples.forEach((s, i) => {
+      const y = 8 + ((s.degrees % 360) / 360) * (h - 16);
+      if (i === 0) g.moveTo(at(i), y);
+      else g.lineTo(at(i), y);
+    });
+    g.strokeStyle = 'rgba(241,231,214,0.72)';
+    g.lineWidth = 1.2;
+    g.stroke();
+
+    g.beginPath();
+    samples.forEach((s, i) => {
+      const y = h - 6 - (s.fmc / 0.32) * (h - 16);
+      if (i === 0) g.moveTo(at(i), y);
+      else g.lineTo(at(i), y);
+    });
+    g.strokeStyle = 'rgba(120,168,214,0.9)';
+    g.lineWidth = 1.6;
+    g.stroke();
+
+    const now = Math.max(0, Math.min(1, (day.hour - day.startHour) / (day.endHour - day.startHour)));
+    g.strokeStyle = 'rgba(241,231,214,0.95)';
+    g.lineWidth = 1;
+    g.beginPath();
+    g.moveTo(now * w, 0);
+    g.lineTo(now * w, h);
+    g.stroke();
+
+    g.fillStyle = 'rgba(147,133,111,0.95)';
+    g.font = '10px ui-sans-serif, system-ui, sans-serif';
+    for (const hour of [9, 12, 15, 18]) {
+      const x = ((hour - day.startHour) / (day.endHour - day.startHour)) * w;
+      g.fillText(clock(hour), Math.min(w - 26, Math.max(2, x - 12)), h - 1);
+    }
+  }
+
+  const houseRows = new Map();
+  function buildHouses() {
+    const box = el('houses');
+    box.textContent = '';
+    for (const house of day.houses) {
+      const row = document.createElement('div');
+      row.className = 'house';
+      const name = document.createElement('span');
+      name.textContent = house.name;
+      const status = document.createElement('span');
+      status.className = 's';
+      status.textContent = 'standing';
+      row.append(name, status);
+      box.append(row);
+      houseRows.set(house, { row, status });
+    }
+  }
+
+  function hud() {
+    const advice = day.advisory(fire);
+    const verdict = el('verdict');
+    verdict.className = `verdict ${advice.tone === 'calm' ? '' : advice.tone}`;
+    verdict.textContent = '';
+    const hour = document.createElement('p');
+    hour.className = 'hour';
+    hour.textContent = advice.hour;
+    verdict.append(hour);
+    for (const line of advice.lines) {
+      const p = document.createElement('p');
+      p.textContent = line;
+      verdict.append(p);
+    }
+    if (day.outcome !== null) {
+      const p = document.createElement('p');
+      p.textContent = `The day is over. ${day.outcome.saved} of ${day.outcome.of} buildings are standing, and ${day.outcome.hectares.toFixed(0)} hectares have burnt.`;
+      verdict.append(p);
+    }
+
+    const clockPill = el('pill-clock');
+    clockPill.textContent = advice.hour;
+    const windKmh = Math.round(day.wind.speed * 3.6);
+    el('pill-wind').innerHTML = `wind <b>${windKmh}</b> km/h, grass at <b>${Math.round(day.wind.fmc * 100)}</b>%`;
+    el('pill-labour').innerHTML = `crew <b>${Math.round(day.labour)}</b> m of line left`;
+    el('labour-bar').style.width = `${(day.labour / LABOUR_START) * 100}%`;
+
+    const t = fire.tally();
+    el('st-ros').textContent = t.alight === 0 ? '--' : (fire.lastMaxROS * 60).toFixed(1);
+    el('st-flame').textContent = t.alight === 0 ? '--' : t.flame.toFixed(1);
+    el('st-need').textContent = t.alight === 0 ? '--' : (1.5 * t.flame).toFixed(0);
+    el('st-ha').textContent = t.hectares.toFixed(0);
+
+    for (const house of day.houses) {
+      const row = houseRows.get(house);
+      if (row === undefined) continue;
+      row.row.className = `house ${house.lost ? 'lost' : ''}`;
+      row.status.textContent = house.lost ? 'lost' : 'standing';
+    }
+
+    const notes = el('notes');
+    notes.textContent = '';
+    for (const note of day.notes) {
+      const li = document.createElement('li');
+      const time = document.createElement('time');
+      time.textContent = clock(note.hour);
+      li.append(time, document.createTextNode(note.text));
+      notes.append(li);
+    }
+  }
+
+  /**
+   * One frame. `dtReal` is capped and the fire's own speed decides how many steps the
+   * capped slice is cut into, so no frame can move a front more than half a cell.
+   */
+  function frame(now) {
+    const dtReal = Math.min(0.25, Math.max(0, (now - last) / 1000));
+    last = now;
+    const simSeconds = speed * SIM_PER_SECOND * dtReal;
+    if (simSeconds > 0 && day.outcome === null) {
+      const fastest = Math.max(0.02, fire.lastMaxROS);
+      const limit = (0.4 * CELL) / fastest;
+      const steps = Math.max(1, Math.ceil(simSeconds / limit));
+      const dt = simSeconds / steps;
+      for (let i = 0; i < steps; i += 1) {
+        day.step(dt, fire);
+        fire.step(dt, day.table);
+      }
+      painter.stateDirty = true;
+    }
+    painter.render(fire, day, day.outcome === null ? simSeconds : 0);
+    if (now >= hudNext) {
+      hudNext = now + 200;
+      hud();
+      drawStrip();
+    }
+    requestAnimationFrame(frame);
+  }
+
+  // One pointer vocabulary for a finger and a mouse. Dragging cuts; tapping with the
+  // torch lights. Cells between one sample and the next are filled in, because a fast
+  // drag samples at 60 Hz and a 15 m cell is smaller than the distance a finger travels
+  // between two of them -- without the fill, a drag draws a dotted line, and a dotted
+  // line is not a firebreak.
+  let down = false;
+  let previous = null;
+  const applyAt = (cell) => {
+    if (cell === null) return;
+    const r = day.brush;
+    let metres = 0;
+    for (let dy = -r + 1; dy < r; dy += 1) {
+      for (let dx = -r + 1; dx < r; dx += 1) {
+        if (Math.hypot(dx, dy) > r - 0.1) continue;
+        const x = cell.x + dx;
+        const y = cell.y + dy;
+        if (x < 0 || y < 0 || x >= world.cols || y >= world.rows) continue;
+        const i = y * world.cols + x;
+        if (day.tool === TOOLS.CUT) metres += day.cutAt(i, fire);
+        else fire.ignite(i, day.table);
+      }
+    }
+    // Cutting is the only thing the player can do that changes the look of the ground
+    // itself, so it is the only thing that has to repaint the shaded layer.
+    if (metres > 0) painter.terrainDirty = true;
+    painter.stateDirty = true;
+  };
+  const applyStroke = (cell) => {
+    if (cell === null) return;
+    if (previous !== null) {
+      const dx = cell.x - previous.x;
+      const dy = cell.y - previous.y;
+      const n = Math.max(Math.abs(dx), Math.abs(dy));
+      for (let k = 0; k <= n; k += 1) {
+        applyAt({ x: Math.round(previous.x + (dx * k) / (n || 1)), y: Math.round(previous.y + (dy * k) / (n || 1)) });
+      }
+    } else applyAt(cell);
+    previous = cell;
+  };
+
+  const canvas = painter.canvas;
+  canvas.addEventListener('pointerdown', (e) => {
+    down = true;
+    previous = null;
+    canvas.setPointerCapture(e.pointerId);
+    applyStroke(painter.cellAt(e.clientX, e.clientY));
+  });
+  canvas.addEventListener('pointermove', (e) => {
+    if (down) applyStroke(painter.cellAt(e.clientX, e.clientY));
+  });
+  for (const type of ['pointerup', 'pointercancel']) {
+    canvas.addEventListener(type, () => {
+      down = false;
+      previous = null;
+    });
+  }
+
+  const press = (id, on) => {
+    el(id).setAttribute('aria-pressed', on ? 'true' : 'false');
+  };
+  el('tool-cut').addEventListener('click', () => {
+    day.tool = TOOLS.CUT;
+    press('tool-cut', true);
+    press('tool-light', false);
+  });
+  el('tool-light').addEventListener('click', () => {
+    day.tool = TOOLS.LIGHT;
+    press('tool-cut', false);
+    press('tool-light', true);
+  });
+  el('brush-1').addEventListener('click', () => {
+    day.brush = 1;
+    press('brush-1', true);
+    press('brush-2', false);
+  });
+  el('brush-2').addEventListener('click', () => {
+    day.brush = 2;
+    press('brush-1', false);
+    press('brush-2', true);
+  });
+  for (const s of [0, 1, 4, 12]) {
+    el(`speed-${s}`).addEventListener('click', () => {
+      speed = s;
+      for (const o of [0, 1, 4, 12]) press(`speed-${o}`, o === s);
+    });
+  }
+  el('reset').addEventListener('click', () => window.location.reload());
+
+  window.addEventListener('keydown', (e) => {
+    if (e.key === ' ') {
+      e.preventDefault();
+      speed = speed === 0 ? 1 : 0;
+      for (const o of [0, 1, 4, 12]) press(`speed-${o}`, o === speed);
+    }
+  });
+
+  new ResizeObserver(resize).observe(canvas);
+  window.addEventListener('resize', resize);
+  resize();
+  buildHouses();
+  hud();
+  requestAnimationFrame((t) => {
+    last = t;
+    frame(t);
+  });
+
+  /** The seam the browser checks and the goldens drive. Steps are driven explicitly in
+   *  fire time, so a screenshot is a state rather than a race against the wall clock. */
+  window.breakline = {
+    world, day, fire, painter,
+    speed: (s) => { speed = s; },
+    step(seconds) {
+      const fastest = Math.max(0.02, fire.lastMaxROS);
+      const limit = (0.4 * CELL) / fastest;
+      const steps = Math.max(1, Math.ceil(seconds / limit));
+      for (let i = 0; i < steps; i += 1) {
+        day.step(seconds / steps, fire);
+        fire.step(seconds / steps, day.table);
+      }
+      painter.stateDirty = true;
+      painter.render(fire, day, seconds);
+      hud();
+      return fire.tally();
+    },
+    cut(cellX, cellY) { day.brush = 1; applyAt({ x: cellX, y: cellY }); },
+    ignite(cellX, cellY) { return fire.ignite(cellY * world.cols + cellX, day.table); },
+  };
+}
+
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', boot);
+} else {
+  boot();
+}

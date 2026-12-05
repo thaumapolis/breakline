@@ -1,0 +1,316 @@
+/*
+ * The game, which is mostly arithmetic about the fire rather than rules of its own.
+ *
+ * A day is a forecast you can read and an hour of calm before it arrives. There is no
+ * score for putting a fire out -- you cannot, not with a hand crew and no water -- so
+ * the decision the whole page turns on is where the line goes and when you start
+ * cutting it. Every number the interface shows is measured out of `fire.js` and the
+ * weather, and every sentence is built from those numbers, so the page cannot say
+ * something the simulation is not doing.
+ */
+
+import { CELL, FUEL } from './world.js';
+import { BREAK_FLAME_LENGTHS, BURNT, BURNING, buildTable, metresPerMinute } from './fire.js';
+import { clock, weatherAt } from './weather.js';
+
+export const TOOLS = { CUT: 'cut', LIGHT: 'light' };
+
+/** What a hand crew costs, per metre of line, in each fuel. The numbers are the ratio
+ *  of the work: grass is a swathe, heath is a machete, forest is a chain and a day. */
+const CUT_COST = { 0: 0.35, 1: 1, 2: 1.9, 3: 3.4 };
+
+/** How far ahead of the reach a ring appears, as a multiple of that reach. Twenty is the
+ *  distance the front can cross in the time it takes a crew to finish a line: at the top
+ *  of the range the fire moves 24 m a minute and the reach is about 18 m, so the ring
+ *  shows a house roughly 40 minutes before it burns and a crew about one line's work. */
+const THREAT_LOOKAHEAD = 20;
+
+/** A crew's day, in metres of line, and how fast more of it appears while they work. */
+export const LABOUR_START = 520;
+export const LABOUR_REGAIN_PER_SECOND = 0.055;
+
+export class Day {
+  constructor(world, { seed = 4, startHour = 9, endHour = 19, strike = { at: 10.3, cell: null } } = {}) {
+    this.world = world;
+    this.seed = seed;
+    this.startHour = startHour;
+    this.endHour = endHour;
+    this.hour = startHour;
+    this.weather = weatherAt(startHour, seed);
+    this.table = buildTable(this.weather.fmc, this.weather);
+    this.houses = world.homesteads.map((h) => ({
+      ...h, lost: false, threat: false, flameMetres: null,
+    }));
+    this.labour = LABOUR_START;
+    this.cutMetres = 0;
+    this.tool = TOOLS.CUT;
+    this.brush = 1;
+    this.strike = strike;
+    this.stuck = strike.cell === null;
+    this.notes = [];
+    this.outcome = null;
+    this.fire = null;
+  }
+
+  get wind() {
+    return this.weather;
+  }
+
+  say(hour, text) {
+    this.notes.unshift({ hour, text });
+    if (this.notes.length > 8) this.notes.pop();
+  }
+
+  /**
+   * Advance the day by `dt` seconds, with the fire stepping alongside.
+   *
+   * The weather is re-read from the same functions the forecast strip is drawn from, so
+   * a gust the forecast promised is a gust the fire gets.
+   */
+  step(dt, fire) {
+    this.fire = fire;
+    const before = this.hour;
+    this.hour += dt / 3600;
+    this.weather = weatherAt(Math.min(this.hour, this.endHour + 0.5), this.seed);
+    this.table = buildTable(this.weather.fmc, this.weather);
+    this.labour = Math.min(LABOUR_START, this.labour + LABOUR_REGAIN_PER_SECOND * dt);
+
+    if (this.stuck && this.hour >= this.strike.at) {
+      this.stuck = false;
+      const cell = this.strike.cell === null ? pickStrike(this.world) : this.strike.cell;
+      this.strike.cell = cell;
+      if (fire.ignite(cell, this.table)) {
+        this.say(this.hour, `lightning ${metresFrom(cell, this.world)} -- the day starts`);
+      }
+    }
+
+    this.#houses(fire);
+
+    for (const [a, b] of [[12, 13], [15, 16]]) {
+      if (before < a && this.hour >= a) this.say(this.hour, crossingWind(this.world, this.weather));
+      void b;
+    }
+
+    if (this.hour >= this.endHour) {
+      const saved = this.houses.filter((h) => !h.lost).length;
+      this.outcome = { saved, of: this.houses.length, hectares: fire.tally().hectares };
+    }
+  }
+
+  /**
+   * Which buildings are gone, and which are about to be.
+   *
+   * A house is lost when a flame can reach it: radiant heat, not the front, which is why
+   * a fire can take a place across ground you cut and leave the paddock either side of it
+   * unmarked. `threat` is the same test at a distance -- a flame within twenty times the
+   * reach is close enough that the next hour decides it -- and the map draws an amber ring
+   * for it. It lives here rather than in the painter so the ring can never mean something
+   * looser than the rule that actually burns the place down.
+   */
+  #houses(fire) {
+    const w = this.world;
+    const reach = radiantReach(fire, this.table);
+    const watch = Math.max(1, Math.ceil((reach * THREAT_LOOKAHEAD) / CELL));
+    for (const house of this.houses) {
+      let nearest = Infinity;
+      for (let dy = -watch; dy <= watch; dy += 1) {
+        for (let dx = -watch; dx <= watch; dx += 1) {
+          const x = house.x + dx;
+          const y = house.y + dy;
+          if (x < 0 || y < 0 || x >= w.cols || y >= w.rows) continue;
+          if (fire.state[y * w.cols + x] !== BURNING) continue;
+          const metres = Math.hypot(dx, dy) * CELL;
+          if (metres < nearest) nearest = metres;
+        }
+      }
+      house.flameMetres = nearest === Infinity ? null : Math.round(nearest);
+      house.threat = !house.lost && nearest <= reach * THREAT_LOOKAHEAD;
+      if (house.lost) continue;
+      if (nearest <= reach) {
+        house.lost = true;
+        house.threat = false;
+        this.say(this.hour, `${house.name} is alight -- the flame reached it across ${Math.round(nearest)} m of ground`);
+      }
+    }
+  }
+
+  /**
+   * Open ground in a disc around a cell.
+   *
+   * Returns the metres charged, or 0 when the crew cannot afford it or the ground was
+   * already bare. Cutting is the only thing the player can do to the ground, and the
+   * labour line is the only thing that says no.
+   */
+  cutAt(index, fire) {
+    const w = this.world;
+    const cost = CUT_COST[w.fuel[index]] * CELL;
+    if (w.fuel[index] === FUEL.BARREN || w.cut[index] === 1 || cost > this.labour) return 0;
+    w.cut[index] = 1;
+    w.fuel[index] = FUEL.BARREN;
+    this.labour -= cost;
+    this.cutMetres += CELL;
+    if (fire && fire.state[index] === BURNING) {
+      fire.state[index] = BURNT;
+      fire.flame[index] = 0;
+    }
+    return CELL;
+  }
+
+  /** Light it: the other tool, and the one that can win the day or lose the farm. */
+  igniteAt(index, fire) {
+    return fire.ignite(index, this.table);
+  }
+
+  /**
+   * The sentence at the foot of the map.
+   *
+   * Built from the numbers the model is using at this instant, in the order a reader
+   * needs them: what the air is doing, what the fire is therefore doing, and what that
+   * means for the buildings.
+   */
+  advisory(fire) {
+    const w = this.world;
+    const t = fire.tally();
+    const windKmh = this.weather.speed * 3.6;
+    const windText = `${windNameOf(this.weather.degrees)} at ${Math.round(windKmh)} km/h`;
+    const moisture = Math.round(this.weather.fmc * 100);
+    if (t.alight === 0) {
+      return {
+        hour: clock(this.hour),
+        tone: 'calm',
+        lines: [
+          `Nothing is alight. The air is ${windText} and the dead grass is at ${moisture} per cent.`,
+          this.hour < this.strike.at
+            ? `Lightning is expected on the high ground around ${clock(this.strike.at)}. Cut your lines before it.`
+            : 'Cut a line by dragging on the map. Light a backburn by tapping with the torch.',
+        ],
+      };
+    }
+    const ros = metresPerMinute(fire.lastMaxROS);
+    const flame = t.flame;
+    const need = BREAK_FLAME_LENGTHS * flame;
+    const threat = nearestThreat(fire, this);
+    const lines = [];
+    lines.push(`The head of the fire is running at ${ros.toFixed(0)} m/min with a ${flame.toFixed(0)} m flame${t.crowning ? ', in the crowns' : ''}.`);
+    lines.push(`A line has to be ${need.toFixed(0)} m wide to hold it${need > 2 * CELL ? ' -- more than one cell of the map' : '. You have ' + Math.round(this.labour) + ' m of crew left today.'}`);
+    if (threat !== null) {
+      lines.push(`${threat.house.name} is ${Math.round(threat.metres)} m downwind${threat.metres / 1000 > 0.15 ? `, about ${minutes(threat.minutes)} away at this rate` : ' and is in the fire now'}.`);
+    } else {
+      lines.push('Nothing worth saving is downwind of it.');
+    }
+    return { hour: clock(this.hour), tone: t.crowning ? 'bad' : ros > 10 ? 'warn' : 'ok', lines };
+  }
+}
+
+/** The furthest a flame anywhere in the fire can throw ignition heat. */
+function radiantReach(fire, table) {
+  void table;
+  let biggest = 0;
+  for (const f of fire.flame) if (f > biggest) biggest = f;
+  return BREAK_FLAME_LENGTHS * biggest;
+}
+
+function minutes(seconds) {
+  const m = seconds / 60;
+  return m >= 90 ? `${(m / 60).toFixed(1)} hours` : `${Math.round(m)} min`;
+}
+
+/**
+ * The building most likely to be lost, and how long the fire gives the crew.
+ *
+ * Straight-line distance along the wind from the nearest alight cell, which is what a
+ * brigade on a radio actually says. It is not a prediction of the route: a fire bends
+ * round a ridge, and the page says `at this rate` for exactly that reason.
+ */
+function nearestThreat(fire, day) {
+  const w = day.world;
+  let best = null;
+  for (const house of day.houses) {
+    if (house.lost) continue;
+    let nearest = Infinity;
+    for (let i = 0; i < fire.state.length; i += 1) {
+      if (fire.state[i] !== BURNING) continue;
+      const dx = (i % w.cols) - house.x;
+      const dy = ((i / w.cols) | 0) - house.y;
+      const d = Math.hypot(dx, dy) * CELL;
+      if (d < nearest) nearest = d;
+      void dx;
+      void dy;
+    }
+    // Only a fire upwind of the house is a threat to it.
+    const downwind = downwindDistance(fire, house, day);
+    if (downwind === null) continue;
+    const eta = fire.lastMaxROS > 0 ? downwind / fire.lastMaxROS : Infinity;
+    if (best === null || eta < best.minutes) best = { house, metres: downwind, minutes: eta, nearest };
+  }
+  return best;
+}
+
+function downwindDistance(fire, house, day) {
+  const w = day.world;
+  const wind = day.weather;
+  let best = null;
+  for (let i = 0; i < fire.state.length; i += 1) {
+    if (fire.state[i] !== BURNING) continue;
+    const x = i % w.cols;
+    const y = (i / w.cols) | 0;
+    const dx = house.x - x;
+    const dy = house.y - y;
+    const along = dx * wind.x + dy * wind.y;
+    if (along <= 0) continue;
+    const d = Math.hypot(dx, dy) * CELL;
+    if (best === null || d < best) best = d;
+  }
+  return best;
+}
+
+function metresFrom(cell, world) {
+  const x = cell % world.cols;
+  const y = (cell / world.cols) | 0;
+  return `on the ${world.fuel[cell] === FUEL.FOREST ? 'forest' : 'grass'} at ${Math.round(world.elev[cell])} m, ${Math.round(x * CELL)} m east and ${Math.round(y * CELL)} m south of the corner of the map`;
+}
+
+/**
+ * Where the lightning comes down.
+ *
+ * High ground, forest if there is any, far enough from the buildings that the crew has an
+ * hour rather than a minute, and on the side the afternoon wind will blow from. That last
+ * condition is the game: a strike the wind carries away from every farm is a day with
+ * nothing in it, and a strike on top of a farm is not a decision.
+ */
+function pickStrike(world) {
+  const afternoon = weatherAt(16, 1);
+  let best = null;
+  for (let y = 4; y < world.rows - 4; y += 1) {
+    for (let x = 4; x < world.cols - 4; x += 1) {
+      const i = y * world.cols + x;
+      if (world.fuel[i] === FUEL.BARREN) continue;
+      let nearest = Infinity;
+      for (const h of world.homesteads) {
+        // Only ground the wind blows *from* counts: the projection of the house off the
+        // cell along the wind has to be positive for that house to be a target.
+        const dx = h.x - x;
+        const dy = h.y - y;
+        if (dx * afternoon.x + dy * afternoon.y <= 18) continue;
+        nearest = Math.min(nearest, Math.hypot(dx, dy));
+      }
+      if (nearest === Infinity || nearest < 30) continue;
+      const score = world.elev[i] / 500 + (world.fuel[i] === FUEL.FOREST ? 0.8 : 0)
+        - Math.abs(nearest - 60) / 90;
+      if (best === null || score > best.score) best = { i, score };
+    }
+  }
+  return best === null ? Math.floor((world.rows / 2) * world.cols + world.cols * 0.2) : best.i;
+}
+
+function crossingWind(world, weather) {
+  void world;
+  return `the wind has come round to ${windNameOf(weather.degrees)} at ${Math.round(weather.speed * 3.6)} km/h, and the grass is down to ${Math.round(weather.fmc * 100)} per cent`;
+}
+
+const POINTS = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
+
+function windNameOf(degrees) {
+  const d = ((degrees % 360) + 360) % 360;
+  return `a ${POINTS[Math.round(d / 22.5) % 16]}`;
+}

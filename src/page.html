@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Breakline &mdash; a valley, a forecast, and the lines you cut</title>
+<meta name="description" content="A fire computed from published relations: wind, slope, fuel and moisture decide where it runs and how wide a line has to be to stop it.">
+<style>
+:root {
+  --ink: #f1e7d6;
+  --ink-dim: #bdae97;
+  --ink-dimmer: #93856f;
+  --night: #12100f;
+  --panel: #1b1715;
+  --panel-2: #221c19;
+  --hair: #35291f;
+  --ember: #e8a13c;
+  --flame: #d96a24;
+  --hold: #79a06a;
+  --bad: #d8563a;
+  --r: 10px;
+  --ui: ui-sans-serif, system-ui, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --mono: ui-monospace, "SF Mono", "DejaVu Sans Mono", monospace;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--night); color: var(--ink); font-family: var(--ui); }
+body { padding: max(10px, env(safe-area-inset-top)) clamp(10px, 2.4vw, 28px) 24px; }
+.wrap { max-width: 1520px; margin: 0 auto; display: grid; gap: 12px; }
+
+header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px 16px; padding-bottom: 4px; }
+h1 { margin: 0; font-size: clamp(22px, 3.4vw, 34px); letter-spacing: .10em; font-weight: 600; }
+h1 em { color: var(--ember); font-style: normal; }
+.lede { margin: 0; max-width: 74ch; color: var(--ink-dim); font-size: 15.5px; line-height: 1.5; }
+.lede b { color: var(--ink); font-weight: 600; }
+
+main { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); align-items: start; }
+@media (min-width: 1000px) { main { grid-template-columns: minmax(0, 1fr) minmax(300px, 340px); } }
+
+.stage { display: grid; gap: 8px; min-width: 0; }
+.map { position: relative; border: 1px solid var(--hair); border-radius: var(--r); background: #0b0a09; overflow: hidden; }
+canvas#map { display: block; width: 100%; height: auto; aspect-ratio: 22 / 15; touch-action: none; cursor: crosshair; }
+@media (max-width: 999px) { canvas#map { aspect-ratio: 4 / 3; } }
+
+.clockbar { position: absolute; left: 8px; top: 8px; right: 8px; display: flex; gap: 8px; align-items: center;
+  justify-content: space-between; pointer-events: none; font-variant-numeric: tabular-nums; }
+.pill { background: rgba(14,12,11,.82); border: 1px solid var(--hair); border-radius: 999px; padding: 5px 11px;
+  font-size: 13px; color: var(--ink); backdrop-filter: blur(3px); }
+.pill b { color: var(--ember); font-weight: 600; }
+.pill.warn b { color: var(--flame); }
+.pill.bad b { color: var(--bad); }
+
+.verdict { border: 1px solid var(--hair); border-left: 3px solid var(--ember); border-radius: 8px; background: var(--panel);
+  padding: 10px 13px; font-size: 14.5px; line-height: 1.45; }
+.verdict.warn { border-left-color: var(--flame); }
+.verdict.bad { border-left-color: var(--bad); }
+.verdict p { margin: 0 0 3px; }
+.verdict p:last-child { margin-bottom: 0; }
+.verdict .hour { font-family: var(--mono); color: var(--ink-dimmer); font-size: 12.5px; letter-spacing: .04em; }
+
+.panel { background: var(--panel); border: 1px solid var(--hair); border-radius: var(--r); padding: 12px; display: grid; gap: 12px; }
+.panel h2 { margin: 0; font-size: 11.5px; letter-spacing: .14em; text-transform: uppercase; color: var(--ember); font-weight: 700; }
+.row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+button { font: inherit; color: var(--ink); background: var(--panel-2); border: 1px solid var(--hair); border-radius: 8px;
+  min-height: 44px; padding: 0 14px; cursor: pointer; }
+button[aria-pressed="true"] { border-color: #8a6a2c; background: #3a2c17; color: var(--ember); }
+button.big { min-height: 50px; font-weight: 600; }
+button:disabled { opacity: .55; cursor: default; }
+.speeds { display: flex; gap: 6px; }
+.speeds button { min-width: 52px; padding: 0 10px; font-variant-numeric: tabular-nums; }
+
+canvas#strip { display: block; width: 100%; height: 74px; border: 1px solid var(--hair); border-radius: 8px; background: #100d0c; }
+
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; }
+.stat { background: var(--panel-2); border: 1px solid var(--hair); border-radius: 8px; padding: 9px 10px; }
+.stat .k { font-size: 10.5px; letter-spacing: .12em; text-transform: uppercase; color: var(--ink-dimmer); }
+.stat .v { font-size: 19px; font-weight: 600; font-variant-numeric: tabular-nums; margin-top: 2px; }
+.stat .u { font-size: 12px; color: var(--ink-dim); font-weight: 400; }
+
+.houses { display: grid; gap: 6px; }
+.house { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: center; font-size: 14px;
+  border: 1px solid var(--hair); border-radius: 8px; padding: 7px 10px; background: var(--panel-2); }
+.house .s { font-size: 12.5px; color: var(--hold); }
+.house.lost { border-color: #6a2c1c; }
+.house.lost .s { color: var(--bad); }
+.meter { height: 8px; border-radius: 999px; background: #0e0c0b; border: 1px solid var(--hair); overflow: hidden; }
+.meter i { display: block; height: 100%; background: linear-gradient(90deg, #6d8f5f, #b6a34a); }
+
+ol.notes { margin: 0; padding: 0; list-style: none; display: grid; gap: 5px; font-size: 13.5px; color: var(--ink-dim); }
+ol.notes li { border-left: 2px solid var(--hair); padding-left: 9px; }
+ol.notes time { font-family: var(--mono); font-size: 12px; color: var(--ink-dimmer); margin-right: 6px; }
+
+.how { color: var(--ink-dim); font-size: 14.5px; line-height: 1.55; max-width: 84ch; }
+.how h2 { color: var(--ink); font-size: 16px; margin: 0 0 6px; letter-spacing: 0; text-transform: none; }
+.how h3 { color: var(--ember); font-size: 13px; letter-spacing: .1em; text-transform: uppercase; margin: 14px 0 4px; }
+.how details { border: 1px solid var(--hair); border-radius: var(--r); background: var(--panel); padding: 0 13px; }
+.how details[open] { padding-bottom: 12px; }
+.how summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; color: var(--ink); font-weight: 600; }
+.how code { font-family: var(--mono); font-size: 13px; color: var(--ember); }
+.how a { color: var(--ember); }
+.how ul { margin: 4px 0 0; padding-left: 20px; }
+footer { color: var(--ink-dimmer); font-size: 13px; border-top: 1px solid var(--hair); padding-top: 10px; max-width: 84ch; }
+footer a { color: var(--ember); }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
+/* A phone on its side has no height, and the map is the thing that must keep it. */
+@media (max-height: 620px) and (min-width: 700px) {
+  body { padding-bottom: 12px; }
+  .lede .about { display: none; }
+  main { grid-template-columns: minmax(0, 1fr) minmax(280px, 320px); }
+  canvas#map { aspect-ratio: auto; height: calc(100vh - 168px); }
+  .panel { padding: 9px; gap: 9px; }
+  .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  canvas#strip { height: 56px; }
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>BREAK<em>LINE</em></h1>
+    <p class="lede"><span class="about">A valley, a hot afternoon forecast, and the lines you can cut before the wind turns. </span>The fire is <b>computed, not painted</b>: wind, slope, fuel and moisture set how fast it runs, how tall the flame stands, and how wide a break has to be to stop it. Drag on the map to cut a line. Tap with the torch to light a backburn.</p>
+  </header>
+
+  <main>
+    <section class="stage">
+      <div class="map">
+        <canvas id="map" aria-label="Map of the valley: fuel, slopes, three buildings, and the fire"></canvas>
+        <div class="clockbar">
+          <span class="pill" id="pill-clock">09:00</span>
+          <span class="pill" id="pill-wind">calm</span>
+          <span class="pill" id="pill-labour">crew 520 m</span>
+        </div>
+      </div>
+      <div class="verdict" id="verdict" role="status" aria-live="polite">
+        <p class="hour">09:00</p>
+        <p>Setting up the valley&hellip;</p>
+      </div>
+    </section>
+
+    <aside class="panel">
+      <div>
+        <h2>Your tools</h2>
+        <div class="row" style="margin-top:7px">
+          <button id="tool-cut" aria-pressed="true">Cut a line</button>
+          <button id="tool-light" aria-pressed="false">Light a backburn</button>
+        </div>
+        <div class="row" style="margin-top:7px">
+          <span style="font-size:13px;color:var(--ink-dim)">Line width</span>
+          <button id="brush-1" aria-pressed="true">15 m</button>
+          <button id="brush-2" aria-pressed="false">45 m</button>
+        </div>
+        <div class="meter" style="margin-top:8px" aria-hidden="true"><i id="labour-bar" style="width:100%"></i></div>
+      </div>
+
+      <div>
+        <h2>The day</h2>
+        <div class="row speeds" style="margin-top:7px">
+          <button id="speed-0" aria-pressed="false">&#10073;&#10073;</button>
+          <button id="speed-1" aria-pressed="true">1&times;</button>
+          <button id="speed-4" aria-pressed="false">4&times;</button>
+          <button id="speed-12" aria-pressed="false">12&times;</button>
+          <button id="reset" style="margin-left:auto">New day</button>
+        </div>
+        <canvas id="strip" aria-label="Forecast for the day: wind speed, wind direction and fuel moisture"></canvas>
+        <p style="margin:5px 0 0;font-size:12.5px;color:var(--ink-dimmer)">The strip is the forecast the fire is actually given: wind speed (amber), wind direction (cream, higher means veering) and the moisture in the dead grass (blue, lower means drier). Lightning is expected on the ridge around 10:20.</p>
+      </div>
+
+      <div>
+        <h2>What the fire is doing</h2>
+        <div class="stats" style="margin-top:7px">
+          <div class="stat"><div class="k">Head fire</div><div class="v" id="st-ros">&mdash;</div><div class="u">metres / minute</div></div>
+          <div class="stat"><div class="k">Flame length</div><div class="v" id="st-flame">&mdash;</div><div class="u">mean, byram</div></div>
+          <div class="stat"><div class="k">Line needed</div><div class="v" id="st-need">&mdash;</div><div class="u">1.5 flame lengths</div></div>
+          <div class="stat"><div class="k">Ground burnt</div><div class="v" id="st-ha">0</div><div class="u">hectares</div></div>
+        </div>
+      </div>
+
+      <div>
+        <h2>What you are defending</h2>
+        <div class="houses" id="houses" style="margin-top:7px"></div>
+      </div>
+
+      <div>
+        <h2>What has happened</h2>
+        <ol class="notes" id="notes"></ol>
+      </div>
+    </aside>
+  </main>
+
+  <section class="how">
+    <details>
+      <summary>How this works, and what is invented</summary>
+      <h3>The three numbers that move the fire</h3>
+      <p><b>Wind.</b> Rate of spread is multiplied by <code>exp(0.33 U)</code> for a wind of U metres a second. Measured out of the model, a head fire in dry grass runs 1.5 m/min at nil wind, 3.5 at 10 km/h, 14.5 at 25 and 24 at 40 &mdash; inside the 2 to 25 m/min band the CSIRO <a href="https://research.csiro.au/vestamk2/wp-content/uploads/sites/443/2021/12/Vesta-Mk-2-users-guide-2021_a.pdf" rel="noopener">Vesta Mk 2 guide</a> gives for a free-burning Australian fire. A fire running <i>against</i> the wind measures a fifth of the head.</p>
+      <p><b>Flame length.</b> Byram&rsquo;s fireline intensity <code>I = 18.6 MJ/kg &times; fuel consumed &times; rate of spread</code>, and mean flame length <code>L = 0.0775 I^0.46</code>. That is why the <a href="https://www.ruralfireresearch.co.nz/__data/assets/pdf_file/0010/63964/43200-FireDangerClassCriteria.pdf" rel="noopener">formulas page</a> matters here: the width of line you need comes out of it, not out of a designer&rsquo;s constant.</p>
+      <p><b>Slope and moisture.</b> Uphill multiplies spread by <code>exp(3.7 tan theta)</code>, measured in this model at &times;2.00 on a 20 per cent incline against the &times;2.10 that formula claims. Dead fine fuel at 30 per cent moisture does not carry fire at all; at 6 per cent it carries it as fast as this model allows.</p>
+      <h3>What the game adds</h3>
+      <ul>
+        <li><b>A break fails when it is narrower than 1.5 flame lengths.</b> Radiant heat from a flame reaches across ground with nothing on it; a 12 m flame reaches about 18 m. That 1.5 is a practice figure, quoted as 1.5 to 3 flame lengths for bare mineral soil &mdash; this model takes the near end, so a line the page calls adequate still sometimes loses.</li>
+        <li><b>Crowning.</b> A fire finds the tree crowns when its surface flame is long enough to reach the lowest branches, which is Byram&rsquo;s criterion. A crown fire runs about three times faster and throws much further.</li>
+        <li><b>Brands.</b> Above an 8 m flame in a real wind, burning material lifts and lands ahead of the front. That is why a line at the bottom of a slope can be overtaken by a fire that starts behind it.</li>
+      </ul>
+      <h3>What is mine, and what this is not</h3>
+      <p>The cellular front &mdash; one heat integrator per 15 m cell &mdash; is mine, in the standard shape such models take, and the fuel loads, the crown threshold and the ember rule are mine too, set to the ranges the published accounts give rather than to a specific site. This is not a forecasting tool: nothing here is initialised from your weather or your country. It is a machine for finding out what a fire does when the wind turns, and for discovering that the line you cut at nine is the wrong line by two o&rsquo;clock.</p>
+    </details>
+  </section>
+
+  <footer>
+    <p>One file, no network, nothing stored. Source and golden screenshots: <a href="https://github.com/thaumapolis/breakline">thaumapolis/breakline</a>. The valley is the same for everyone; <b>New day</b> restarts it.</p>
+  </footer>
+</div>
+<script type="module" src="src/app.js"></script>
+</body>
+</html>
