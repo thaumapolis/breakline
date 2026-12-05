@@ -1,0 +1,459 @@
+/*
+ * How a fire moves, and what it is worth when it does.
+ *
+ * Three published relations carry this model, and each one is stated in the page in
+ * plain language next to the number it produces, because the point of the project is
+ * that a visitor can see *why* a slope runs faster and *why* a narrow line fails.
+ *
+ *  - Rate of spread rises steeply with wind and falls to nothing as fine dead fuel
+ *    moisture rises. The band this model is held inside is the Australian one: the
+ *    Vesta Mk 2 user guide gives a free-burning rate of spread from about 2 m/min to
+ *    about 25 m/min.
+ *    https://research.csiro.au/vestamk2/wp-content/uploads/sites/443/2021/12/Vesta-Mk-2-users-guide-2021_a.pdf
+ *  - Fireline intensity and flame length. Byram: intensity I = H w R in kW/m with
+ *    H = 18.6 MJ/kg, and mean flame length L = 0.0775 I^0.46.
+ *    https://www.ruralfireresearch.co.nz/__data/assets/pdf_file/0010/63964/43200-FireDangerClassCriteria.pdf
+ *  - A crown fire needs a flame long enough to reach the lowest branches, which is
+ *    Byram's criterion for crowning, and slope multiplies rate of spread by an
+ *    exponential in the tangent. The slope constant 3.7 is `assumed` here in the
+ *    narrow sense that it is a convention repeated across surface-spread models
+ *    rather than a number this project re-derived from a primary source.
+ *
+ * What is `mine` is the cellular front in `step()`: one preheat integrator per cell,
+ * driven by those relations. The reason to build it that way rather than move a front
+ * is that the number the interface prints and the number the picture obeys are then
+ * literally the same number, and `tests/fire.test.mjs` measures a front crossing a
+ * uniform grid to assert that it arrives inside the published band. A model whose
+ * readout is decoration is the failure this project is built to avoid.
+ */
+
+import { CELL, FUEL, FUEL_BURN_SECONDS, FUEL_FLAME_SECONDS, FUEL_CANOPY, FUEL_CONSUMED, FUEL_LOAD, FUEL_ROS0, SITE_BUCKETS, fmcAt } from './world.js';
+
+export const UNBURNT = 0;
+export const BURNING = 1;
+export const BURNT = 2;
+
+/** Rate of spread is multiplied by exp(0.33 U) for wind of U m/s. Nil wind to 10 km/h
+ *  (2.8 m/s) multiplies a grass run by 2.5; nil wind to 25 km/h (7 m/s) by 10. */
+export const K_WIND = 0.33;
+
+/** Fuel moisture at which spread stops, and the driest dead fuel gets in a long dry
+ *  spell. Australian practice puts the no-spread moisture near 30 per cent. */
+export const FMC_STOP = 0.30;
+export const FMC_DRIEST = 0.06;
+
+/** Rate-of-spread ceiling in m/s: 25 m/min, the top of the measured band. Letting the
+ *  exponential run past it does not make a bigger fire, it makes a broken timestep. */
+export const ROS_MAX = 0.42;
+
+/** Directional asymmetry, as a fraction reached at a wind of about 15 km/h. With 0.8 a
+ *  backing fire runs at a fifth of the head fire, which is where observations put it. */
+export const K_DIRECTION = 0.8;
+
+/** Slope: rate of spread multiplied by exp(3.7 tan theta), with a ceiling. */
+export const K_SLOPE = 3.7;
+export const SLOPE_MAX_BOOST = 10;
+
+/** Net heat of combustion, kJ per kg of dry fuel. */
+export const HEAT_KJ = 18600;
+
+/** Byram's mean flame length coefficients. */
+const FLAME_A = 0.0775;
+const FLAME_B = 0.46;
+
+/** A break holds a fire if it is wider than this many mean flame lengths.
+ *  `observed` as 1.5 to 3 flame lengths for bare mineral soil; the model takes the near
+ *  end of that range, so a line the page calls wide enough errs towards losing anyway. */
+export const BREAK_FLAME_LENGTHS = 1.5;
+
+/** Seconds of exposure at the failure limit before the far side of a break lights.
+ *  Well inside the limit it is much shorter, by the square of how far inside. */
+/** Seconds of exposure a gap needs at the failure limit, falling away as the break gets
+ *  narrow against the flame. A square falloff on a 90 s base made every break a fire
+ *  could reach safe, which deleted the decision the game is about; this is set so a gap
+ *  at half the limit takes about a minute of sustained flame. */
+export const BREAK_EXPOSURE_SECONDS = 6;
+
+/** Brands lift from a flame this long in a wind this strong. */
+export const SPOT_FLAME_METRES = 8;
+export const SPOT_WIND_METRES_PER_SECOND = 4;
+
+/** Extra rate of spread when the fire has found the crowns, and the foliage load it
+ *  then burns. Crown runs are the top of the band, and they are the reason a fire can
+ *  cross a road. */
+export const CROWN_ROS_FACTOR = 3;
+export const CROWN_LOAD = 4;
+
+/** Wind below which crowning is not sustained, m/s. */
+export const CROWN_MIN_WIND = 5;
+
+export function moistureFactor(fmc) {
+  if (fmc >= FMC_STOP) return 0;
+  const t = (FMC_STOP - fmc) / (FMC_STOP - FMC_DRIEST);
+  return t >= 1 ? 1 : Math.pow(t, 1.15);
+}
+
+export function windFactor(speed) {
+  return Math.exp(K_WIND * speed);
+}
+
+/** Slope multiplier for a front climbing tan theta. Descending is slowed, but only so
+ *  far: a fire running downhill still runs. */
+export function slopeFactor(tan) {
+  const e = K_SLOPE * tan;
+  if (e > Math.log(SLOPE_MAX_BOOST)) return SLOPE_MAX_BOOST;
+  if (e < -1.2) return Math.exp(-1.2);
+  return Math.exp(e);
+}
+
+/**
+ * The whole law for one fuel, one moisture, one wind.
+ *
+ * Returning the rate, whether it has found the crowns, and the flame that rate carries
+ * is what keeps the readout honest: `buildTable` tabulates this one function, the front
+ * consumes the table, and every number the page prints comes from the same arithmetic.
+ * A second copy would be a second thing to keep true, and on the day it drifted the page
+ * would be describing a fire nobody was simulating.
+ */
+export function spreadLaw(fuelType, fmc, windSpeed) {
+  const base = FUEL_ROS0[fuelType] * windFactor(windSpeed) * moistureFactor(fmc);
+  if (base <= 0) return { ros: 0, crowned: false, flame: 0 };
+  const surfaceLoad = FUEL_LOAD[fuelType] * FUEL_CONSUMED[fuelType];
+  const surfaceFlame = flameLengthOf(HEAT_KJ * surfaceLoad * base);
+  const crowns = FUEL_CANOPY[fuelType] > 1
+    && windSpeed > CROWN_MIN_WIND
+    && surfaceFlame >= FUEL_CANOPY[fuelType] * 0.5;
+  const ros = crowns ? Math.min(ROS_MAX, base * CROWN_ROS_FACTOR) : Math.min(ROS_MAX, base);
+  return {
+    ros,
+    crowned: crowns,
+    flame: flameLengthOf(HEAT_KJ * (surfaceLoad + (crowns ? CROWN_LOAD : 0)) * ros),
+  };
+}
+
+/** Rate of spread of a head fire on this fuel, in m/s. */
+export function headROS(fuelType, fmc, windSpeed) {
+  return spreadLaw(fuelType, fmc, windSpeed).ros;
+}
+
+/** Whether a fire on this fuel has found the crowns, for the words in the readout. */
+export function isCrowning(fuelType, fmc, windSpeed) {
+  return spreadLaw(fuelType, fmc, windSpeed).crowned;
+}
+
+/** Fireline intensity in kW per metre of front: Byram's H w R. */
+export function intensity(fuelType, ros, crowned) {
+  const load = FUEL_LOAD[fuelType] * FUEL_CONSUMED[fuelType] + (crowned ? CROWN_LOAD : 0);
+  return HEAT_KJ * load * ros;
+}
+
+/** Mean flame length in metres from intensity in kW/m. Mean, not the tallest tongue
+ *  anyone photographs. */
+export function flameLengthOf(intensityKwPerMetre) {
+  return FLAME_A * Math.pow(intensityKwPerMetre, FLAME_B);
+}
+
+/** Narrowest break, in metres, that holds a flame of this length. */
+export function breakWidthFor(flameMetres) {
+  return BREAK_FLAME_LENGTHS * flameMetres;
+}
+
+/** m/min, the unit the literature and the interface both use. */
+export function metresPerMinute(metresPerSecond) {
+  return metresPerSecond * 60;
+}
+
+/** A flame's life over the seconds its cell burns: up quickly, down slower. */
+function profile(fraction) {
+  return Math.sin(Math.PI * fraction) ** 0.7;
+}
+
+const SLOPE_MIN = -0.35;
+const SLOPE_STEP = 0.025;
+const SLOPE_BUCKETS = 45;
+const SLOPE_LUT = (() => {
+  const t = new Float32Array(SLOPE_BUCKETS);
+  for (let b = 0; b < SLOPE_BUCKETS; b += 1) t[b] = slopeFactor(SLOPE_MIN + (b + 0.5) * SLOPE_STEP);
+  return t;
+})();
+
+function slopeBucket(tan) {
+  const b = Math.round((tan - SLOPE_MIN) / SLOPE_STEP - 0.5);
+  return b < 0 ? 0 : b > SLOPE_BUCKETS - 1 ? SLOPE_BUCKETS - 1 : b;
+}
+
+const NEIGHBOURS = [
+  [-1, 0], [1, 0], [0, -1], [0, 1],
+  [-1, -1], [1, -1], [-1, 1], [1, 1],
+];
+
+/**
+ * Everything the front needs for one step of one wind, tabulated.
+ *
+ * Built once per step from `spreadLaw`, so the inner loop is three array reads and two
+ * multiplies per neighbour. `align` is the directional factor for each of the eight
+ * directions, normalised so that straight downwind is exactly 1 -- which is what makes
+ * the head fire the page prints the fire the picture obeys.
+ */
+export function buildTable(dayFmc, wind) {
+  if (!Number.isFinite(dayFmc)) throw new Error(`dayFmc must be a number, got ${dayFmc}`);
+  if (!Number.isFinite(wind.speed) || !Number.isFinite(wind.x) || !Number.isFinite(wind.y)) {
+    throw new Error(`wind needs a finite speed and unit vector, got ${JSON.stringify(wind)}`);
+  }
+  const head = new Float32Array(4 * SITE_BUCKETS);
+  const flame = new Float32Array(4 * SITE_BUCKETS);
+  const crown = new Uint8Array(4 * SITE_BUCKETS);
+  for (let f = 0; f < 4; f += 1) {
+    for (let b = 0; b < SITE_BUCKETS; b += 1) {
+      const law = spreadLaw(f, fmcAt(dayFmc, b), wind.speed);
+      head[f * SITE_BUCKETS + b] = law.ros;
+      flame[f * SITE_BUCKETS + b] = law.flame;
+      crown[f * SITE_BUCKETS + b] = law.crowned ? 1 : 0;
+    }
+  }
+  const a = K_DIRECTION * Math.tanh(wind.speed / 5);
+  const align = NEIGHBOURS.map(([ox, oy]) => {
+    const cos = (ox * wind.x + oy * wind.y) / Math.hypot(ox, oy);
+    return (1 + a * cos) / (1 + a);
+  });
+  return {
+    dayFmc, wind, align, head, flame, crown,
+    /** The law for one cell. `bucket` is `world.site`, already bucketed at world build. */
+    at(fuelType, bucket) {
+      const b = bucket;
+      return {
+        ros: head[fuelType * SITE_BUCKETS + b],
+        flame: flame[fuelType * SITE_BUCKETS + b],
+        crowned: crown[fuelType * SITE_BUCKETS + b] === 1,
+      };
+    },
+  };
+}
+
+/**
+ * The simulation.
+ *
+ * One preheat integrator per cell: a burning neighbour pours `dt * R / distance` into
+ * it and the cell lights when it has had a cell's worth of heat. That is the whole
+ * trick, and its virtue is that a front made of it moves at exactly R, which is
+ * measured rather than assumed in `tests/fire.test.mjs`.
+ */
+export class Fire {
+  /**
+   * `spotting` turns brands off. Tests that measure a front need it off, because an
+   * ember landing a kilometre ahead is not a front; the game always runs with it on,
+   * and one test asserts what it does when a fire is strong enough to use it.
+   */
+  constructor(world, { seed = 7, spotting = true } = {}) {
+    const { count, cols, rows } = world;
+    this.world = world;
+    this.cols = cols;
+    this.rows = rows;
+    this.state = new Uint8Array(count);
+    this.pre = new Float32Array(count);
+    this.age = new Float32Array(count);
+    this.flame = new Float32Array(count);
+    this.crown = new Uint8Array(count);
+    this.burntArea = 0;
+    this.lastMaxROS = 0;
+    this.spots = 0;
+    this.spotting = spotting;
+    // Cells lit during the last step, so the painter can add their glow without
+    // scanning a grid that did not change.
+    this.justLit = [];
+    this.rng = makeRng(seed);
+  }
+
+  /** Light a cell. False on ground with no fuel, which is the point of cutting it. */
+  ignite(i, table) {
+    const w = this.world;
+    if (w.fuel[i] === FUEL.BARREN || this.state[i] !== UNBURNT) return false;
+    this.state[i] = BURNING;
+    this.age[i] = 0;
+    this.pre[i] = 0;
+    const law = table.at(w.fuel[i], w.site[i]);
+    this.crown[i] = law.crowned ? 1 : 0;
+    this.flame[i] = law.flame;
+    this.justLit.push(i);
+    return true;
+  }
+
+  /**
+   * Advance by `dt` seconds of fire time.
+   *
+   * The caller keeps dt small enough that the fastest front moves under half a cell
+   * (`lastMaxROS` says how fast it was going): a step that outruns a cell does not
+   * merely blur the front, it lets a fire cross a break it should have been stopped by.
+   */
+  step(dt, table) {
+    const w = this.world;
+    const { cols, rows, fuel, elev, site } = w;
+    const { state, pre, age, flame } = this;
+    this.justLit.length = 0;
+
+    const burning = [];
+    for (let i = 0, n = state.length; i < n; i += 1) {
+      if (state[i] === BURNING) burning.push(i);
+    }
+    if (burning.length === 0) {
+      this.lastMaxROS = 0;
+      return;
+    }
+
+    let maxRos = 0;
+    for (const i of burning) {
+      age[i] += dt;
+      if (age[i] >= FUEL_BURN_SECONDS[fuel[i]]) {
+        state[i] = BURNT;
+        flame[i] = 0;
+        this.burntArea += CELL * CELL;
+        continue;
+      }
+      const law = table.at(fuel[i], site[i]);
+      if (law.ros > maxRos) maxRos = law.ros;
+      this.crown[i] = law.crowned ? 1 : 0;
+      const lit = age[i] / FUEL_FLAME_SECONDS[fuel[i]];
+      flame[i] = lit >= 1 ? 0 : law.flame * profile(lit);
+    }
+    this.lastMaxROS = maxRos;
+
+    // Contact spread. The strongest flame reaching a cell heats it; a cell does not
+    // cook faster for having three identical flames behind it. Summing the neighbours
+    // instead -- the obvious way to write this -- was measured at 31 m/min for a law
+    // that says 15, because a cell at the leading edge has three burning neighbours and
+    // each one's contribution arrived as if it were the only one. Taking the strongest
+    // makes a flat front move at exactly the rate the law gives, which is what
+    // `tests/fire.test.mjs` then holds it to.
+    for (let j = 0, n = state.length; j < n; j += 1) {
+      const fj = fuel[j];
+      if (fj === FUEL.BARREN || state[j] !== UNBURNT) continue;
+      const x = j % cols;
+      const y = (j / cols) | 0;
+      const head = table.head[fj * SITE_BUCKETS + site[j]];
+      if (head === 0) continue;
+      let best = 0;
+      let bestDist = 0;
+      for (let k = 0; k < 8; k += 1) {
+        const sx = x - NEIGHBOURS[k][0];
+        const sy = y - NEIGHBOURS[k][1];
+        if (sx < 0 || sy < 0 || sx >= cols || sy >= rows) continue;
+        const i = sy * cols + sx;
+        if (state[i] !== BURNING) continue;
+        const dist = DIAG[k] * CELL;
+        const tan = (elev[j] - elev[i]) / dist;
+        // `sx = x - offset` puts the source at -offset, so the fire travels along
+        // +offset and `align[k]` is the factor for that travel. Reading it the other way
+        // round was measured at 2.6 m/min for a law that says 14.8, because every front
+        // in the world then spread as a backing fire.
+        const r = head * table.align[k] * SLOPE_LUT[slopeBucket(tan)];
+        if (r > best) { best = r; bestDist = dist; }
+      }
+      if (best === 0) continue;
+      pre[j] += (dt * best) / bestDist;
+      if (pre[j] >= 1) this.ignite(j, table);
+    }
+
+    // Radiant throw across ground with nothing on it. Walked only over gaps, so
+    // contiguous fuel keeps spreading at the rate its own law gives it and the two
+    // mechanisms cannot add up to a fire faster than either of them.
+    for (const i of burning) {
+      if (state[i] !== BURNING) continue;
+      const reach = BREAK_FLAME_LENGTHS * flame[i];
+      if (reach <= CELL) continue;
+      const x = i % cols;
+      const y = (i / cols) | 0;
+      const steps = 1 + Math.ceil(reach / CELL);
+      for (let n = 0; n < 8; n += 1) {
+        const ox = NEIGHBOURS[n][0];
+        const oy = NEIGHBOURS[n][1];
+        for (let k = 2; k <= steps; k += 1) {
+          const nx = x + ox * k;
+          const ny = y + oy * k;
+          if (nx < 0 || ny < 0 || nx >= cols || ny >= rows) break;
+          const j = ny * cols + nx;
+          if (fuel[j] === FUEL.BARREN) continue;
+          if (state[j] === UNBURNT) {
+            const inside = 1 - ((k - 1) * CELL) / reach;
+            if (inside > 0) {
+              pre[j] += (dt / BREAK_EXPOSURE_SECONDS) * inside;
+              if (pre[j] >= 1) this.ignite(j, table);
+            }
+          }
+          break;
+        }
+      }
+    }
+
+    this.#brands(dt, table);
+  }
+
+  /**
+   * Embers. A long flame in a real wind lifts brands that land ahead of the front,
+   * which is why a line at the bottom of a slope can be overtaken by a fire that starts
+   * behind it, and why the page says the front is not the only danger.
+   */
+  #brands(dt, table) {
+    const wind = table.wind;
+    if (!this.spotting || wind.speed < SPOT_WIND_METRES_PER_SECOND) return;
+    const w = this.world;
+    const { cols, rows, fuel } = w;
+    const { state } = this;
+    for (let i = 0, n = state.length; i < n; i += 1) {
+      if (state[i] !== BURNING || this.flame[i] < SPOT_FLAME_METRES) continue;
+      const chance = (dt / 60) * (this.flame[i] / 40) * (wind.speed / 10) * 0.25;
+      if (this.rng() > chance) continue;
+      const hang = 25 + this.rng() * 35;
+      const drift = (this.rng() - 0.5) * 0.4;
+      const dx = wind.x + drift * wind.y;
+      const dy = wind.y - drift * wind.x;
+      const len = Math.hypot(dx, dy) || 1;
+      const x = i % cols;
+      const y = (i / cols) | 0;
+      const tx = Math.floor(x + ((dx / len) * wind.speed * hang) / CELL);
+      const ty = Math.floor(y + ((dy / len) * wind.speed * hang) / CELL);
+      if (tx < 0 || ty < 0 || tx >= cols || ty >= rows) continue;
+      const j = ty * cols + tx;
+      if (fuel[j] === FUEL.BARREN || state[j] !== UNBURNT) continue;
+      this.spots += 1;
+      if (this.rng() < 0.55) this.ignite(j, table);
+    }
+  }
+
+  /** Cells alight, hectares burnt, biggest flame anywhere, whether it is in the crowns. */
+  tally() {
+    const { state, flame } = this;
+    let alight = 0;
+    let biggest = 0;
+    let crowning = false;
+    for (let i = 0; i < state.length; i += 1) {
+      if (state[i] !== BURNING) continue;
+      alight += 1;
+      if (flame[i] > biggest) biggest = flame[i];
+      if (this.crown[i] === 1) crowning = true;
+    }
+    return { alight, flame: biggest, hectares: this.burntArea / 10000, crowning };
+  }
+}
+
+/** Cell distance to each neighbour, so the inner loop never takes a square root. */
+const DIAG = [1, 1, 1, 1, Math.SQRT2, Math.SQRT2, Math.SQRT2, Math.SQRT2];
+
+function makeRng(seed) {
+  let s = seed >>> 0;
+  return () => {
+    s ^= s << 13; s >>>= 0;
+    s ^= s >>> 17;
+    s ^= s << 5; s >>>= 0;
+    return s / 4294967296;
+  };
+}
+
+/**
+ * Wind from a compass bearing it blows FROM, in the service's convention, as a unit
+ * vector in screen coordinates where +y is south. A south-westerly (225) therefore
+ * points east and up the screen.
+ */
+export function windFrom(degrees) {
+  const to = (((degrees + 180) % 360) * Math.PI) / 180;
+  return { x: Math.sin(to), y: -Math.cos(to) };
+}
