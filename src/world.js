@@ -175,11 +175,40 @@ export function makeWorld(seed, cols, rows) {
       const d = Math.abs(y - creek[x]);
       const floor = 120;
       const rise = Math.min(300, Math.pow(Math.min(d / (rows * 0.42), 1), 1.5) * 380);
-      const bumps = (fbm(detail, u, v) - 0.5) * 90;
-      const h = floor + rise + bumps + (fbm(ridges, u, v) - 0.5) * 140;
+      const bumps = (fbm(detail, u, v) - 0.5) * 42;
+      const h = floor + rise + bumps + (fbm(ridges, u, v) - 0.5) * 96;
       elev[i] = Math.max(60, h);
       wet[i] = Math.max(0, 1 - d / 6);
     }
+  }
+
+  // Ground smoothed before anything reads it, twice over. A cell is 15 m, so a lattice
+  // octave at 83 cells puts metre-scale relief into metre-scale cells: the picture comes
+  // out crumpled foil rather than country, and -- worse -- the slope between two cells
+  // then reaches 0.6, where exp(3.7 tan theta) has long since saturated against its
+  // ceiling and the model stops telling uphill from very uphill. Three passes of a 3x3
+  // kernel leave ridges and a valley floor and put the typical slope back in the 0.05 to
+  // 0.3 range the slope term is fitted to.
+  for (let pass = 0; pass < 3; pass += 1) {
+    const out = new Float32Array(count);
+    for (let y = 0; y < rows; y += 1) {
+      for (let x = 0; x < cols; x += 1) {
+        let sum = 0;
+        let n = 0;
+        for (let dy = -1; dy <= 1; dy += 1) {
+          const yy = y + dy;
+          if (yy < 0 || yy >= rows) continue;
+          for (let dx = -1; dx <= 1; dx += 1) {
+            const xx = x + dx;
+            if (xx < 0 || xx >= cols) continue;
+            sum += elev[yy * cols + xx];
+            n += 1;
+          }
+        }
+        out[y * cols + x] = sum / n;
+      }
+    }
+    elev.set(out);
   }
 
   // Fuel from height and water, with patches so no band is a clean contour line: a
