@@ -105,9 +105,14 @@ footer a { color: var(--ember); }
 /* A phone on its side has no height, and the map is the thing that must keep it. */
 @media (max-height: 620px) and (min-width: 700px) {
   body { padding-bottom: 12px; }
-  .lede .about { display: none; }
+  /* On its side there is no height to spare, so the page keeps one instruction -- the two
+   * gestures -- and gives the rest of the viewport to the valley. The full sentence is
+   * still there above the fold in every other shape, and under the map in this one. */
+  .lede .about, .lede .long { display: none; }
   main { grid-template-columns: minmax(0, 1fr) minmax(280px, 320px); }
-  canvas#map { aspect-ratio: auto; height: calc(100vh - 168px); }
+  header { padding-bottom: 0; }
+  h1 { font-size: 22px; }
+  canvas#map { aspect-ratio: auto; height: calc(100vh - 108px); }
   .panel { padding: 9px; gap: 9px; }
   .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   canvas#strip { height: 56px; }
@@ -118,7 +123,7 @@ footer a { color: var(--ember); }
 <div class="wrap">
   <header>
     <h1>BREAK<em>LINE</em></h1>
-    <p class="lede"><span class="about">A valley, a hot afternoon forecast, and the lines you can cut before the wind turns. </span>The fire is <b>computed, not painted</b>: wind, slope, fuel and moisture set how fast it runs, how tall the flame stands, and how wide a break has to be to stop it. Drag on the map to cut a line. Tap with the torch to light a backburn.</p>
+    <p class="lede"><span class="about">A valley, a hot afternoon forecast, and the lines you can cut before the wind turns. </span><span class="long">The fire is <b>computed, not painted</b>: wind, slope, fuel and moisture set how fast it runs, how tall the flame stands, and how wide a break has to be to stop it. </span><span>Drag on the map to cut a line. Tap with the torch to light a backburn.</span></p>
   </header>
 
   <main>

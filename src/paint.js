@@ -40,7 +40,7 @@ const BURNT_COLOUR = [52, 45, 40];
 // A green flush where the creek keeps the grass alive into February.
 const GREEN_FLUSH = [146, 168, 98];
 
-const SMOKE_LIMIT = 220;
+const SMOKE_LIMIT = 340;
 /** Burning cells per puff of smoke. Ten is tuned so a storm front of a few hundred
  *  alight cells fills the budget and a smouldering corner still shows a thread. */
 const PUFF_PER_CELLS = 10;
@@ -64,6 +64,22 @@ const PUFF_PEAK = 0.55;
  *  draw, and nothing else. `fire.js` reads the true slope out of `world.elev` and never
  *  sees this number. */
 const RELIEF_EXAGGERATION = 2.6;
+
+/** Contour interval, metres. Every 20 m over the 340 m of relief this valley has, with a
+ *  heavier line every fifth, which is what a topographic map does and why one reads at a
+ *  glance: the shading says which way the ground falls and the lines say how steeply, and
+ *  the eye gets the ridge without having to be told. These are drawn from the same
+ *  `world.elev` the slope term of the spread law integrates, so the ground you can read is
+ *  literally the ground the fire is running over. */
+const CONTOUR_METRES = 20;
+const CONTOUR_EVERY = 5;
+const CONTOUR_INK = 0.22;
+const INDEX_INK = 0.4;
+
+/** Per-pixel brightness variation, as a fraction. Dry grass is not one colour at 5 m, and
+ *  an interpolated field without any grain looks like a photograph out of focus rather
+ *  than a map of a hillside. */
+const GRAIN = 0.055;
 
 /** One radial flame sprite per decade of size, so a frame of 400 flames is 400
  *  `drawImage` calls of three cached bitmaps rather than 400 gradients. */
@@ -156,6 +172,7 @@ export class Painter {
    *  device pixel ratio. A canvas sized in CSS pixels and stretched by the browser is the
    *  usual source of blur, and blur is the complaint this project has been given twice. */
   resize(width, height, dpr) {
+    this.terrainDirty = true; // the contours are drawn at device resolution
     this.dpr = dpr;
     this.canvas.width = Math.round(width * dpr);
     this.canvas.height = Math.round(height * dpr);
@@ -215,9 +232,25 @@ export class Painter {
     this.gradient = gradient;
   }
 
+  /**
+   * The contour interval for the current zoom.
+   *
+   * Twenty metres if the screen can put three samples between two lines, and double until
+   * it can. Drawing a line closer together than the pixels does not produce a more detailed
+   * map: at a phone's 1.9 samples per cell, a 20 m interval comes out as moire over the
+   * valley floor, which is the opposite of what a contour line is for.
+   */
+  contourInterval() {
+    const metresPerPixel = CELL / (this.cellPx * this.dpr);
+    let interval = CONTOUR_METRES;
+    while (interval / metresPerPixel < 3) interval *= 2;
+    return interval;
+  }
+
   paintField() {
     const { cols, rows } = this.world;
     const f = this.fieldScale;
+    const contour = this.contourInterval();
     const data = this.fieldPixels.data;
     let o = 0;
     for (let fy = 0; fy < rows * f; fy += 1) {
@@ -245,11 +278,41 @@ export class Painter {
         ny /= len;
         const nz = 1 / len;
         const lightness = Math.max(0, nx * SUN.x + ny * SUN.y + nz * SUN.z);
-        const shade = 0.58 + 0.80 * lightness;
+        // The floor is high enough that a south face is still a hillside rather than a hole:
+        // the valley's own relief is only 340 m, and a shade range tuned for mountains turns
+        // it into silhouette.
+        const shade = 0.62 + 0.82 * lightness;
         const cool = (1 - lightness) * 16;
-        data[o] = clamp255((this.base[a * 3] * wa + this.base[b * 3] * wb + this.base[c * 3] * wc + this.base[d * 3] * wd) * shade - cool);
-        data[o + 1] = clamp255((this.base[a * 3 + 1] * wa + this.base[b * 3 + 1] * wb + this.base[c * 3 + 1] * wc + this.base[d * 3 + 1] * wd) * shade);
-        data[o + 2] = clamp255((this.base[a * 3 + 2] * wa + this.base[b * 3 + 2] * wb + this.base[c * 3 + 2] * wc + this.base[d * 3 + 2] * wd) * shade + cool);
+        let cr = this.base[a * 3] * wa + this.base[b * 3] * wb + this.base[c * 3] * wc + this.base[d * 3] * wd;
+        let cg = this.base[a * 3 + 1] * wa + this.base[b * 3 + 1] * wb + this.base[c * 3 + 1] * wc + this.base[d * 3 + 1] * wd;
+        let cb = this.base[a * 3 + 2] * wa + this.base[b * 3 + 2] * wb + this.base[c * 3 + 2] * wc + this.base[d * 3 + 2] * wd;
+
+        // Contours, drawn where the interpolated height crosses a multiple of the interval
+        // and given a width in the same units: how fast the level changes across one field
+        // pixel is the slope over CELL/fieldScale metres, so the line stays one pixel wide
+        // on a scarp and stays one pixel wide on a gentle rise instead of smearing into a
+        // band. Antialiasing falls out of the same comparison.
+        const h = this.world.elev[a] * wa + this.world.elev[b] * wb + this.world.elev[c] * wc + this.world.elev[d] * wd;
+        const level = h / contour;
+        const floorLevel = Math.floor(level);
+        const frac = level - floorLevel;
+        const trueSlope = Math.sqrt(nx * nx + ny * ny) / RELIEF_EXAGGERATION;
+        const rate = (trueSlope * CELL) / f / contour;
+        const distance = Math.min(frac, 1 - frac);
+        const index = floorLevel % CONTOUR_EVERY === 0 || floorLevel % CONTOUR_EVERY === CONTOUR_EVERY - 1;
+        const width = rate * (index ? 1.9 : 1);
+        if (distance < width) {
+          const ink = (1 - distance / width) * (index ? INDEX_INK : CONTOUR_INK);
+          cr *= 1 - ink;
+          cg *= 1 - ink * 0.97;
+          cb *= 1 - ink * 0.9;
+        }
+
+        // Grain, hashed from the pixel offset so it is the same grain every rebuild.
+        const grain = 1 + hash2(o)[1] * GRAIN;
+        data[o] = clamp255(cr * grain * shade - cool);
+        data[o + 1] = clamp255(cg * grain * shade);
+        data[o + 2] = clamp255(cb * grain * shade + cool);
         data[o + 3] = 255;
         o += 4;
       }

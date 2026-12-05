@@ -318,6 +318,11 @@ export class Fire {
       if (state[i] === BURNING) burning.push(i);
     }
     this.burningCount = burning.length;
+    // Kept, not just counted: the painter needs to place smoke on cells that are actually
+    // alight, and sampling the grid blind was measured at an empty plume over a fire with
+    // 3,540 cells burning, because four hours in, most of the grid is burnt and the odds
+    // of hitting a hot cell in forty tries are one in ten.
+    this.burningCells = burning;
     if (burning.length === 0) {
       this.lastMaxROS = 0;
       return;
