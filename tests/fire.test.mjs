@@ -72,7 +72,7 @@ function breeze(kmh, fromDegrees) {
  * a backing fire is measured as a backing fire instead of inferred from the head fire and
  * a ratio the model itself produced.
  */
-function spreadAcross(world, { kmh, from, fmc, against = false, spotting = false, beyond = null }) {
+function spreadAcross(world, { kmh, from, fmc, against = false, spotting = false, beyond = null, seconds = 2400, dt = 1 }) {
   const wind = breeze(kmh, from);
   const fire = new Fire(world, { seed: 11, spotting });
   const table = buildTable(fmc, wind);
@@ -84,10 +84,9 @@ function spreadAcross(world, { kmh, from, fmc, against = false, spotting = false
   for (let y = 0; y < rows; y += 1) fire.ignite(y * cols + start, table);
 
   const reached = new Map();
-  const dt = 1;
   let t = 0;
   const first = 600;
-  const last = 2400;
+  const last = seconds;
   while (t <= last) {
     fire.step(dt, table);
     t += dt;
@@ -113,7 +112,7 @@ function spreadAcross(world, { kmh, from, fmc, against = false, spotting = false
       if (i % cols > beyond) past += 1;
     }
   }
-  return { ros: metres / ((b - a) / 60), past, tally: fire.tally() };
+  return { ros: metres / ((b - a) / 60), past, tally: fire.tally(), spots: fire.spots };
 }
 
 console.log('== a head fire on flat dry grass, against the published band ==');
@@ -154,38 +153,51 @@ console.log('== slope ==');
 
 console.log('== a break holds a fire if it is wider than the flame can throw ==');
 {
-  const law = spreadLaw(FUEL.FOREST, 0.06, 11);
-  const need = breakWidthFor(law.flame);
-  check('the forest flame a storm produces needs between one and three cells of break',
-    need > CELL && need < 3 * CELL, `flame ${law.flame.toFixed(1)} m, so ${need.toFixed(1)} m at ${BREAK_FLAME_LENGTHS} flame lengths`);
-
-  const open = spreadAcross(plane({ fuel: FUEL.FOREST }), { kmh: 40, from: 270, fmc: 0.06 });
-  check('with nothing in the way the front runs', open.ros > 5, `${open.ros.toFixed(1)} m/min in forest`);
-
-  // The line goes in at column 40 so the front reaches it well inside a 2400 s run:
-  // at 24 m/min the fire needs 25 minutes to get to column 90, and a crossing after the
-  // last step is not a crossing.
+  // The published rule is a width: a break holds when it is 1.5 mean flame lengths
+  // across. These measure the rule from both sides -- a fuel whose flame is shorter than
+  // one cell, and a fuel whose flame is longer than one cell but shorter than two -- so
+  // the check is about width and not about how long the run was allowed to be.
   const cut = (world, columns) => {
     for (const c of columns) for (let y = 0; y < world.rows; y += 1) world.fuel[y * world.cols + c] = FUEL.BARREN;
     return world;
   };
-  const one = spreadAcross(cut(plane({ fuel: FUEL.FOREST }), [40]), { kmh: 40, from: 270, fmc: 0.06, beyond: 40 });
-  check('one cell of break is not enough for a crown fire', one.past > 0,
-    `${one.past} cells burnt beyond a ${CELL} m break`);
-  const three = spreadAcross(cut(plane({ fuel: FUEL.FOREST }), [40, 41, 42]), { kmh: 40, from: 270, fmc: 0.06, beyond: 42 });
-  check('three cells of break are enough', three.past === 0,
-    `${three.past} cells beyond a ${3 * CELL} m break, ${three.tally.hectares.toFixed(1)} ha burnt before it`);
+  const storm = { kmh: 40, from: 270, fmc: 0.06, seconds: 3600 };
+
+  const grassLaw = spreadLaw(FUEL.GRASS, 0.06, 11);
+  const forestLaw = spreadLaw(FUEL.FOREST, 0.06, 11);
+  check('the storm puts grass under one cell of flame and forest over one but under two',
+    breakWidthFor(grassLaw.flame) < CELL && breakWidthFor(forestLaw.flame) > CELL && breakWidthFor(forestLaw.flame) < 2 * CELL,
+    `grass ${grassLaw.flame.toFixed(1)} m needs ${breakWidthFor(grassLaw.flame).toFixed(1)} m, forest ${forestLaw.flame.toFixed(1)} m needs ${breakWidthFor(forestLaw.flame).toFixed(1)} m`);
+
+  const open = spreadAcross(cut(plane({ fuel: FUEL.FOREST }), []), storm);
+  check('with nothing in the way the front runs', open.ros > 5, `${open.ros.toFixed(1)} m/min in forest`);
+
+  const grassHold = spreadAcross(cut(plane({ fuel: FUEL.GRASS }), [40]), { ...storm, beyond: 40 });
+  check('a break wider than the flame holds, even one cell of grass', grassHold.past === 0,
+    `${grassHold.past} cells beyond a ${CELL} m break, ${grassHold.tally.hectares.toFixed(1)} ha burnt before it`);
+
+  const forestCross = spreadAcross(cut(plane({ fuel: FUEL.FOREST }), [40]), { ...storm, beyond: 40 });
+  check('a break narrower than the flame is crossed', forestCross.past > 0,
+    `${forestCross.past} cells burnt beyond a ${CELL} m break, ${(CELL / breakWidthFor(forestLaw.flame)).toFixed(2)} of the width it needs`);
+
+  const forestHold = spreadAcross(cut(plane({ fuel: FUEL.FOREST }), [40, 41]), { ...storm, beyond: 41 });
+  check('one more cell of the same line is enough', forestHold.past === 0,
+    `${forestHold.past} cells beyond a ${2 * CELL} m break, ${forestHold.tally.hectares.toFixed(1)} ha burnt before it`);
 }
 
 console.log('== brands carry fire across a break that would otherwise hold ==');
 {
-  const cut = plane({ fuel: FUEL.FOREST, cols: 200 });
-  for (const c of [40, 41, 42]) for (let y = 0; y < cut.rows; y += 1) cut.fuel[y * cut.cols + c] = FUEL.BARREN;
-  const stopped = spreadAcross(cut, { kmh: 40, from: 270, fmc: 0.06, spotting: false, beyond: 42 });
-  const spotted = spreadAcross(cut, { kmh: 40, from: 270, fmc: 0.06, spotting: true, beyond: 42 });
-  check('a storm throws brands past a line that stops the front',
-    stopped.past === 0 && spotted.past > 0,
-    `beyond the line: ${stopped.past} cells without brands, ${spotted.past} with`);
+  // A front the length of the valley the game ships, because embers are counted per
+  // metre of it: a 40-cell channel lifts about one brand an hour and the test would be
+  // measuring its own seed rather than the mechanism.
+  const cut = plane({ fuel: FUEL.FOREST, cols: 200, rows: 150 });
+  for (const c of [40, 41]) for (let y = 0; y < cut.rows; y += 1) cut.fuel[y * cut.cols + c] = FUEL.BARREN;
+  const run = { kmh: 40, from: 270, fmc: 0.06, beyond: 41, seconds: 7200, dt: 2 };
+  const stopped = spreadAcross(cut, { ...run, spotting: false });
+  const spotted = spreadAcross(cut, { ...run, spotting: true });
+  check('a storm throws brands past a line that stops the front, and some of them hold',
+    stopped.past === 0 && stopped.spots === 0 && spotted.spots > 0 && spotted.past > 0,
+    `${stopped.past} cells and ${stopped.spots} brands without spotting; ${spotted.spots} brands lifted with it, ${(spotted.past * 0.0225).toFixed(0)} ha beyond the line`);
 }
 
 console.log('== the step is cheap enough to run at sixty frames ==');

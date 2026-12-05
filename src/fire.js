@@ -66,17 +66,38 @@ const FLAME_B = 0.46;
  *  end of that range, so a line the page calls wide enough errs towards losing anyway. */
 export const BREAK_FLAME_LENGTHS = 1.5;
 
-/** Seconds of exposure at the failure limit before the far side of a break lights.
- *  Well inside the limit it is much shorter, by the square of how far inside. */
-/** Seconds of exposure a gap needs at the failure limit, falling away as the break gets
- *  narrow against the flame. A square falloff on a 90 s base made every break a fire
- *  could reach safe, which deleted the decision the game is about; this is set so a gap
- *  at half the limit takes about a minute of sustained flame. */
-export const BREAK_EXPOSURE_SECONDS = 6;
+/** How much of the front's own rate of spread arrives on the far side of a bare gap,
+ *  as a function of how wide that gap is against the flame. The rule is linear in the
+ *  width and reaches zero at `BREAK_FLAME_LENGTHS` flame lengths, which is the published
+ *  width rule itself: a break that wide cannot be crossed at all, and one a third of it
+ *  is nearly as good as contiguous fuel. There is deliberately no separate clock here --
+ *  an exposure time constant would be a second, tunable story about the same heat, and
+ *  the first one (6 s, whatever the flame) let a crowning front ignite every cell within
+ *  reach in a single step, which is how the whole valley went up in ninety minutes. */
+export function gapPenalty(gapMetres, reachMetres) {
+  if (gapMetres <= 0) return 1;
+  return Math.max(0, 1 - gapMetres / reachMetres);
+}
 
-/** Brands lift from a flame this long in a wind this strong. */
+/** Brands lift from a flame this long in a wind this strong. Below both, no spotting. */
 export const SPOT_FLAME_METRES = 8;
 export const SPOT_WIND_METRES_PER_SECOND = 4;
+
+/** Spot fires started, per metre of crowning front, per second, at one flame length and
+ *  one threshold wind above both. `assumed`: embers are counted per metre of front rather
+ *  than per burning cell because a cell is an artefact of the grid -- a rate per cell
+ *  would make the number of spot fires depend on how finely the map happens to be cut up,
+ *  and the old rate (0.25 per cell per minute at 10 m/s) lifted roughly one brand per
+ *  cell per minute from a crowning front, which is a firestorm no line can answer. The
+ *  behaviour it is set against, measured here and in `tests/fire.test.mjs`: a crowning
+ *  front in a 40 km/h storm lifts a brand about every twenty minutes, which is often
+ *  enough that a line is never a wall and rare enough that the line is still worth
+ *  cutting. */
+export const SPOT_PER_METRE_SECOND = 3e-7;
+
+/** The chance a brand that lands on fuel actually holds. Half, because an ember that
+ *  arrives on damp ground or in the middle of a rock bar does nothing. */
+export const SPOT_HOLD_CHANCE = 0.55;
 
 /** Extra rate of spread when the fire has found the crowns, and the foliage load it
  *  then burns. Crown runs are the top of the band, and they are the reason a fire can
@@ -255,6 +276,7 @@ export class Fire {
     this.flame = new Float32Array(count);
     this.crown = new Uint8Array(count);
     this.burntArea = 0;
+    this.burningCount = 0;
     this.lastMaxROS = 0;
     this.spots = 0;
     this.spotting = spotting;
@@ -295,6 +317,7 @@ export class Fire {
     for (let i = 0, n = state.length; i < n; i += 1) {
       if (state[i] === BURNING) burning.push(i);
     }
+    this.burningCount = burning.length;
     if (burning.length === 0) {
       this.lastMaxROS = 0;
       return;
@@ -353,34 +376,49 @@ export class Fire {
       if (pre[j] >= 1) this.ignite(j, table);
     }
 
-    // Radiant throw across ground with nothing on it. Walked only over gaps, so
-    // contiguous fuel keeps spreading at the rate its own law gives it and the two
-    // mechanisms cannot add up to a fire faster than either of them.
+    // Radiant throw, and the only case it is asked about: bare ground between two pieces
+    // of fuel. Each ray walks out over gap cells and stops at the first one with anything
+    // on it, so contiguous fuel is spread by contact alone -- the two mechanisms cannot
+    // both pour heat into the same cell and make a front faster than either law. The heat
+    // that does arrive is the target's own rate of spread, discounted for the width of
+    // the gap against the flame, integrated exactly as contact is: the far side of a
+    // narrow break in a storm lights in minutes, and the far side of a wide one never
+    // does, out of the same arithmetic that says a break has to be a flame length and a
+    // half across.
     for (const i of burning) {
-      if (state[i] !== BURNING) continue;
-      const reach = BREAK_FLAME_LENGTHS * flame[i];
+      // The flame that stands at the edge of a line is the fuel's own flame, held for as
+      // long as the fuel beside the line lasts -- not the instantaneous flame of `flame[i]`,
+      // which is the profile of one cell and is gone in minutes. That distinction is what
+      // makes width the decision: a grass head (4.5 m flame) cannot reach across even one
+      // cell at any wind, and a crowning forest head (12.3 m) reaches across one cell and
+      // not two, because its own flame is 18.5 m and the gap between is 15 m or 30 m.
+      const reach = BREAK_FLAME_LENGTHS * table.flame[fuel[i] * SITE_BUCKETS + site[i]];
       if (reach <= CELL) continue;
       const x = i % cols;
       const y = (i / cols) | 0;
-      const steps = 1 + Math.ceil(reach / CELL);
+      const limit = 1 + Math.ceil(reach / CELL);
       for (let n = 0; n < 8; n += 1) {
         const ox = NEIGHBOURS[n][0];
         const oy = NEIGHBOURS[n][1];
-        for (let k = 2; k <= steps; k += 1) {
+        let k = 1;
+        for (; k <= limit; k += 1) {
           const nx = x + ox * k;
           const ny = y + oy * k;
           if (nx < 0 || ny < 0 || nx >= cols || ny >= rows) break;
-          const j = ny * cols + nx;
-          if (fuel[j] === FUEL.BARREN) continue;
-          if (state[j] === UNBURNT) {
-            const inside = 1 - ((k - 1) * CELL) / reach;
-            if (inside > 0) {
-              pre[j] += (dt / BREAK_EXPOSURE_SECONDS) * inside;
-              if (pre[j] >= 1) this.ignite(j, table);
-            }
-          }
-          break;
+          if (fuel[ny * cols + nx] !== FUEL.BARREN) break;
         }
+        if (k < 2 || k > limit) continue; // no gap to cross, or nothing beyond it
+        const j = (y + oy * k) * cols + (x + ox * k);
+        if (state[j] !== UNBURNT) continue;
+        const inside = gapPenalty((k - 1) * CELL, reach);
+        if (inside <= 0) continue;
+        const head = table.head[fuel[j] * SITE_BUCKETS + site[j]];
+        if (head === 0) continue;
+        const dist = DIAG[n] * k * CELL;
+        const tan = (elev[j] - elev[i]) / dist;
+        const r = head * table.align[n] * SLOPE_LUT[slopeBucket(tan)] * inside;
+        pre[j] += (dt * r) / dist;
+        if (pre[j] >= 1) this.ignite(j, table);
       }
     }
 
@@ -400,7 +438,10 @@ export class Fire {
     const { state } = this;
     for (let i = 0, n = state.length; i < n; i += 1) {
       if (state[i] !== BURNING || this.flame[i] < SPOT_FLAME_METRES) continue;
-      const chance = (dt / 60) * (this.flame[i] / 40) * (wind.speed / 10) * 0.25;
+      if (!liftsBrands(this, cols, rows, i % cols, (i / cols) | 0)) continue;
+      const chance = SPOT_PER_METRE_SECOND * CELL * dt
+        * (this.flame[i] / SPOT_FLAME_METRES - 1)
+        * (wind.speed / SPOT_WIND_METRES_PER_SECOND - 1);
       if (this.rng() > chance) continue;
       const hang = 25 + this.rng() * 35;
       const drift = (this.rng() - 0.5) * 0.4;
@@ -415,7 +456,7 @@ export class Fire {
       const j = ty * cols + tx;
       if (fuel[j] === FUEL.BARREN || state[j] !== UNBURNT) continue;
       this.spots += 1;
-      if (this.rng() < 0.55) this.ignite(j, table);
+      if (this.rng() < SPOT_HOLD_CHANCE) this.ignite(j, table);
     }
   }
 
@@ -433,6 +474,29 @@ export class Fire {
     }
     return { alight, flame: biggest, hectares: this.burntArea / 10000, crowning };
   }
+}
+
+/**
+ * Is this burning cell on an edge the wind can carry brands away from?
+ *
+ * Ground that has already burnt does not count, so a cell in the middle of the burn --
+ * where an ember would land on ash and be invisible -- lifts nothing. Ground with no fuel
+ * in it does count: a fire held at your line is the single most dangerous place on the
+ * map for the ground behind it, and gating on unburnt fuel alone was measured at zero
+ * brands from exactly the cells standing at the break.
+ */
+function liftsBrands(fire, cols, rows, x, y) {
+  for (let dy = -1; dy <= 1; dy += 1) {
+    for (let dx = -1; dx <= 1; dx += 1) {
+      if (dx === 0 && dy === 0) continue;
+      const nx = x + dx;
+      const ny = y + dy;
+      if (nx < 0 || ny < 0 || nx >= cols || ny >= rows) continue;
+      const j = ny * cols + nx;
+      if (fire.state[j] !== BURNT) return true;
+    }
+  }
+  return false;
 }
 
 /** Cell distance to each neighbour, so the inner loop never takes a square root. */
