@@ -24,13 +24,16 @@ const smoothstep = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
 /**
  * Fine dead fuel moisture, as a fraction.
  *
- * 30 per cent at dawn, which is the no-spread line, down to 6 per cent in the worst
- * hour. Both ends sit inside the range the models are built for.
+ * 22 per cent at dawn and 6 per cent by two in the afternoon. The dawn value is not the
+ * no-spread line, and that is deliberate: a fire started in the morning has to creep
+ * rather than die, because the whole shape of the day is that you get an hour of slow
+ * fire in which to cut the lines that the afternoon will test. At 30 per cent it does not
+ * start at all, which is true of some mornings and is not a game.
  */
 export function dayMoisture(hour) {
   const drying = smoothstep((hour - 8) / 6);
-  const recovery = smoothstep((hour - 16) / 5) * 0.06;
-  return 0.30 - 0.24 * drying + recovery;
+  const recovery = smoothstep((hour - 16) / 5) * 0.05;
+  return 0.22 - 0.16 * drying + recovery;
 }
 
 /** Wind speed in m/s: a calm morning, a strong afternoon, and gusts on top. */
