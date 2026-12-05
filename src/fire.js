@@ -283,6 +283,11 @@ export class Fire {
     // Cells lit during the last step, so the painter can add their glow without
     // scanning a grid that did not change.
     this.justLit = [];
+    // Where brands came down during the last step, whether or not they held. The day reads
+    // this to decide whether a building took fire from an ember, because that -- not heat
+    // radiated across ground you cleared -- is how houses are actually lost, and the two
+    // causes need to be said differently on the page.
+    this.brandLands = [];
     this.rng = makeRng(seed);
   }
 
@@ -312,6 +317,7 @@ export class Fire {
     const { cols, rows, fuel, elev, site } = w;
     const { state, pre, age, flame } = this;
     this.justLit.length = 0;
+    this.brandLands.length = 0;
 
     const burning = [];
     for (let i = 0, n = state.length; i < n; i += 1) {
@@ -448,7 +454,11 @@ export class Fire {
         * (this.flame[i] / SPOT_FLAME_METRES - 1)
         * (wind.speed / SPOT_WIND_METRES_PER_SECOND - 1);
       if (this.rng() > chance) continue;
-      const hang = 25 + this.rng() * 35;
+      // How long a brand stays aloft, in the units the throw below uses. The range starts
+      // short on purpose: short-range ember showers are what ignite a building standing
+      // beside burning grass, and with a minimum of 25 nothing came down closer than about
+      // 200 m, which made any cleared ring round a house a guaranteed save.
+      const hang = 4 + this.rng() * 50;
       const drift = (this.rng() - 0.5) * 0.4;
       const dx = wind.x + drift * wind.y;
       const dy = wind.y - drift * wind.x;
@@ -459,9 +469,12 @@ export class Fire {
       const ty = Math.floor(y + ((dy / len) * wind.speed * hang) / CELL);
       if (tx < 0 || ty < 0 || tx >= cols || ty >= rows) continue;
       const j = ty * cols + tx;
-      if (fuel[j] === FUEL.BARREN || state[j] !== UNBURNT) continue;
+      if (state[j] === BURNT || state[j] === BURNING) continue;
+      // Recorded whether or not the ground it came down on can burn. An ember over ground
+      // you cleared still arrives, and a building is not made of the ground it stands on.
       this.spots += 1;
-      if (this.rng() < SPOT_HOLD_CHANCE) this.ignite(j, table);
+      this.brandLands.push(j);
+      if (fuel[j] !== FUEL.BARREN && this.rng() < SPOT_HOLD_CHANCE) this.ignite(j, table);
     }
   }
 

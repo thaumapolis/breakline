@@ -25,9 +25,25 @@ const CUT_COST = { 0: 0.35, 1: 1, 2: 1.9, 3: 3.4 };
  *  shows a house roughly 40 minutes before it burns and a crew about one line's work. */
 const THREAT_LOOKAHEAD = 20;
 
-/** A crew's day, in metres of line, and how fast more of it appears while they work. */
+/** What the crew can cut in a day, in metres of line.
+ *
+ *  There is no second wind in this number and no accrual while you wait, and that is the
+ *  decision the game turns on: 520 m is enough to clear two of the three places properly,
+ *  or to hold one of them for a long time with a wide line, and it is not enough to wall a
+ *  3 km valley. A crew that spends it on the wrong hillside has nothing left at four
+ *  o'clock, which is what a real crew has. */
 export const LABOUR_START = 520;
-export const LABOUR_REGAIN_PER_SECOND = 0.055;
+
+/** How close a brand has to come down to a building for the building to take fire.
+ *
+ *  Sixty metres, which is much further than the flame reaches and much closer than a brand
+ *  can fly. The gap is the point: a house does not burn because radiant heat arrived across
+ *  ground you cleared -- it burns because embers collect in a gutter, a verandah or a pile
+ *  of bark beside the fence, and a crowning fire in a north-westerly delivers them over the
+ *  top of any line you can cut by hand. Clearing still matters, because it is what keeps
+ *  the flame itself off the building; it is not a guarantee, and a game in which it were
+ *  would be a game in which the fire was never the thing you had to answer. */
+export const EMBER_RADIUS_METRES = 60;
 
 export class Day {
   constructor(world, { seed = 4, startHour = 9, endHour = 19, strike = { at: 10.3, cell: null } } = {}) {
@@ -73,7 +89,6 @@ export class Day {
     this.hour += dt / 3600;
     this.weather = weatherAt(Math.min(this.hour, this.endHour + 0.5), this.seed);
     this.table = buildTable(this.weather.fmc, this.weather);
-    this.labour = Math.min(LABOUR_START, this.labour + LABOUR_REGAIN_PER_SECOND * dt);
 
     if (this.stuck && this.hour >= this.strike.at) {
       this.stuck = false;
@@ -98,14 +113,18 @@ export class Day {
   }
 
   /**
-   * Which buildings are gone, and which are about to be.
+   * Which buildings are gone, and which are about to be, and which of the two ways it
+   * happens.
    *
-   * A house is lost when a flame can reach it: radiant heat, not the front, which is why
-   * a fire can take a place across ground you cut and leave the paddock either side of it
-   * unmarked. `threat` is the same test at a distance -- a flame within twenty times the
-   * reach is close enough that the next hour decides it -- and the map draws an amber ring
-   * for it. It lives here rather than in the painter so the ring can never mean something
-   * looser than the rule that actually burns the place down.
+   * A place is lost to the flame -- a burning cell inside the radiant reach, which is the
+   * published break width and can be answered with a line -- or to an ember that came down
+   * on it, which cannot. The two are said differently on the page, because the advice that
+   * goes with them is different: one is a question of how wide your line is, and the other
+   * is a question of how far away you got the fire.
+   *
+   * `threat` is the same pair at a distance, and the painter draws an amber ring for it.
+   * It lives here rather than in the painter so the ring can never mean something looser
+   * than the rule that actually burns the place down.
    */
   #houses(fire) {
     const w = this.world;
@@ -123,13 +142,23 @@ export class Day {
           if (metres < nearest) nearest = metres;
         }
       }
+      let embers = Infinity;
+      for (const j of fire.brandLands) {
+        const metres = Math.hypot((j % w.cols) - house.x, ((j / w.cols) | 0) - house.y) * CELL;
+        if (metres < embers) embers = metres;
+      }
       house.flameMetres = nearest === Infinity ? null : Math.round(nearest);
-      house.threat = !house.lost && nearest <= reach * THREAT_LOOKAHEAD;
+      house.threat = !house.lost
+        && (nearest <= reach * THREAT_LOOKAHEAD || embers < EMBER_RADIUS_METRES * THREAT_LOOKAHEAD);
       if (house.lost) continue;
       if (nearest <= reach) {
         house.lost = true;
         house.threat = false;
         this.say(this.hour, `${house.name} is alight -- the flame reached it across ${Math.round(nearest)} m of ground`);
+      } else if (embers <= EMBER_RADIUS_METRES) {
+        house.lost = true;
+        house.threat = false;
+        this.say(this.hour, `${house.name} is alight -- a brand came down ${Math.round(embers)} m away, over the top of your line`);
       }
     }
   }
