@@ -1,6 +1,6 @@
 # Breakline
 
-<!-- Front page image: docs/thumb.jpg -->
+<!-- Front page image: docs/thumb.png -->
 
 [![check](https://github.com/thaumapolis/breakline/actions/workflows/ci.yml/badge.svg)](https://github.com/thaumapolis/breakline/actions/workflows/ci.yml)
 
@@ -8,11 +8,13 @@ A valley, a hot afternoon forecast, and the firebreaks you cut before the wind t
 
 **▶ [Play it now](https://thaumapolis.github.io/breakline/)** — no install, no network, nothing to build.
 
-![14:18: a crown fire across the ridge behind it, held at the creek, with 19 m of line needed and 520 m of crew untouched](docs/thumb.jpg)
+![13:30, twenty-three hectares in: a crown fire off the ridge, the valley still green below it, 19 m of line needed and none of the 520 m of crew spent](docs/thumb.png)
+
+![The same minute in the browser: the map on the left, and on the right the tools, the forecast strip the fire is actually given, and its measured rate of spread, flame length and the width of line that follows](docs/page.jpg)
 
 ![The same minute on a phone in portrait: the map, then the clock and crew under it, then what the fire is doing](docs/shot-phone.jpg)
 
-**The one claim worth checking:** at 13:30 the board says the line has to be **19 m** wide. Cut a line one cell (15 m) across the valley and the fire walks through it. Cut the same line two cells (30 m) wide and it stops, with 249 ha burnt up to it. That is not two animations; it is one radiant-heat term discounted by the width of the gap.
+**The one claim worth checking:** at 13:30 the board says a line has to be **19 m** wide. Cut one cell (15 m) across a forest front and the fire walks through it -- 2,160 cells alight on the far side of a gap the same model says needs 18.5 m. Cut the same line two cells (30 m) wide and nothing crosses: 0 cells beyond, 29.7 ha burnt up to it. Across the valley itself the difference the line makes by the end of the day is 424 ha left alone against 206 ha held. Those are not three animations; they are one radiant-heat term discounted by the width of the gap, and the first two are printed by `tests/fire.test.mjs` on every commit.
 
 ## What the model is
 
