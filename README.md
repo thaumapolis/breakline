@@ -6,7 +6,7 @@
 
 A valley, a hot afternoon forecast, and the firebreaks you cut before the wind turns. The fire is computed rather than painted: its rate of spread is measured out of the model against the published Australian band, and the width of line that stops it comes out of flame length rather than out of a designer's constant.
 
-**▶ Play it** by opening [`index.html`](index.html) — one file, no install, no network, nothing to build. A link that opens it from the organisation's own site goes here as soon as the deploy that copies this artifact has run; the front page advertises only URLs it has fetched and checked, so the URL cannot be published before the bytes behind it are.
+**▶ [Play it now](https://thaumapolis.github.io/breakline/)** — no install, no network, nothing to build. That link and [`index.html`](index.html) are the same committed file; opening it from disk behaves identically and asks for nothing at all.
 
 ![13:30, twenty-three hectares in: a crown fire off the ridge, the valley still green below it, 19 m of line needed and none of the 520 m of crew spent](docs/thumb.png)
 
