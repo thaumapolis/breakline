@@ -81,6 +81,10 @@ console.log(`engine: ${engineName} from ${engineFrom} at ${executablePath ?? 'it
 // ratio of the class of handset this page has to work on, and a frame painted at dpr 1 is a
 // frame where every "is that pixelated?" judgement would be made against a picture no
 // handset shows. The painter caps the backing store at 3, so this is inside what it does.
+// How long the width fixture runs: 14:30, which is an hour after this day's front finishes
+// crossing the forest to the line. Measured, not guessed -- see the comment on the fixture.
+const RULE_RUN_SECONDS = 5.5 * 3600;
+
 const VIEWPORTS = [
   { name: 'desktop', width: 1280, height: 800, touch: false, dpr: 1 },
   { name: 'phone-portrait', width: 390, height: 844, touch: true, dpr: 2.75 },
@@ -435,14 +439,20 @@ for (const viewport of VIEWPORTS) {
   // many cells wide the line is -- so the ground is set to one fuel along the band and labour
   // is plenty, because what is under test is the gap, not the budget.
   //
-  // They run to 13:30 rather than a shorter hour on purpose. The flame rule is about how far
+  // They run to 14:30 rather than a shorter hour on purpose. The flame rule is about how far
   // a flame can throw heat across a gap, and the morning air on this day gives a metre and a
   // half of flame, which any line at all defeats; the afternoon gives twelve, which is the
-  // case the page is actually making to the person holding the torch.
+  // case the page is actually making to the person holding the torch. It is also how long the
+  // front needs to cross the 1.1 km of forest in front of the line at all: measured on these
+  // seeds the head reaches the gap at about 13:30, having run half a metre a minute for the
+  // first hour of damp, so judging the gap at 13:30 judged an empty road. Both widths then
+  // reported 0 cells beyond -- the wide line "held" for a reason that had nothing to do with
+  // its width, and the narrow line's failure was the fixture's, not the flame's. The arrival
+  // guard below is what keeps that from happening quietly again.
   // Brands are switched off inside the fixture: a front held at a line throws embers, and an
   // ember a kilometre ahead is not a front, so leaving them on would test the wind's long arm
   // rather than the width of the gap. They have their own measurement in the model suite.
-  const ruleRun = ({ widthCells }) => page.evaluate(({ widthCells, forest }) => {
+  const ruleRun = ({ widthCells }) => page.evaluate(({ widthCells, forest, seconds }) => {
     const b = window.breakline;
     const { world, day, fire } = b;
     const { cols, rows } = world;
@@ -457,17 +467,24 @@ for (const viewport of VIEWPORTS) {
       for (let x = line; x < line + widthCells; x += 1) cut += day.cutAt(y * cols + x, fire);
     }
     for (let y = 40; y < rows - 40; y += 2) fire.ignite(y * cols + 25, day.table);
-    b.step(4.5 * 3600);
+    b.step(seconds);
     let beyond = 0;
+    // Cells of front standing on the gap: the arrival guard. A width can only be judged
+    // against a flame that is actually being held there.
+    let atLine = 0;
     for (let i = 0; i < fire.state.length; i += 1) {
       if (fire.state[i] !== 0 && i % cols >= line + widthCells) beyond += 1;
+      if (fire.state[i] !== 0 && i % cols === line - 1) atLine += 1;
     }
-    return { beyond, cut, spots: fire.spots, ha: fire.tally().hectares };
-  }, { widthCells, forest: FUEL.FOREST });
+    return { beyond, atLine, cut, spots: fire.spots, ha: fire.tally().hectares };
+  }, { widthCells, forest: FUEL.FOREST, seconds: RULE_RUN_SECONDS });
   await fresh();
   const narrow = await ruleRun({ widthCells: 1 });
   await fresh();
   const wide = await ruleRun({ widthCells: 2 });
+  check(`${viewport.name}: the front is standing on the gap before its width is judged`,
+    narrow.atLine >= 30 && wide.atLine >= 30,
+    `${narrow.atLine} and ${wide.atLine} cells of front on the line after ${(RULE_RUN_SECONDS / 3600).toFixed(1)} h; the front is lit at 35 points, so 30 is most of it`);
   check(`${viewport.name}: a flame reaches across one cell of line`,
     narrow.beyond > 0 && narrow.cut === 150 * CELL,
     `${narrow.beyond} cells burnt beyond a ${CELL} m line, ${narrow.cut} m cut, no embers`);
