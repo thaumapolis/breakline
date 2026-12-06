@@ -19,8 +19,8 @@
  */
 import { CELL, FUEL, makeWorld } from '../src/world.js';
 import { clock, dayMoisture } from '../src/weather.js';
-import { Fire, moistureFactor } from '../src/fire.js';
-import { Day, LABOUR_START, SEASON_DAYS, standingSentence } from '../src/day.js';
+import { BURNING, BURNT, Fire, moistureFactor } from '../src/fire.js';
+import { CUT, Day, HAND_FLAME_MAX, LABOUR_START, MOP, MOP_COST_METRES, SEASON_DAYS, TONES, standingSentence } from '../src/day.js';
 
 let failures = 0;
 let checks = 0;
@@ -34,6 +34,18 @@ function check(name, ok, detail) {
   }
 }
 
+/** The first cell of this fuel that is well inside the map, so a test can reason about its
+ *  neighbours without falling off the edge of the valley. */
+function middleCell(world, fuel) {
+  for (let y = 6; y < world.rows - 6; y += 1) {
+    for (let x = 6; x < world.cols - 6; x += 1) {
+      const i = y * world.cols + x;
+      if (world.fuel[i] === fuel && world.load[i] > 0) return i;
+    }
+  }
+  throw new Error(`no interior cell of fuel ${fuel} in this valley`);
+}
+
 function freshDay() {
   const world = makeWorld(11, 60, 40);
   return { world, day: new Day(world, { seed: 4, strike: { at: 10.3, cell: null } }) };
@@ -44,7 +56,7 @@ console.log('the crew is charged only for ground that was opened');
   const { world, day } = freshDay();
   const cell = world.fuel.indexOf(FUEL.FOREST);
   const before = day.labour;
-  const metres = day.cutAt(cell, null);
+  const { metres } = day.cutAt(cell, null);
   check('the most expensive fuel still costs less than a day of crew',
     before === LABOUR_START && metres === CELL && day.labour < before && before - day.labour < 4 * CELL,
     `${CELL} m of forest cost ${before - day.labour} m of crew`);
@@ -60,7 +72,7 @@ console.log('an index that is not a cell is refused, not charged');
   for (const index of bogus) {
     const { world, day } = freshDay();
     const cutsBefore = world.cut.reduce((n, v) => n + v, 0);
-    const metres = day.cutAt(index, null);
+    const { metres } = day.cutAt(index, null);
     const cutsAfter = world.cut.reduce((n, v) => n + v, 0);
     check(`${String(index)} costs nothing and opens nothing`,
       metres === 0 && day.labour === LABOUR_START && cutsAfter === cutsBefore,
@@ -81,7 +93,7 @@ console.log('a crew too small for the ground is still refused');
   const { world, day } = freshDay();
   day.labour = 5;
   const cell = world.fuel.indexOf(FUEL.FOREST);
-  const metres = day.cutAt(cell, null);
+  const { metres } = day.cutAt(cell, null);
   check('no line is opened on credit',
     metres === 0 && day.labour === 5 && world.cut[cell] === 0,
     `charged ${metres} m, crew ${day.labour}`);
@@ -332,6 +344,262 @@ console.log('a fire left alight comes into the morning with the player');
   fire.extinguish();
   check('a new season puts the country back and the fire out with it',
     fire.tally().alight === 0, `${fire.tally().alight} cells alight after extinguish()`);
+}
+
+console.log('');
+console.log('the saw works on ground that is not burning');
+{
+  const { world, day } = freshDay();
+  const fire = new Fire(world, { seed: 5 });
+  const grass = middleCell(world, FUEL.GRASS);
+  const rock = world.fuel.indexOf(FUEL.BARREN);
+
+  const opened = day.cutAt(grass, fire);
+  check('standing fuel opens, and is charged',
+    opened.reason === CUT.OPENED && opened.metres === CELL && world.cut[grass] === 1,
+    `${opened.reason}, ${opened.metres} m`);
+  const twice = day.cutAt(grass, fire);
+  // A felled cell *is* bare ground, so there is no separate state for "you cut this one": the
+  // reason says barren and the crew does not move.
+  check('the same cell is not sold twice',
+    twice.reason === CUT.BARREN && twice.metres === 0 && day.labour === LABOUR_START - CELL,
+    `${twice.reason}, crew ${day.labour}`);
+  check('rock is refused by name, not by price',
+    day.cutAt(rock, fire).reason === CUT.BARREN, day.cutAt(rock, fire).reason);
+
+  // The case the rule exists for. The saw refuses ground the fire is in whatever its flame --
+  // there is no version of felling a burning cell -- and the cell is left alight, which is the
+  // half that matters: before this rule a drag through a young fire is how a day got won.
+  fire.ignite(grass + 1, day.table);
+  const refused = day.cutAt(grass + 1, fire);
+  check('a cell the fire is in cannot be felled, and stays alight when the saw is refused',
+    refused.reason === CUT.ON_FIRE && refused.metres === 0
+      && fire.state[grass + 1] === BURNING && world.cut[grass + 1] === 0,
+    `a ${fire.flame[grass + 1].toFixed(1)} m flame, refused as ${refused.reason}, crew ${day.labour}`);
+  check('and the refusal is said, once for the gesture rather than once per cell',
+    day.reportCut(new Map([[CUT.ON_FIRE, 3], [CUT.BARREN, 40]]))
+      && /3 cells were alight, and a crew does not fell into a fire/.test(day.notes[0].text)
+      && !/40/.test(day.notes[0].text),
+    day.notes[0].text);
+  check('but ground that opened or was already bare says nothing at all',
+    !day.reportCut(new Map([[CUT.OPENED, 4], [CUT.BARREN, 9]])),
+    'a drag across rock and yesterday\'s line is silence');
+}
+
+console.log('');
+console.log('the mop cools an edge, and refuses four other things by name');
+{
+  const { world, day } = freshDay();
+  const fire = new Fire(world, { seed: 5 });
+  const cell = middleCell(world, FUEL.GRASS);
+
+  check('nothing alight is refused rather than charged',
+    day.mopAt(cell, fire).reason === MOP.NOT_ALIGHT && day.labour === LABOUR_START,
+    day.mopAt(cell, fire).reason);
+  for (const index of [NaN, undefined, -1, 1.5, Infinity, 'north', {}, null]) {
+    const r = day.mopAt(index, fire);
+    check(`mop refuses ${String(index)} with nothing spent`,
+      r.reason === MOP.NOT_ALIGHT && r.metres === 0 && day.labour === LABOUR_START, r.reason);
+  }
+
+  // What a hand crew can stand beside, in the first hour of a damp day: this site lights with a
+  // quarter of the flame the same fuel stands by two o'clock. The limit is not what keeps the
+  // crew off the morning; the clock is what opens it.
+  fire.ignite(cell, day.table);
+  const litAtNine = fire.flame[cell];
+  check('a cell lit in the morning damp is already cool enough to work',
+    litAtNine <= HAND_FLAME_MAX,
+    `${litAtNine.toFixed(2)} m at ${clock(day.hour)}, against the limit of ${HAND_FLAME_MAX} m`);
+
+  // Two minutes on, the flame column has fallen and the ground is still alight: the state the
+  // whole tool is about. The fire has not reached the next cell yet, so there is still no black
+  // ground anywhere near it, and a crew has nowhere to stand.
+  for (let k = 0; k < 2; k += 1) fire.step(60, day.table);
+  check('and the same ground is workable as soon as the flame is down',
+    fire.state[cell] === BURNING && fire.flame[cell] <= HAND_FLAME_MAX,
+    `${fire.flame[cell].toFixed(2)} m of flame on a cell that is still alight`);
+  check('ground with standing fuel all round it has no edge to work from',
+    day.mopAt(cell, fire).reason === MOP.NO_EDGE && day.labour === LABOUR_START,
+    day.mopAt(cell, fire).reason);
+
+  // The neighbour is whatever the valley has there -- heath on this seed, at twice the grass
+  // price -- so the two charges are measured rather than assumed equal.
+  const neighbour = cell + 1;
+  const crewBefore = day.labour;
+  day.cutAt(neighbour, fire);
+  const felled = crewBefore - day.labour;
+  const cooled = day.mopAt(cell, fire);
+  check('from a line, the edge cools: out of the fire, stock gone, ash counted',
+    cooled.reason === MOP.COOLED && fire.state[cell] === BURNT && fire.flame[cell] === 0
+      && world.load[cell] <= 0 && fire.tally().hectares > 0,
+    `${cooled.reason}, ${fire.tally().hectares.toFixed(2)} ha`);
+  check('and a cell of edge costs a cell of crew, whatever it grows',
+    cooled.metres === MOP_COST_METRES && MOP_COST_METRES === CELL
+      && day.labour === LABOUR_START - felled - MOP_COST_METRES,
+    `the mop took ${cooled.metres} m; felling the cell beside it cost the same crew ${felled} m`);
+  check('cooled ground will not take fire again, which is what holding means',
+    fire.ignite(cell, day.table) === false, 'ignite refused on the cooled cell');
+  check('and the gesture is reported once, in the order the crew reports it',
+    day.reportMop(new Map([[MOP.COOLED, 3], [MOP.TOO_HOT, 5], [MOP.NO_EDGE, 12]]))
+      && day.notes[0].text === 'mopping up: 3 cells of edge cooled, 5 cells too hot to stand beside, 12 not on an edge you can work from',
+    day.notes[0].text);
+  check('a gesture that found nothing alight says so rather than nothing',
+    day.reportMop(new Map([[MOP.NOT_ALIGHT, 40]])) && /nothing was alight there/.test(day.notes[0].text),
+    day.notes[0].text);
+  check('but a mixed gesture leaves the cold ground out of it',
+    day.reportMop(new Map([[MOP.COOLED, 1], [MOP.NOT_ALIGHT, 40]]))
+      && day.notes[0].text === 'mopping up: 1 cell of edge cooled',
+    day.notes[0].text);
+
+  // The card over the map colours itself from the tone, and decides whether to speak at all
+  // from `noteSeq`. Both are contracts, not decoration: the log is capped at eight and
+  // unshifted, so the app cannot tell a new note from an old one by looking at the array, and
+  // a card that shows a refusal in the same colour as work done teaches the player nothing
+  // about which of the two just happened.
+  const before = day.noteSeq;
+  const cleanReport = day.reportMop(new Map([[MOP.COOLED, 2]]));
+  check('work done reads as work done, and a refusal reads as a refusal',
+    cleanReport && day.notes[0].tone === TONES.INFO
+      && day.reportMop(new Map([[MOP.COOLED, 1], [MOP.TOO_HOT, 4]])) && day.notes[0].tone === TONES.WARN
+      && day.reportCut(new Map([[CUT.NO_CREW, 1]])) && day.notes[0].tone === TONES.WARN,
+    day.notes.map((n) => `${n.tone}: ${n.text}`).join(' | '));
+  check('a note said is a note the map can be told about',
+    day.noteSeq === before + 3, `seq ${before} -> ${day.noteSeq} over three reports`);
+  // Ground that opened is drawn on the map a frame later, and rock is not a refusal -- both
+  // are silent by design, and silence has to be provably silent or the card cannot be trusted
+  // to mean "something happened".
+  check('and a gesture with nothing to say advances nothing',
+    day.reportCut(new Map([[CUT.OPENED, 5], [CUT.BARREN, 2]])) === false
+      && day.noteSeq === before + 3,
+    `seq stayed ${day.noteSeq}`);
+}
+
+console.log('');
+console.log('the dry afternoon closes the hour the mop can work a fresh cell');
+{
+  // The same valley, the same fuel, five hours later. This is the pair to the morning check
+  // above, and it is the reason the tool does not replace the line: by the time the day has
+  // baked the grass down to 6 per cent, a cell lights with a flame four times the hand limit and
+  // nothing about it can be worked until its own flame has fallen.
+  const { world, day } = freshDay();
+  const fire = new Fire(world, { seed: 5 });
+  while (day.hour < 14) {
+    day.step(60, fire);
+    fire.step(60, day.table);
+  }
+  const cell = middleCell(world, FUEL.GRASS);
+  fire.ignite(cell, day.table);
+  const flame = fire.flame[cell];
+  const refused = day.mopAt(cell, fire);
+  check('a grass cell lit at fourteen hundred stands a flame over the limit and is refused',
+    flame > HAND_FLAME_MAX && refused.reason === MOP.TOO_HOT && refused.metres === 0
+      && day.labour === LABOUR_START,
+    `${flame.toFixed(1)} m at ${clock(day.hour)} against ${HAND_FLAME_MAX} m: ${refused.reason}`);
+}
+
+console.log('');
+console.log('a spent crew is refused by the mop as well as by the saw');
+{
+  const { world, day } = freshDay();
+  const fire = new Fire(world, { seed: 5 });
+  const cell = middleCell(world, FUEL.GRASS);
+  fire.ignite(cell, day.table);
+  for (let k = 0; k < 2; k += 1) fire.step(60, day.table);
+  day.cutAt(cell + 1, fire);
+  day.labour = 0;
+  const refused = day.mopAt(cell, fire);
+  check('no edge is cooled on credit',
+    refused.reason === MOP.NO_CREW && refused.metres === 0 && fire.state[cell] === BURNING,
+    `${refused.reason}, the cell still alight`);
+}
+
+console.log('');
+console.log('a fire is cheap to kill while it is small, and not afterwards');
+{
+  // The clock the third tool puts on a day, measured rather than declared. An idealised crew --
+  // every step, every cell it is allowed, in the order the grid numbers them -- is not a player,
+  // it is the best a player could do; what the two runs say is the shape of the window, not its
+  // price. Before this, the page's header sentence ("you cannot put a fire out with a hand crew")
+  // was contradicted by the mechanics for 255 m of a 520 m shift; now the cheap hour is the damp
+  // one, and it closes when the day dries out.
+  const season = ({ mopFrom, until = 19 }) => {
+    const world = makeWorld(11, 60, 40);
+    const fire = new Fire(world, { seed: 7 });
+    const day = new Day(world, { seed: 4, strike: { at: 10.3, cell: null } });
+    let cooled = 0;
+    while (day.hour < until) {
+      day.step(60, fire);
+      fire.step(60, day.table);
+      if (day.hour >= mopFrom) {
+        for (let i = 0; i < fire.state.length; i += 1) {
+          if (day.mopAt(i, fire).reason === MOP.COOLED) cooled += 1;
+        }
+      }
+    }
+    return { ha: fire.tally().hectares, alight: fire.tally().alight, cooled, labour: day.labour };
+  };
+  const left = season({ mopFrom: 99 });
+  const early = season({ mopFrom: 11 });
+  const late = season({ mopFrom: 12 });
+  check('left alone, the day takes the country', left.ha > 20, `${left.ha.toFixed(1)} ha by ${clock(left.alight === 0 ? 19 : 19)}`);
+  check('a crew on the founding fire before the damp burns off keeps almost all of it',
+    early.ha < left.ha / 10 && early.cooled > 0 && early.cooled < 40,
+    `${early.cooled} cells cooled for ${LABOUR_START - early.labour} m: ${early.ha.toFixed(1)} ha against ${left.ha.toFixed(1)} ha`);
+  check('an hour later the same crew cannot touch it, and spends the shift for nothing',
+    late.ha > left.ha * 0.95 && late.cooled > 0,
+    `${late.cooled} cells cooled for ${LABOUR_START - late.labour} m: ${late.ha.toFixed(1)} ha against ${left.ha.toFixed(1)} ha`);
+}
+
+console.log('');
+console.log('what the crew cools at dusk is what does not follow them into the morning');
+{
+  // The payoff on a carried fire, against a control run of the same day: same valley, same seeds,
+  // same front, one of them worked with the mop before standing down. Two hours of the next
+  // morning says what the difference was worth, and the numbers are quoted rather than hidden
+  // because on a big crown fire it is not a large one -- 34 cells is what a shift is.
+  const carried = ({ mop }) => {
+    const world = makeWorld(20261205, 60, 40);
+    const fire = new Fire(world, { seed: 13 });
+    const day = new Day(world, { seed: 7, number: 1, strike: { at: 99, cell: null } });
+    while (day.hour < 18) {
+      day.step(60, fire);
+      fire.step(60, day.table);
+    }
+    for (let y = 6; y < 19; y += 1) fire.ignite(y * world.cols + 45, day.table);
+    while (day.hour < day.endHour) {
+      day.step(60, fire);
+      fire.step(60, day.table);
+    }
+    const atDusk = fire.tally().alight;
+    let cooled = 0;
+    if (mop) {
+      for (let i = 0; i < fire.state.length; i += 1) {
+        if (day.mopAt(i, fire).reason === MOP.COOLED) cooled += 1;
+      }
+    }
+    const woke = fire.tally().alight;
+    const morning = new Day(world, { seed: 8, number: 2, inherited: woke });
+    fire.newDay(14);
+    let left = 2 * 3600;
+    while (left > 0) {
+      const slice = Math.min(left, (0.4 * CELL) / Math.max(0.02, fire.lastMaxROS));
+      morning.step(slice, fire);
+      fire.step(slice, morning.table);
+      left -= slice;
+    }
+    return { atDusk, cooled, woke, ha: fire.tally().hectares, alight: fire.tally().alight };
+  };
+  const none = carried({ mop: false });
+  const worked = carried({ mop: true });
+  check('the shift buys 34 cells of edge and no more, in any fuel',
+    worked.cooled === Math.floor(LABOUR_START / MOP_COST_METRES) && worked.cooled > 0,
+    `${worked.cooled} cells for ${worked.cooled * MOP_COST_METRES} m`);
+  check('and every cell cooled is a cell that is not alight when the day moves on',
+    worked.woke === worked.atDusk - worked.cooled && none.woke === none.atDusk,
+    `${worked.atDusk} alight at dusk, ${worked.woke} after working the edge; the control kept all ${none.atDusk}`);
+  check('two hours later the worked valley has burnt less of the morning than the one that did not',
+    worked.ha < none.ha,
+    `${worked.ha.toFixed(1)} ha against ${none.ha.toFixed(1)} ha, both carried from the same front`);
 }
 
 console.log('');

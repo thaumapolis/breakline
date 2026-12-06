@@ -43,7 +43,13 @@ h1 em { color: var(--ember); font-style: normal; }
 main { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); align-items: start; }
 @media (min-width: 1000px) { main { grid-template-columns: minmax(0, 1fr) minmax(300px, 340px); } }
 
-.stage { display: grid; gap: 8px; min-width: 0; }
+/* One explicit column of at most the space the grid gave the stage. Without it the column is
+   an implicit `auto` track, and an auto track grows to the intrinsic size of what is in it --
+   and a canvas's intrinsic size is the bitmap the painter last wrote, which is measured from
+   the layout. The loop settles wherever it likes: at 1280x640 the stage was given 499 px and
+   the map inside it measured 568, so the key, the verdict and the whole right-hand edge of the
+   frame hung outside the page. */
+.stage { display: grid; gap: 8px; min-width: 0; grid-template-columns: minmax(0, 1fr); }
 .map { position: relative; border: 1px solid var(--hair); border-radius: var(--r); background: #0b0a09; overflow: hidden; }
 canvas#map { display: block; width: 100%; height: auto; aspect-ratio: 22 / 15; touch-action: none; cursor: crosshair; }
 .clockbar { position: absolute; left: 8px; top: 8px; right: 8px; display: flex; gap: 8px; align-items: center;
@@ -53,6 +59,22 @@ canvas#map { display: block; width: 100%; height: auto; aspect-ratio: 22 / 15; t
 .pill b { color: var(--ember); font-weight: 600; }
 .pill.warn b { color: var(--flame); }
 .pill.bad b { color: var(--bad); }
+
+/* The answer to a gesture, on the map, where the finger just was.
+ *
+ * Everything the game had to say about a tool went into the log, and the log sits below the
+ * map on a phone and below the fold in the rail on a 1280x800 window: a mop that spent a third
+ * of the crew and a mop that was refused looked exactly the same from where a player is
+ * looking. Only the newest note comes here, it expires, and it never takes input -- the next
+ * stroke has to land on the valley underneath it. */
+.notecard { position: absolute; left: 8px; bottom: 8px; max-width: min(430px, calc(100% - 16px));
+  background: rgba(14,12,11,.9); border: 1px solid var(--hair); border-left: 3px solid var(--ember);
+  border-radius: 8px; padding: 8px 11px; font-size: 13.5px; line-height: 1.4; color: var(--ink);
+  backdrop-filter: blur(3px); pointer-events: none; }
+.notecard[hidden] { display: none; }
+.notecard.warn { border-left-color: var(--flame); }
+.notecard.bad { border-left-color: var(--bad); }
+.notecard time { font-family: var(--mono); font-size: 12.5px; color: var(--ink-dimmer); margin-right: 7px; }
 
 /* A phone in either orientation. These sit after the rules they undo -- a media query adds
  * no specificity of its own, and the same declarations written above the base rules simply
@@ -70,6 +92,11 @@ canvas#map { display: block; width: 100%; height: auto; aspect-ratio: 22 / 15; t
    * shading means is a sentence about the picture rather than a number to plan with, and it
    * is still in the explainer below. */
   .key .tail { display: none; }
+  /* On a phone the clock, the wind and the crew are a row inside the same frame, so a card
+   * pinned to the bottom of the frame lands on top of them -- measured at 390 px wide, where
+   * it covered the wind pill whole. In the flow of the frame instead: the frame grows by one
+   * line for as long as the note lasts, which is what a note is for. */
+  .notecard { position: static; margin: 0 8px 8px; max-width: none; }
 }
 
 .verdict { border: 1px solid var(--hair); border-left: 3px solid var(--ember); border-radius: 8px; background: var(--panel);
@@ -89,6 +116,9 @@ canvas#map { display: block; width: 100%; height: auto; aspect-ratio: 22 / 15; t
   box-shadow: inset 0 0 0 1px rgba(255, 231, 200, .16); }
 .key b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
 .key em { font-style: normal; color: var(--ink-dimmer); }
+/* The helper under the tool buttons: the same voice as the key, sized for the rail. */
+.toolhelp { margin: 7px 0 0; font-size: 12.5px; line-height: 1.45; color: var(--ink-dimmer); }
+.toolhelp b { color: var(--ink-dim); font-weight: 600; }
 .verdict.warn { border-left-color: var(--flame); }
 .verdict.bad { border-left-color: var(--bad); }
 .verdict p { margin: 0 0 3px; }
@@ -98,6 +128,10 @@ canvas#map { display: block; width: 100%; height: auto; aspect-ratio: 22 / 15; t
 .panel { background: var(--panel); border: 1px solid var(--hair); border-radius: var(--r); padding: 12px; display: grid; gap: 12px; }
 .panel h2, .stage h2 { margin: 0; font-size: 11.5px; letter-spacing: .14em; text-transform: uppercase; color: var(--ember); font-weight: 700; }
 .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+/* `.row` is a display declaration, and a display declaration beats the UA rule for the
+   `hidden` attribute -- the width row stayed on screen with `hidden` set on it until this said
+   otherwise. */
+.row[hidden] { display: none; }
 /* The day of the season, sitting on the heading it belongs to. Same size as the heading,
    deliberately un-emphasised: it is a fact about where you are, not another control. */
 .panel h2 .of { color: var(--ink-dimmer); letter-spacing: .06em; text-transform: none; font-weight: 600; }
@@ -144,6 +178,17 @@ footer { color: var(--ink-dimmer); font-size: 13px; border-top: 1px solid var(--
 footer a { color: var(--ember); }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
+/* A laptop is the one shape where the valley is tall enough to push the key off the page: at
+ * 1280x800 it took 600 px of the 800, and the second row of the key -- the creek, your line,
+ * and the state the mop works -- was cut in half at the fold, in a picture whose whole job is
+ * saying what the colours mean. The map's column is sized from the height left after the
+ * heading and the key, which is the trick the phone on its side already uses, and the rail
+ * takes the width that frees. 300 px is the heading (about 120), the key's two rows (about 46)
+ * and the gap, with a hundred and ten left over for the top of the card under the key. */
+@media (min-width: 1000px) and (min-height: 630px) {
+  main { grid-template-columns: minmax(0, calc((100dvh - 300px) * 22 / 15)) minmax(300px, 1fr); }
+}
+
 /* A phone on its side has no height, and the map is the thing that must keep it. */
 @media (max-height: 620px) and (min-width: 700px) {
   body { padding-bottom: 12px; }
@@ -157,10 +202,12 @@ footer a { color: var(--ember); }
    * sized from the height it is allowed and the rail takes the rest of the width. Sizing
    * the canvas by the column instead left it wider than the map it holds: the painter fits
    * the whole valley inside the element, so the surplus became two dead bars -- black
-   * columns where a visitor was looking for the fire. `dvh` because a phone's browser
+   * columns where a visitor was looking for the fire. 168 px, measured: the heading is 105 and
+   * the readout row under the map wraps to two lines at this width, which needs 55 -- at 150 the
+   * crew pill lost its bottom edge to the fold in both landscape baselines. `dvh` because a phone's browser
    * hides its own chrome, and 100vh on Android is the height with the bar still out. */
-  main { grid-template-columns: calc((100vh - 150px) * 22 / 15) minmax(280px, 1fr);
-    grid-template-columns: calc((100dvh - 150px) * 22 / 15) minmax(280px, 1fr); }
+  main { grid-template-columns: calc((100vh - 168px) * 22 / 15) minmax(280px, 1fr);
+    grid-template-columns: calc((100dvh - 168px) * 22 / 15) minmax(280px, 1fr); }
   .panel { padding: 9px; gap: 9px; }
   .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   canvas#strip { height: 56px; }
@@ -171,7 +218,7 @@ footer a { color: var(--ember); }
 <div class="wrap">
   <header>
     <h1>BREAK<em>LINE</em></h1>
-    <p class="lede"><span class="about">A valley, a hot afternoon forecast, and the lines you can cut before the wind turns. </span><span class="long">The fire is <b>computed, not painted</b>: wind, slope, fuel and moisture set how fast it runs, how tall the flame stands, and how wide a break has to be to stop it. </span><span>Drag on the map to cut a line. Tap with the torch to light a backburn.</span></p>
+    <p class="lede"><span class="about">A valley, a hot afternoon forecast, and the lines you can cut before the wind turns. </span><span class="long">The fire is <b>computed, not painted</b>: wind, slope, fuel and moisture set how fast it runs, how tall the flame stands, and how wide a break has to be to stop it. </span><span>Drag on the map to cut a line. Tap with the torch to light a backburn. Tap with the mop where the fire leans on your line, to cool it.</span></p>
   </header>
 
   <main>
@@ -183,6 +230,7 @@ footer a { color: var(--ember); }
           <span class="pill" id="pill-wind">calm</span>
           <span class="pill" id="pill-labour">crew 520 m</span>
         </div>
+        <p class="notecard" id="note-card" role="status" aria-live="polite" hidden></p>
       </div>
       <div class="key" id="key" aria-label="How to read the map"></div>
       <div class="verdict" id="verdict" role="status" aria-live="polite">
@@ -205,12 +253,20 @@ footer a { color: var(--ember); }
         <div class="row" style="margin-top:7px">
           <button id="tool-cut" aria-pressed="true">Cut a line</button>
           <button id="tool-light" aria-pressed="false">Light a backburn</button>
+          <button id="tool-mop" aria-pressed="false">Cool the edge</button>
         </div>
-        <div class="row" style="margin-top:7px">
+        <div class="row" id="brush-row" style="margin-top:7px">
           <span style="font-size:13px;color:var(--ink-dim)">Line width</span>
           <button id="brush-1" aria-pressed="true">15 m</button>
           <button id="brush-2" aria-pressed="false">45 m</button>
         </div>
+        <!-- One helper for the tool that is actually pressed. The mop's paragraph used to sit
+             under all three buttons, which told a first-timer that the saw works from a fire
+             scar and that a mop has a line width. Yesterday's scar is pale ash on the map, so
+             "black ground" is out too: the sentence has to match the picture. -->
+        <p class="toolhelp" data-tool="cut">Drag across the country to open line. What a cell costs is what grows on it &mdash; <b>15 m</b> of crew through grass, <b>28.5 m</b> through heath, <b>51 m</b> through forest &mdash; and how wide the line has to be comes from the flame in front of it, at <b>1.5 flame lengths</b>.</p>
+        <p class="toolhelp" data-tool="light" hidden>Tap to put fire on the ground yourself, so that when the wind turns there is nothing left for it to eat. It runs with the wind you have rather than the one you are waiting for, and it spends only fuel &mdash; the crew does not work it.</p>
+        <p class="toolhelp" data-tool="mop" hidden>Work the edge where it leans on ground with nothing left on it &mdash; your line, yesterday&rsquo;s scar, bare rock &mdash; and only where the flame stands under <b>1.2 m</b>, which is as close as a person with hand tools can stand. A cell of edge costs <b>15 m</b> of crew whatever it grows, so every cell cooled is a cell of line not cut.</p>
         <div class="meter" style="margin-top:8px" aria-hidden="true"><i id="labour-bar" style="width:100%"></i></div>
       </div>
 
@@ -249,7 +305,9 @@ footer a { color: var(--ember); }
       <summary>How this works, and what is invented</summary>
       <h3>How the day goes</h3>
       <p>The day runs from 09:00 to 19:00 and starts with nothing alight: lightning finds the ridge around 10:18, and where it lands is the hand you are dealt. The clock is under the map, <code>space</code> pauses, and <b>Next day</b> moves the season on &mdash; press it in the middle of a day if the forecast is bad and you would rather spend the crew on the next one.</p>
-      <p>You have <b>one crew and one shift</b>: 520 metres of line, spent as you cut, and not regained today. Cutting is not the same price everywhere &mdash; a 15 m cell of grass costs 15 m of crew, heath costs 28.5, and forest costs 51, because felling a eucalypt by hand is what it is. So 520 m buys about 34 cells of grass line or 10 cells of forest line, and <i>where</i> you cut is a decision as much as <i>that</i> you cut. The green bar under the tools is what is left. Where forest is the problem, the torch is usually cheaper than the saw: burn the fuel off before the fire gets to it, and the fire that arrives has nothing to eat.</p>
+      <p>You have <b>one crew and one shift</b>: 520 metres of line, spent as you cut, and not regained today, and the saw only works on ground that is not burning. You cannot fell into a flame, and a line cut underneath a fire is not a line: the crowns reach across it and the ground beside it is already alight. Cutting is not the same price everywhere &mdash; a 15 m cell of grass costs 15 m of crew, heath costs 28.5, and forest costs 51, because felling a eucalypt by hand is what it is. So 520 m buys about 34 cells of grass line or 10 cells of forest line, and <i>where</i> you cut is a decision as much as <i>that</i> you cut. The green bar under the tools is what is left. Where forest is the problem, the torch is usually cheaper than the saw: burn the fuel off before the fire gets to it, and the fire that arrives has nothing to eat.</p>
+      <p><b>The third tool is the mop.</b> A line stops the flame, but the ground along the inside of it is still alight, and alight ground goes on lighting the ground next to it even after its flame has dropped. That is how a fire gets round the end of a line, and how it is still going when you wake up tomorrow. <b>Cool the edge</b> puts that ground out: the cells a crew can reach from black ground &mdash; your line, yesterday&rsquo;s scar, bare rock &mdash; with a flame under <b>1.2 m</b>, which is the US wildland fire service&rsquo;s limit for a direct attack by people using hand tools. Four feet of flame radiates enough to injure a person standing in the open, in the <a href="https://npshistory.com/publications/fire/wildland-fire-suppression-tactics-ref-guide-1996.pdf" rel="noopener">suppression tactics guide</a> and in the <a href="https://www.nifc.gov/sites/default/files/redbook/archive/2000redbook.pdf" rel="noopener">standards that followed it</a>. A cell of edge costs <b>15 m</b> of crew whatever it grows, because the mop fells nothing: pricing it at the felling rate left a crew able to afford 10 cells of the 106 it could reach, all of them in the forest where lines are the problem. The limit is what gives the tool its shape. At nine o&rsquo;clock, in the damp, a freshly lit grass cell stands a flame of about 0.6 m, and you can work it; by fourteen hundred the same fuel lights at 4.5 m, and you cannot. What the mop cannot do is touch a head fire or the leading edge of one &mdash; there is no black ground to stand on there, and that is not the game being mean, it is what a mop is.</p>
+      <p><b>So: you cannot put out an afternoon fire, and you may be able to put out a morning one.</b> Measured on the valley exactly as it ships, a crew that works the founding fire from eleven o&rsquo;clock ends the day at 0.1 hectare, having spent 75 m of its 520 m; the same crew starting an hour later ends it at 25.6 hectares, which is what doing nothing costs. The tool is not a way to fight a big fire. It is a way of being early, and the forecast strip on the right tells you when early is.</p>
       <p>You are scored on two numbers, and the board says both at the end of the day: how many of the three buildings are still standing, and how much of the valley has burnt. They do not always agree, and the interesting days are the ones where you have to choose.</p>
       <p><b>The season.</b> Seven days, and the country keeps what it loses between them. Ground that burnt yesterday is ash this morning, so next afternoon's lightning has less to catch and yesterday's scar is a firebreak you got for nothing; a building that came down on day two is still down on day five. Only <b>New season</b> &mdash; the name the button takes on day seven, and on the first morning after the last building goes up &mdash; puts the valley back the way it was made, and puts the fire out with it. A front that is still alight at dusk is alight at 09:00, and pressing <b>Next day</b> in the middle of a bad afternoon takes the fire with you rather than leaving it behind: the card at dawn says so, because it is your fire, not the weather's.</p>
       <p><b>Reading the map.</b> The shading is the ground itself, lit from the north-west, drawn from the same elevation field the fire uses to decide how fast it climbs. The thin lines are contours every 20 m with a heavier line every fifth one, so a slope you can see is a slope the fire can use. Colour is fuel: gold is grass, mid-green heath, dark green forest, grey is bare rock, and the blue thread is the creek, which is the one line already cut for you. A line you have cut is drawn pale and crisp; burnt ground goes to ash.</p>

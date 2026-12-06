@@ -22,7 +22,7 @@ import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { comparePng, goldenDir, listGoldens, shouldUpdate, writeBaseline } from './golden.mjs';
-import { CELL, FUEL } from '../src/world.js';
+import { CELL, CONSUMABLE_LOAD, FUEL } from '../src/world.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const outDir = path.resolve(root, process.argv[2] ?? '.tmp/shots');
@@ -119,7 +119,16 @@ for (const viewport of VIEWPORTS) {
   // fresh document promises that nothing the previous check wrote is still there.
   const fresh = async () => {
     await page.goto(pageUrl);
-    await page.waitForFunction(() => window.breakline !== undefined, { timeout: 20000 });
+    try {
+      await page.waitForFunction(() => window.breakline !== undefined, { timeout: 20000 });
+    } catch (e) {
+      // A page that never publishes its handle has usually thrown on the way there, and a bare
+      // timeout says nothing about what threw. The bundle is one file, so the first console
+      // error is the diagnosis: the two that cost an hour each were a module-scope `const` read
+      // above its declaration, and an array the painter rendered before the model's first step.
+      throw new Error(`${viewport.name}: the page never booted -- `
+        + (errors.length > 0 ? errors.join(' | ') : 'the page reported no error at all'));
+    }
     await page.evaluate(() => window.breakline.reset());
   };
   await fresh();
@@ -179,6 +188,12 @@ for (const viewport of VIEWPORTS) {
       const p = window.breakline.painter;
       p.puffs.length = 0;
       p.spawned = 0;
+      // The note over the map is a five-second answer to something the player just did, so it
+      // is not part of a state a baseline can own: whether it was up would depend on how long
+      // this run had taken since the day last spoke, and the afternoon run always says
+      // something (the wind comes round at noon). The card is checked where it belongs -- with
+      // the gestures, above.
+      document.getElementById('note-card').hidden = true;
     }, frame.seconds);
     // Two frames, not one: the first draws the day the fixture asked for, the second settles
     // the plume that frame spawns. The day is paused at this point, so nothing else moves.
@@ -310,10 +325,10 @@ for (const viewport of VIEWPORTS) {
     b.day.labour = 20;
     const x = b.world.homesteads[0].x;
     const y = b.world.homesteads[0].y;
-    const cut = b.day.cutAt((y + 3) * b.world.cols + x, b.fire);
+    const cut = b.day.cutAt((y + 3) * b.world.cols + x, b.fire).metres;
     const after = Math.round(b.day.labour);
     b.day.labour = 0;
-    const refused = b.day.cutAt((y + 4) * b.world.cols + x, b.fire);
+    const refused = b.day.cutAt((y + 4) * b.world.cols + x, b.fire).metres;
     return { before, after, cut, refused };
   });
   check(`${viewport.name}: cutting spends crew and a spent crew is refused`,
@@ -351,6 +366,115 @@ for (const viewport of VIEWPORTS) {
     pricing.length === 3 && pricing.every((row) => row.charged !== null && row.charged > 0
       && row.shown !== null && Math.abs(row.charged - row.shown) < 0.05),
     pricing.map((row) => `${row.name}: key ${row.shown} m, crew ${row.charged} m`).join('; '));
+
+  // The third tool, driven the way a finger drives it: press the button, press the ground the
+  // fire is on, and that ground stops. The state is built with the page's own doors -- a line cut
+  // beside a cell lit with the torch -- because the mop works only from black ground, and a cool
+  // empty valley would prove nothing about the one rule that makes it a tool rather than a brush.
+  await fresh();
+  const mopped = await page.evaluate((fuel) => {
+    const b = window.breakline;
+    let cell = null;
+    for (let y = 6; y < b.world.rows - 6 && cell === null; y += 1) {
+      for (let x = 6; x < b.world.cols - 6 && cell === null; x += 1) {
+        if (b.world.fuel[y * b.world.cols + x] === fuel && b.world.load[y * b.world.cols + x] > 0) {
+          cell = { x, y };
+        }
+      }
+    }
+    const index = cell.y * b.world.cols + cell.x;
+    b.cut(cell.x + 1, cell.y);
+    const lit = b.ignite(cell.x, cell.y);
+    const before = {
+      alight: b.fire.tally().alight, labour: b.day.labour, flame: b.fire.flame[index],
+    };
+    document.getElementById('tool-mop').click();
+    const pressed = {
+      mop: document.getElementById('tool-mop').getAttribute('aria-pressed'),
+      cut: document.getElementById('tool-cut').getAttribute('aria-pressed'),
+    };
+    b.mop(cell.x, cell.y);
+    const row = document.querySelector('#notes li');
+    const card = document.getElementById('note-card');
+    return {
+      cell, lit, before, pressed,
+      after: { alight: b.fire.tally().alight, labour: b.day.labour },
+      tool: b.day.tool,
+      note: row === null ? null : row.textContent,
+      cardShown: !card.hidden,
+      cardText: card.textContent,
+      cardWarn: /\bwarn\b|\bbad\b/.test(card.className),
+      // What the rail offers once the mop is the tool in hand.
+      brushHidden: document.getElementById('brush-row').hidden,
+      helpers: Array.from(document.querySelectorAll('.toolhelp'))
+        .filter((n) => !n.hidden).map((n) => n.dataset.tool),
+      steam: b.painter.puffs.filter((p) => p.steam).length,
+    };
+  }, FUEL.GRASS);
+  check(`${viewport.name}: the mop takes the ground the tap lands on, and says so`,
+    mopped.lit && mopped.before.alight === 1 && mopped.pressed.mop === 'true'
+      && mopped.pressed.cut === 'false' && mopped.tool === 'mop'
+      && mopped.after.alight === 0
+      && Math.abs(mopped.before.labour - mopped.after.labour - CELL) < 1e-9
+      && mopped.note !== null && /mopping up: 1 cell of edge cooled/.test(mopped.note)
+      // The answer where the player is looking: the card over the map, in the good tone, plus
+      // one puff of ash off the cell that was worked. A tool that only speaks in a log below
+      // the fold is a tool the player has not used yet.
+      && mopped.cardShown && /mopping up: 1 cell of edge cooled/.test(mopped.cardText)
+      && mopped.cardWarn === false
+      && mopped.steam === 1
+      && mopped.brushHidden === true && String(mopped.helpers) === 'mop',
+    `a ${mopped.before.flame?.toFixed(2)} m flame at (${mopped.cell.x},${mopped.cell.y}): ${mopped.before.alight} cell alight then ${mopped.after.alight}, ${(mopped.before.labour - mopped.after.labour).toFixed(0)} m of crew, ${mopped.steam} puff; "${mopped.cardText}"`);
+
+  // The card is a glance, not a fixture: it gives the map back after a few seconds. Desktop
+  // only, because it is the one shape where the card lies over the valley.
+  if (viewport.name === 'desktop') {
+    const noteOnScreenMs = await page.evaluate(() => window.breakline.noteOnScreenMs);
+    await page.waitForTimeout(noteOnScreenMs + 200);
+    const cleared = await page.evaluate(() => {
+      const card = document.getElementById('note-card');
+      return { hidden: card.hidden, text: card.textContent };
+    });
+    check('desktop: the card gives the map back',
+      cleared.hidden === true, `card hidden after ${(noteOnScreenMs / 1000).toFixed(1)} s; the last thing it said was "${cleared.text}"`);
+  }
+
+  // And the rule the mop exists to make fair, measured through the same gesture path: dragging
+  // the saw through a fire used to be how a day was won. 255 m of a 520 m shift ended the shipped
+  // day at 0.0 ha against 25.4 ha left alone. It ends nothing now.
+  await fresh();
+  const saw = await page.evaluate((fuel) => {
+    const b = window.breakline;
+    let cell = null;
+    for (let y = 6; y < b.world.rows - 6 && cell === null; y += 1) {
+      for (let x = 6; x < b.world.cols - 6 && cell === null; x += 1) {
+        if (b.world.fuel[y * b.world.cols + x] === fuel && b.world.load[y * b.world.cols + x] > 0) {
+          cell = { x, y };
+        }
+      }
+    }
+    const lit = b.ignite(cell.x, cell.y);
+    const before = { alight: b.fire.tally().alight, labour: b.day.labour, cut: b.day.cutMetres };
+    document.getElementById('tool-cut').click();
+    b.cut(cell.x, cell.y);
+    const row = document.querySelector('#notes li');
+    const card = document.getElementById('note-card');
+    return {
+      lit, before,
+      after: { alight: b.fire.tally().alight, labour: b.day.labour, cut: b.day.cutMetres },
+      note: row === null ? null : row.textContent,
+      cardShown: !card.hidden,
+      cardText: card.textContent,
+      cardWarn: /\bwarn\b/.test(card.className),
+    };
+  }, FUEL.GRASS);
+  check(`${viewport.name}: dragging the saw through a fire opens nothing and leaves the fire alight`,
+    saw.lit && saw.before.alight === 1 && saw.after.alight === 1 && saw.after.cut === saw.before.cut
+      && saw.after.labour === saw.before.labour
+      && saw.note !== null && /1 cell was alight, and a crew does not fell into a fire/.test(saw.note)
+      // Refused, and seen to refuse: the same words on the card over the map, in the warning tone.
+      && saw.cardShown && /does not fell into a fire/.test(saw.cardText) && saw.cardWarn === true,
+    `${saw.after.alight} cell still alight, ${saw.after.cut} m of line, crew ${saw.after.labour}; "${saw.cardText}"`);
 
   // The strip now makes a claim about the day -- the hour the damp stops slowing the law --
   // in a marker and in a sentence. Both are filled from the model, so the check walks the
@@ -453,19 +577,27 @@ for (const viewport of VIEWPORTS) {
   // Brands are switched off inside the fixture: a front held at a line throws embers, and an
   // ember a kilometre ahead is not a front, so leaving them on would test the wind's long arm
   // rather than the width of the gap. They have their own measurement in the model suite.
-  const ruleRun = ({ widthCells }) => page.evaluate(({ widthCells, forest, seconds }) => {
+  const ruleRun = ({ widthCells }) => page.evaluate(({ widthCells, forest, load, seconds }) => {
     const b = window.breakline;
     const { world, day, fire } = b;
     const { cols, rows } = world;
     const line = Math.round(cols * 0.45);
     fire.spotting = false;
     day.labour = 1e6;
+    // A wall of forest, not a wall of forest *labels*: the valley's rock outcrops have no
+    // stock in them, and painting over the fuel type left them ground with nothing on it, which
+    // `isBlack` (and therefore `cutAt`) refuses. 16 cells of the 150 in the narrow line were
+    // being charged for cutting air.
     for (let y = 0; y < rows; y += 1) {
-      for (let x = 20; x < cols - 20; x += 1) world.fuel[y * cols + x] = forest;
+      for (let x = 20; x < cols - 20; x += 1) {
+        const i = y * cols + x;
+        world.fuel[i] = forest;
+        world.load[i] = load;
+      }
     }
     let cut = 0;
     for (let y = 0; y < rows; y += 1) {
-      for (let x = line; x < line + widthCells; x += 1) cut += day.cutAt(y * cols + x, fire);
+      for (let x = line; x < line + widthCells; x += 1) cut += day.cutAt(y * cols + x, fire).metres;
     }
     for (let y = 40; y < rows - 40; y += 2) fire.ignite(y * cols + 25, day.table);
     b.step(seconds);
@@ -478,7 +610,7 @@ for (const viewport of VIEWPORTS) {
       if (fire.state[i] !== 0 && i % cols === line - 1) atLine += 1;
     }
     return { beyond, atLine, cut, spots: fire.spots, ha: fire.tally().hectares };
-  }, { widthCells, forest: FUEL.FOREST, seconds: RULE_RUN_SECONDS });
+  }, { widthCells, forest: FUEL.FOREST, load: CONSUMABLE_LOAD[FUEL.FOREST], seconds: RULE_RUN_SECONDS });
   await fresh();
   const narrow = await ruleRun({ widthCells: 1 });
   await fresh();
@@ -653,7 +785,7 @@ for (const viewport of VIEWPORTS) {
     };
     // Spend part of a day first, so that a reset which only rewinds the clock is caught.
     b.step(6 * 3600);
-    const spent = { burnt: burnt(), cut: b.day.cutAt(b.world.homesteads[0].y * b.world.cols + b.world.homesteads[0].x, b.fire) };
+    const spent = { burnt: burnt(), cut: b.day.cutAt(b.world.homesteads[0].y * b.world.cols + b.world.homesteads[0].x, b.fire).metres };
     const labels = [];
     for (let i = 0; i < b.SEASON_DAYS; i += 1) {
       labels.push(document.getElementById('reset').textContent);

@@ -18,6 +18,7 @@
 
 import { CELL, CONSUMABLE_LOAD, FUEL, SUN, normalOf } from './world.js';
 import { BURNING } from './fire.js';
+import { HAND_FLAME_MAX } from './day.js';
 
 /** How black the ash left behind is, per fuel: the load, times the fraction a front
  *  actually burns off. Grass gives up 95 per cent of a light load and leaves a pale ash;
@@ -61,6 +62,17 @@ const ASH_FUEL_MEMORY = 0.2;
 // A green flush where the creek keeps the grass alive into February.
 const GREEN_FLUSH = [146, 168, 98];
 
+/**
+ * Ground that is alight with the flame down, in the colour it glows.
+ *
+ * The model has always had this state and the picture has always hidden it: a cell keeps
+ * `BURNING` for the whole of its burn time while its flame column dies in the first tenth of
+ * it, so nine tenths of a grass cell's life was drawn as standing, unburnt gold, with smoke
+ * coming out of it. It is also the exact state the mop works on, so a player could not see
+ * what the tool was for. Exported because the key under the map swatches the same claim.
+ */
+export const EMBER_COLOUR = [236, 92, 26];
+
 /** The ground colours as CSS strings, for the key under the map.
  *
  * The key shows the colour a fuel is actually painted in and the price `cutCostMetres`
@@ -75,7 +87,34 @@ export const MAP_COLOURS = {
   barren: `rgb(${FUEL_COLOUR[FUEL.BARREN].join(' ')})`,
   cut: `rgb(${CUT_COLOUR.join(' ')})`,
   creek: `rgb(${WATER.join(' ')})`,
+  ember: `rgb(${EMBER_COLOUR.join(' ')})`,
 };
+
+/** The ember: one low glow per cell of burnt-out-but-still-hot ground, with no hot core --
+ *  a flame sprite dimmed is still a flame, and the whole point is that this one is not. */
+function emberSprite(radius) {
+  const c = document.createElement('canvas');
+  c.width = radius * 2;
+  c.height = radius * 2;
+  const g = c.getContext('2d');
+  const rgb = EMBER_COLOUR.join(',');
+  const grad = g.createRadialGradient(radius, radius, 0, radius, radius, radius);
+  grad.addColorStop(0, `rgba(${rgb},0.62)`);
+  grad.addColorStop(0.55, `rgba(${rgb},0.26)`);
+  grad.addColorStop(1, 'rgba(74,16,2,0)');
+  g.fillStyle = grad;
+  g.fillRect(0, 0, radius * 2, radius * 2);
+  return c;
+}
+
+/** Below this many alight cells, the map says where the fire is.
+ *
+ *  The morning is the hour a hand crew can still put a fire out, and at eleven o'clock that fire
+ *  is eleven cells -- a forty-pixel glow in a valley eight hundred across, which is not a thing
+ *  anybody can be asked to hunt for. The ring goes away by itself once the front is too big to
+ *  miss, which is the same fact seen from the other side. Sixty cells is about a third of a
+ *  hectare and about nine cells across: still small enough that finding it is the whole game. */
+const FINDABLE_CELLS = 60;
 
 const SMOKE_LIMIT = 340;
 /** Burning cells per puff of smoke, and the size of one at birth.
@@ -229,6 +268,7 @@ export class Painter {
     // and panel text cannot drift onto different fonts.
     this.uiFont = getComputedStyle(document.body).fontFamily;
     this.flames = [flameSprite(24), flameSprite(56), flameSprite(120)];
+    this.ember = emberSprite(28);
     this.smoke = smokeSprite(64);
     this.puffs = [];
     this.spawned = 0;
@@ -542,9 +582,21 @@ export class Painter {
     for (let i = 0; i < fire.state.length; i += 1) {
       if (fire.state[i] !== BURNING) continue;
       const flame = fire.flame[i];
-      if (flame <= 0) continue;
       const x = i % cols;
       const y = (i / cols) | 0;
+      // The state the crew can work, drawn as what it is: no flame standing, and a ground
+      // that still glows. The threshold is the day's, not the painter's -- `Day.mopAt` refuses
+      // everything above it and takes everything below, so these are precisely the cells the
+      // mop will accept, and a tool whose ground is not drawn is a tool that is not there.
+      if (flame <= HAND_FLAME_MAX) {
+        const n = hash2(i + 5);
+        const size = cell * (1.1 + n[1] * 0.3);
+        ctx.globalAlpha = 0.36 + n[2] * 0.24;
+        ctx.drawImage(this.ember,
+          px(x) + n[0] * cell * 0.6 - size / 2,
+          py(y) + n[2] * cell * 0.6 - size / 2, size, size);
+        continue;
+      }
       const head = touchesFuel(fire, cols, rows, x, y);
       if (!head) {
         drawn += 1;
@@ -568,6 +620,7 @@ export class Painter {
 
     this.#smoke(fire, game, dtSim, px, py, cell);
     if (game) this.#houses(game, px, py, cell);
+    this.#findable(fire, px, py, cell);
   }
 
   /**
@@ -617,18 +670,38 @@ export class Painter {
         y: Math.floor(i / cols) + n[0] * 0.9 - wind.y * drift * age,
         age,
         life,
+        steam: false,
       });
     }
     const ctx = this.ctx;
     for (const p of puffs) {
       const t = p.age / p.life;
-      const size = cell * (PUFF_BIRTH + PUFF_SPREAD * t);
-      const alpha = PUFF_PEAK * Math.min(1, t * 6) * (1 - t);
+      // Same sprite as the plume, because it is the same stuff -- ash lifted off ground -- with
+      // no fire behind it: a worked edge breathes once, small, and is gone.
+      const size = cell * (PUFF_BIRTH + PUFF_SPREAD * t) * (p.steam ? 0.5 : 1);
+      const alpha = PUFF_PEAK * Math.min(1, t * 6) * (1 - t) * (p.steam ? 1.7 : 1);
       if (alpha < 0.012) continue;
       ctx.globalAlpha = alpha;
       ctx.drawImage(this.smoke, px(p.x) - size / 2, py(p.y) - size / 2, size, size);
     }
     ctx.globalAlpha = 1;
+  }
+
+  /**
+   * One puff off ground a crew has just worked, at the cell the stroke cooled.
+   *
+   * Cooling a cell changes the picture by one cell of pale ash out of thirty-three thousand,
+   * which nobody can see happen at five samples a cell -- so a tool that costs a fifth of the
+   * crew's day and moves nothing on screen is a tool that reads as broken. The stroke answers
+   * instead, with the plume's own sprite and the plume's own wind: what a swatted edge actually
+   * does is lift ash and let off steam, and that is the whole of the effect.
+   *
+   * It rides `puffs`, so a paused day freezes it in place and a pixel baseline of the moment
+   * after a stroke still reproduces.
+   */
+  steam(cellX, cellY) {
+    if (this.puffs.length >= SMOKE_LIMIT) return;
+    this.puffs.push({ x: cellX, y: cellY, age: 0, life: PUFF_LIFE[1] * 0.55, steam: true });
   }
 
   /**
@@ -711,6 +784,73 @@ export class Painter {
         ctx.fillText(house.name, cx, ty);
       }
     }
+  }
+
+  /**
+   * Where the fire is, while it is still small enough to miss.
+   *
+   * A ring around the front's extent and the two words that go with it, said plainly enough to
+   * be worth reading at a glance: `the fire`, and when nothing in it stands higher than a crew
+   * can work, `the fire -- small enough to put out`. Both are read off the model -- the extent is
+   * the cells that are actually alight and the limit is `HAND_FLAME_MAX`, the same number
+   * `Day.mopAt` refuses against -- so the ring cannot advertise a move the crew cannot make.
+   *
+   * Static on purpose. A pulse would be prettier and would make every pixel baseline of a
+   * burning valley depend on when the frame was taken.
+   */
+  #findable(fire, px, py, cell) {
+    const cells = fire.burningCells;
+    if (cells.length === 0 || cells.length > FINDABLE_CELLS) return;
+    const cols = this.world.cols;
+    const ctx = this.ctx;
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    let highest = 0;
+    for (const i of cells) {
+      const x = i % cols;
+      const y = (i / cols) | 0;
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+      if (fire.flame[i] > highest) highest = fire.flame[i];
+    }
+    const cool = highest <= HAND_FLAME_MAX;
+    const pad = cell * 2.4;
+    const cx = (px(minX) + px(maxX)) / 2;
+    const cy = (py(minY) + py(maxY)) / 2;
+    const rx = Math.max((px(maxX) - px(minX)) / 2 + pad, 11 * this.dpr);
+    const ry = Math.max((py(maxY) - py(minY)) / 2 + pad, 11 * this.dpr);
+    ctx.save();
+    ctx.strokeStyle = cool ? 'rgba(255,196,92,0.95)' : 'rgba(255,176,64,0.5)';
+    ctx.lineWidth = 1.5 * this.dpr;
+    ctx.setLineDash([6 * this.dpr, 5 * this.dpr]);
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    const label = cool ? 'the fire \u2014 small enough to put out' : 'the fire';
+    ctx.font = `600 ${Math.round(11 * this.dpr)}px ${this.uiFont}`;
+    ctx.textAlign = 'center';
+    ctx.lineJoin = 'round';
+    ctx.miterLimit = 2;
+    ctx.lineWidth = 3.5 * this.dpr;
+    ctx.strokeStyle = 'rgba(16,13,11,0.9)';
+    // Centred on the ring until the ring is near an edge, which is most of the time on a phone
+    // in its pocket: the fire lands on the ridge at the top-left of the valley, and a centred
+    // label there lost its first two words outside the frame. Measured rather than assumed --
+    // this crop was reported as "fire -- small enough to put out" at 390 px wide.
+    const halfWidth = ctx.measureText(label).width / 2 + 6 * this.dpr;
+    const lx = Math.min(Math.max(cx, halfWidth), this.canvas.width - halfWidth);
+    // Above the ring, unless the ring is under the clock and the wind, in which case below it.
+    let ty = cy - ry - 7 * this.dpr;
+    if (ty < 40 * this.dpr) ty = cy + ry + 17 * this.dpr;
+    ctx.strokeText(label, lx, ty);
+    ctx.fillStyle = cool ? 'rgba(255,226,180,0.97)' : 'rgba(241,231,214,0.9)';
+    ctx.fillText(label, lx, ty);
+    ctx.restore();
   }
 
   /** The brush the player is holding, in cells, drawn where the finger is. */

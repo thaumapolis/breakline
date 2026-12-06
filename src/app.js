@@ -14,7 +14,7 @@
 
 import { CELL, FUEL, makeWorld } from './world.js';
 import { Fire, moistureFactor } from './fire.js';
-import { Day, LABOUR_START, SEASON_DAYS, SMOTHERING_FLAME, TOOLS, cutCostMetres, standingSentence } from './day.js';
+import { Day, LABOUR_START, MOP, SEASON_DAYS, SMOTHERING_FLAME, TOOLS, TONES, cutCostMetres, standingSentence } from './day.js';
 import { MAP_COLOURS, Painter } from './paint.js';
 import { clock, dayMoisture, forecast } from './weather.js';
 
@@ -28,6 +28,15 @@ const ROWS = 150;
 const SIM_PER_SECOND = 90;
 
 const el = (id) => document.getElementById(id);
+
+/** How long the map keeps the newest note up, in seconds of wall clock -- long enough to read
+ *  one sentence while the fire keeps moving, short enough that it is not a second HUD. */
+const NOTE_ON_SCREEN_SECONDS = 5;
+
+// Which note the map has already spoken. A wall-clock expiry needs a timer of its own because
+// the day is pauseable: a refusal that vanished when the clock stopped is no answer at all.
+let surfacedSeq = 0;
+let noteTimer = 0;
 
 export function boot() {
   const world = makeWorld(WORLD_SEED, COLS, ROWS);
@@ -249,6 +258,9 @@ export function boot() {
     chip(MAP_COLOURS.barren, 'bare rock', null, 'burns nothing');
     chip(MAP_COLOURS.creek, 'creek', null, 'already a line');
     chip(MAP_COLOURS.cut, 'your line');
+    // Not a fuel and not a colour of the ground: a state the crew can act on. The mop only
+    // works below the flame limit, so this swatch is the whole of the tool's target list.
+    chip(MAP_COLOURS.ember, 'alight', null, 'with the flame down, the mop can work it');
     const tail = document.createElement('span');
     tail.className = 'tail';
     tail.textContent = 'Shading is the ground itself, lit from the north-west; thin lines are contours every 20 m.';
@@ -267,6 +279,10 @@ export function boot() {
     // bringing with them: a front left alight at dusk, or abandoned mid-afternoon.
     const inherited = fire.tally().alight;
     day = new Day(world, { seed: DAY_SEED + number - 1, number, inherited });
+    // The new day's log starts empty, so the number this app has already spoken has to start
+    // again with it; left counting the old day's notes, the map would stay shut-mouthed all
+    // morning and never say where the lightning landed.
+    surfacedSeq = 0;
     // The fire is not rebuilt, because it is the country's: whatever is still alight at dusk
     // is alight at 09:00, and pressing Next day mid-afternoon is a decision to leave it, not
     // an excuse for it to have gone out. `newDay` starts the day's own bookkeeping again --
@@ -275,6 +291,9 @@ export function boot() {
     painter.puffs.length = 0;
     painter.terrainDirty = true;
     painter.stateDirty = true;
+    // The day arrives with the default tool and the buttons are still showing the one the
+    // player pressed yesterday, which would highlight a mop while the map cut.
+    selectTool(TOOLS.CUT);
     buildHouses();
     hud();
     drawStrip();
@@ -341,9 +360,9 @@ export function boot() {
     // The same test the sentence under the map uses, so the board cannot report a head fire
     // that the sentence says is going out.
     const flaming = t.alight > 0 && t.flame >= SMOTHERING_FLAME;
-    el('st-ros').textContent = flaming ? (fire.lastMaxROS * 60).toFixed(1) : '--';
-    el('st-flame').textContent = flaming ? t.flame.toFixed(1) : '--';
-    el('st-need').textContent = flaming ? (1.5 * t.flame).toFixed(0) : '--';
+    el('st-ros').textContent = flaming ? (fire.lastMaxROS * 60).toFixed(1) : '\u2014';
+    el('st-flame').textContent = flaming ? t.flame.toFixed(1) : '\u2014';
+    el('st-need').textContent = flaming ? (1.5 * t.flame).toFixed(0) : '\u2014';
     el('st-ha').textContent = t.hectares.toFixed(0);
 
     for (const house of day.houses) {
@@ -362,6 +381,30 @@ export function boot() {
       li.append(time, document.createTextNode(note.text));
       notes.append(li);
     }
+    surfaceNote();
+  }
+
+  /**
+   * Put the newest thing the day said on the map, for a few seconds.
+   *
+   * The log holds it either way, but the log is below the map on a phone and below the fold in
+   * the rail on a laptop, so on the machine with the least spare height the player never sees
+   * why the tool did nothing. `noteSeq` is what makes "newest" mean new: the log is capped and
+   * unshifted, so a length comparison stops working the moment the day has said eight things.
+   */
+  function surfaceNote() {
+    if (day.noteSeq === surfacedSeq) return;
+    surfacedSeq = day.noteSeq;
+    const note = day.notes[0];
+    const card = el('note-card');
+    card.className = `notecard ${note.tone === TONES.INFO ? '' : note.tone}`;
+    card.textContent = '';
+    const time = document.createElement('time');
+    time.textContent = clock(note.hour);
+    card.append(time, document.createTextNode(note.text));
+    card.hidden = false;
+    clearTimeout(noteTimer);
+    noteTimer = setTimeout(() => { card.hidden = true; }, NOTE_ON_SCREEN_SECONDS * 1000);
   }
 
   /**
@@ -399,6 +442,24 @@ export function boot() {
   // line is not a firebreak.
   let down = false;
   let previous = null;
+  // What the tool was told during the stroke in progress. A drag crosses dozens of cells and the
+  // brush is a disc, so the reasons are counted here and spoken once, when the finger comes up.
+  // Both tools refuse ground for reasons the map does not show -- a cell that is alight looks
+  // like a cell that is alight, whether or not a person can stand beside it -- and a tool that
+  // does nothing silently is indistinguishable from a broken one.
+  const gestureCounts = new Map();
+  const countReason = (reason) => {
+    gestureCounts.set(reason, (gestureCounts.get(reason) ?? 0) + 1);
+  };
+  const flushGesture = () => {
+    if (gestureCounts.size === 0) return;
+    if (day.tool === TOOLS.CUT) day.reportCut(gestureCounts);
+    else if (day.tool === TOOLS.MOP) day.reportMop(gestureCounts);
+    gestureCounts.clear();
+    // Now, rather than on the next simulated frame: the clock is pauseable, and a refusal that
+    // only appears once the day starts moving again is a refusal the player never sees.
+    hud();
+  };
   const applyAt = (cell) => {
     if (cell === null) return;
     const r = day.brush;
@@ -410,8 +471,17 @@ export function boot() {
         const y = cell.y + dy;
         if (x < 0 || y < 0 || x >= world.cols || y >= world.rows) continue;
         const i = y * world.cols + x;
-        if (day.tool === TOOLS.CUT) metres += day.cutAt(i, fire);
-        else fire.ignite(i, day.table);
+        if (day.tool === TOOLS.CUT) {
+          const r = day.cutAt(i, fire);
+          countReason(r.reason);
+          metres += r.metres;
+        } else if (day.tool === TOOLS.LIGHT) {
+          fire.ignite(i, day.table);
+        } else {
+          const r = day.mopAt(i, fire);
+          countReason(r.reason);
+          if (r.reason === MOP.COOLED) painter.steam(x, y);
+        }
       }
     }
     // Cutting is the only thing the player can do that changes the look of the ground
@@ -431,6 +501,14 @@ export function boot() {
     } else applyAt(cell);
     previous = cell;
   };
+  /** One cell, one tool, and the report a gesture ends with: what the map does when the button
+   *  has already been pressed and the finger has already come up. */
+  const useTool = (tool, cellX, cellY) => {
+    day.brush = 1;
+    selectTool(tool);
+    applyAt({ x: cellX, y: cellY });
+    flushGesture();
+  };
 
   const canvas = painter.canvas;
   canvas.addEventListener('pointerdown', (e) => {
@@ -446,22 +524,32 @@ export function boot() {
     canvas.addEventListener(type, () => {
       down = false;
       previous = null;
+      flushGesture();
     });
   }
 
   const press = (id, on) => {
     el(id).setAttribute('aria-pressed', on ? 'true' : 'false');
   };
-  el('tool-cut').addEventListener('click', () => {
-    day.tool = TOOLS.CUT;
-    press('tool-cut', true);
-    press('tool-light', false);
-  });
-  el('tool-light').addEventListener('click', () => {
-    day.tool = TOOLS.LIGHT;
-    press('tool-cut', false);
-    press('tool-light', true);
-  });
+  /**
+   * Choose the tool, in the day and on the buttons, together.
+   *
+   * One function because the two are not allowed to disagree: a highlighted mop that cuts is the
+   * kind of thing a player blames their own aim for. Declared as a function so `morning` can
+   * re-sync a new day's tool without depending on where in this scope the definition sits.
+   */
+  function selectTool(tool) {
+    day.tool = tool;
+    for (const value of Object.values(TOOLS)) press(`tool-${value}`, value === tool);
+    // One helper per tool, and the width row only for the tool that spends it. The mop cools a
+    // cell at a flat price and has no width, so a highlighted 45 m chip next to it is a promise
+    // the model does not keep.
+    for (const node of document.querySelectorAll('.toolhelp')) node.hidden = node.dataset.tool !== tool;
+    el('brush-row').hidden = tool === TOOLS.MOP;
+  }
+  for (const tool of Object.values(TOOLS)) {
+    el(`tool-${tool}`).addEventListener('click', () => selectTool(tool));
+  }
   el('brush-1').addEventListener('click', () => {
     day.brush = 1;
     press('brush-1', true);
@@ -511,6 +599,9 @@ export function boot() {
    */
   window.breakline = {
     world, painter,
+    // The card's own lifetime, so a check that waits it out is waiting the page's number and
+    // not a second copy of it.
+    noteOnScreenMs: NOTE_ON_SCREEN_SECONDS * 1000,
     SEASON_DAYS,
     get seasonDay() { return seasonDay; },
     nextDay,
@@ -556,7 +647,11 @@ export function boot() {
       hud();
       return fire.tally();
     },
-    cut(cellX, cellY) { day.brush = 1; applyAt({ x: cellX, y: cellY }); },
+    // The tools go through `selectTool` rather than writing `day.tool`, so that a check drives
+    // the same path a finger does -- button state included -- instead of a private shortcut the
+    // page never takes.
+    cut(cellX, cellY) { useTool(TOOLS.CUT, cellX, cellY); },
+    mop(cellX, cellY) { useTool(TOOLS.MOP, cellX, cellY); },
     ignite(cellX, cellY) { return fire.ignite(cellY * world.cols + cellX, day.table); },
   };
 }

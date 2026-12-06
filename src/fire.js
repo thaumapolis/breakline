@@ -303,6 +303,19 @@ export function buildTable(dayFmc, wind) {
  * trick, and its virtue is that a front made of it moves at exactly R, which is
  * measured rather than assumed in `tests/fire.test.mjs`.
  */
+/**
+ * Ground with nothing on it to carry a fire: bare rock, a cut line, or a scar whose stock is
+ * gone.
+ *
+ * One predicate for two questions that are the same question. `ignite` refuses to start a fire
+ * here; `Day.mopAt` will only work an edge that touches it, because that is the ground a crew
+ * can stand on. A cell that is `BURNT` is in the second term already -- cooling a cell spends
+ * its stock in the same statement -- and a cut cell is in the first, so there is nothing to add.
+ */
+export function isBlack(w, i) {
+  return w.fuel[i] === FUEL.BARREN || w.load[i] <= 0;
+}
+
 export class Fire {
   /**
    * `spotting` turns brands off. Tests that measure a front need it off, because an
@@ -325,8 +338,11 @@ export class Fire {
     this.spots = 0;
     this.spotting = spotting;
     // Cells lit during the last step, so the painter can add their glow without
-    // scanning a grid that did not change.
+    // scanning a grid that did not change. `burningCells` is emptied here for the same reason
+    // it is filled in `step`: the painter renders the first frame before the first step, and
+    // `undefined.length` is a boot crash rather than an empty fire.
     this.justLit = [];
+    this.burningCells = [];
     // Where brands came down during the last step, whether or not they held. The day reads
     // this to decide whether a building took fire from an ember, because that -- not heat
     // radiated across ground you cleared -- is how houses are actually lost, and the two
@@ -379,7 +395,7 @@ export class Fire {
    */
   ignite(i, table) {
     const w = this.world;
-    if (w.fuel[i] === FUEL.BARREN || w.load[i] <= 0 || this.state[i] !== UNBURNT) return false;
+    if (isBlack(w, i) || this.state[i] !== UNBURNT) return false;
     this.state[i] = BURNING;
     this.age[i] = 0;
     this.pre[i] = 0;
@@ -388,6 +404,25 @@ export class Fire {
     this.flame[i] = law.flame;
     this.justLit.push(i);
     return true;
+  }
+
+  /**
+   * End this cell's burn: the flame is down, the stock is spent, the ground is ash.
+   *
+   * One transition with two ways in. `step` reaches it on its own when a cell's burn time is
+   * up; `Day.mopAt` brings it forward for a crew working the edge with a swatter. It is defined
+   * once so the two cannot drift apart, because "the cooled edge holds tomorrow" is a claim
+   * about the ground it leaves, and that ground has to be the ground a burn leaves.
+   *
+   * The stock is spent here rather than on ignition so a cell that is alight keeps giving its
+   * flame for the whole of its burn time, and so the ground left behind is the ground the next
+   * day meets: the same forest, with nothing on the floor to carry a fire across it.
+   */
+  cool(i) {
+    this.state[i] = BURNT;
+    this.flame[i] = 0;
+    this.world.load[i] = 0;
+    this.burntArea += CELL * CELL;
   }
 
   /**
@@ -423,14 +458,7 @@ export class Fire {
     for (const i of burning) {
       age[i] += dt;
       if (age[i] >= FUEL_BURN_SECONDS[fuel[i]]) {
-        state[i] = BURNT;
-        flame[i] = 0;
-        // The stock is spent. It is spent here rather than on ignition so a cell that is
-        // alight keeps giving its flame for the whole of its burn time, and so the ground
-        // left behind is the ground the next day meets: the same forest, with nothing on
-        // the floor to carry a fire across it.
-        w.load[i] = 0;
-        this.burntArea += CELL * CELL;
+        this.cool(i);
         continue;
       }
       const law = table.at(fuel[i], site[i], w.load[i]);

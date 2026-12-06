@@ -1,19 +1,30 @@
 /*
  * The game, which is mostly arithmetic about the fire rather than rules of its own.
  *
- * A day is a forecast you can read and an hour of calm before it arrives. There is no
- * score for putting a fire out -- you cannot, not with a hand crew and no water -- so
- * the decision the whole page turns on is where the line goes and when you start
- * cutting it. Every number the interface shows is measured out of `fire.js` and the
+ * A day is a forecast you can read and an hour of calm before it arrives. The decision the whole
+ * page turns on is where the line goes and when you start cutting it; the second is what the crew
+ * does once the fire is on the ground. A hand crew with no water cannot put an afternoon fire out,
+ * and can put out a small one in the damp of the morning if it is standing next to it -- which is
+ * the same fact about the morning that makes cutting cheap then, and is measured in
+ * `tests/day.test.mjs` rather than declared here. Every number the interface shows is measured out of `fire.js` and the
  * weather, and every sentence is built from those numbers, so the page cannot say
  * something the simulation is not doing.
  */
 
 import { CELL, FUEL } from './world.js';
-import { BREAK_FLAME_LENGTHS, BURNT, BURNING, FMC_DRIEST, buildTable, metresPerMinute, moistureFactor } from './fire.js';
+import { BREAK_FLAME_LENGTHS, BURNING, FMC_DRIEST, buildTable, isBlack, metresPerMinute, moistureFactor } from './fire.js';
 import { clock, dayMoisture, weatherAt } from './weather.js';
 
-export const TOOLS = { CUT: 'cut', LIGHT: 'light' };
+export const TOOLS = { CUT: 'cut', LIGHT: 'light', MOP: 'mop' };
+
+/**
+ * How a note should read.
+ *
+ * Three answers, so it is an enum rather than a string, and the map card colours its edge
+ * straight from it: `info` takes the ember, `warn` the flame, `bad` the loss colour. Nothing
+ * else reads it -- the log under the map is the same grey whatever was said.
+ */
+export const TONES = { INFO: 'info', WARN: 'warn', BAD: 'bad' };
 
 /** What a hand crew costs, per metre of line, in each fuel. The numbers are the ratio
  *  of the work: grass is a swathe, heath is a machete, forest is a chain and a day. */
@@ -68,6 +79,63 @@ export const EMBER_RADIUS_METRES = 60;
  * it is what a reader saw at 15:30 -- so the test lives here, once.
  */
 export const SMOTHERING_FLAME = 0.5;
+
+/**
+ * The flame a crew can stand beside with hand tools: four feet.
+ *
+ * The only threshold in this game that is about a body rather than about fuel. The US wildland
+ * fire service puts the suppression limit there -- at four feet the radiation is enough to injure
+ * a person in the open, and the tactics guide's own limitations chart turns on it ("4 feet are too
+ * intense for direct attack on the head by persons using hand tools"); Scottish FIRESC field
+ * guidance splits the same range at 0.5 m for low and 1.5 m for low/medium, so four feet sits
+ * inside the practice band rather than at one end of it.
+ *
+ *   https://npshistory.com/publications/fire/wildland-fire-suppression-tactics-ref-guide-1996.pdf
+ *   https://www.nifc.gov/sites/default/files/redbook/archive/2000redbook.pdf
+ *
+ * It is the reason the third tool cannot simply be pressed on whatever the player likes: a
+ * crowning forest head stands 12 m, and you may as well try to stand in it.
+ */
+export const HAND_FLAME_MAX = 1.22;
+
+/**
+ * What cutting a cell did, by name, for the same reason `MOP` exists: a refusal the player
+ * cannot see has to be a refusal the player is told, and a number cannot be repeated back to
+ * them in the day's own words.
+ */
+export const CUT = {
+  OPENED: 'opened',
+  BARREN: 'barren',
+  ON_FIRE: 'on-fire',
+  NO_CREW: 'no-crew',
+};
+
+/**
+ * What one cell of cooled edge costs the crew, in metres of line.
+ *
+ * Flat, and deliberately not `cutCostMetres`: that price list is the price of *felling* -- grass
+ * a swathe, heath a machete, forest a chain and a day -- and the mop fells nothing. A cell of
+ * edge is a cell of walking and swatting whatever it grows, in grass or in forest, and putting
+ * the felling price on it made the tool unusable in exactly the fuel where lines fail: a dusk
+ * scan of a crowning front found 106 cells cool enough and close enough to work, and the shift
+ * could pay for 10 of them at 51 m a cell.
+ */
+export const MOP_COST_METRES = CELL;
+
+/**
+ * What the mop was asked to do, and what the model said.
+ *
+ * A finite choice with five answers, so it is an enum rather than a string: `app.js` counts
+ * occurrences of these while a gesture is running and hands the tally to `Day.reportMop`, which
+ * is the only place the words live.
+ */
+export const MOP = {
+  COOLED: 'cooled',
+  NOT_ALIGHT: 'not-alight',
+  NO_EDGE: 'no-edge',
+  TOO_HOT: 'too-hot',
+  NO_CREW: 'no-crew',
+};
 
 /** How many of the valley's buildings are still standing, said so that one of them is one. */
 export function standingSentence(saved, of) {
@@ -137,6 +205,10 @@ export class Day {
     }));
     this.labour = LABOUR_START;
     this.cutMetres = 0;
+    // Metres of crew spent cooling an edge rather than cutting one. Kept apart because the two
+    // are different work on the ground: the line you cut is still there tomorrow, the cooled cell
+    // is only not burning.
+    this.moppedMetres = 0;
     this.tool = TOOLS.CUT;
     this.brush = 1;
     this.strike = strike;
@@ -146,6 +218,10 @@ export class Day {
     // out by dusk; the card says which of the two the player is looking at.
     this.inherited = inherited;
     this.notes = [];
+    // One step per note ever said, day after day. `app.js` shows the newest note on the map and
+    // has to know when there is a *new* one: `notes` is capped at eight and unshifted, so its
+    // length stops moving while the day keeps talking, and its order is newest-first.
+    this.noteSeq = 0;
     this.outcome = null;
     this.fire = null;
   }
@@ -154,9 +230,10 @@ export class Day {
     return this.weather;
   }
 
-  say(hour, text) {
-    this.notes.unshift({ hour, text });
+  say(hour, text, tone = TONES.INFO) {
+    this.notes.unshift({ hour, text, tone });
     if (this.notes.length > 8) this.notes.pop();
+    this.noteSeq += 1;
   }
 
   /**
@@ -177,12 +254,12 @@ export class Day {
       const cell = this.strike.cell === null ? pickStrike(this.world) : this.strike.cell;
       this.strike.cell = cell;
       if (fire.ignite(cell, this.table)) {
-        this.say(this.hour, `lightning ${metresFrom(cell, this.world)} -- the day starts`);
+        this.say(this.hour, `lightning ${metresFrom(cell, this.world)} \u2014 the day starts`, TONES.WARN);
       } else {
         // The only honest thing a strike can do on ground with nothing left to burn: go
         // out. It is worth saying, because on a later day of the season it is the reward
         // for having burnt the country out in front of the fire yesterday.
-        this.say(this.hour, `lightning ${metresFrom(cell, this.world)} -- and went out, with nothing on the ground to catch it`);
+        this.say(this.hour, `lightning ${metresFrom(cell, this.world)} \u2014 and went out, with nothing on the ground to catch it`);
       }
     }
 
@@ -365,15 +442,26 @@ export class Day {
     house.lost = true;
     house.record.lost = true;
     house.threat = false;
-    this.say(this.hour, `${house.name} is alight -- ${how}`);
+    this.say(this.hour, `${house.name} is alight \u2014 ${how}`, TONES.BAD);
   }
 
   /**
-   * Open ground in a disc around a cell.
+   * Fell one cell of line.
    *
-   * Returns the metres charged, or 0 when the crew cannot afford it or the ground was
-   * already bare. Cutting is the only thing the player can do to the ground, and the
-   * labour line is the only thing that says no.
+   * Returns what it charged -- metres of line, which is what the readout counts -- and the
+   * reason it refused when it charged nothing. Cutting is the thing the player does most, and
+   * the labour line used to be the only thing that said no. Now there are three, and the one
+   * that matters is `ON_FIRE`.
+   *
+   * A crew cannot fell into a flame, and a line cut under a fire is not a line: the crowns
+   * reach over it, the ground beside it is already alight, and the trees were standing to
+   * shade the mineral soil rather than to burn in place. Before this rule the shipped page
+   * let a drag through a young fire put the fire out -- measured on the valley as it ships,
+   * an idealised crew cutting every alight cell from 11:00 spent 255 m of a 520 m shift and
+   * the day ended at 0.0 ha where the same day left alone ends at 25.4 ha. That is not the
+   * game this page says it is, and the sentence in the header of this file -- you cannot put a
+   * fire out with a hand crew -- was the sentence the mechanics contradicted. The mop is what
+   * the crew can do to ground that is alight, and only once that ground has flame down.
    */
   cutAt(index, fire) {
     const w = this.world;
@@ -382,8 +470,9 @@ export class Day {
     // as NaN -- and every comparison with NaN is false, so the affordability test below
     // would pass and then subtract NaN from the crew, which is the one number the whole
     // day is measured in. Refuse it as the unaffordable ground it is.
-    if (!Number.isFinite(cost) || w.fuel[index] === FUEL.BARREN || w.cut[index] === 1
-      || cost > this.labour) return 0;
+    if (!Number.isFinite(cost) || isBlack(w, index)) return { reason: CUT.BARREN, metres: 0 };
+    if (fire && fire.state[index] === BURNING) return { reason: CUT.ON_FIRE, metres: 0 };
+    if (cost > this.labour) return { reason: CUT.NO_CREW, metres: 0 };
     w.cut[index] = 1;
     w.fuel[index] = FUEL.BARREN;
     // The crop goes with it: a line is ground with nothing on it to carry a fire, which is
@@ -391,16 +480,106 @@ export class Day {
     w.load[index] = 0;
     this.labour -= cost;
     this.cutMetres += CELL;
-    if (fire && fire.state[index] === BURNING) {
-      fire.state[index] = BURNT;
-      fire.flame[index] = 0;
-    }
-    return CELL;
+    return { reason: CUT.OPENED, metres: CELL };
   }
 
   /** Light it: the other tool, and the one that can win the day or lose the farm. */
   igniteAt(index, fire) {
     return fire.ignite(index, this.table);
+  }
+
+  /**
+   * Cool one cell of an edge the crew is standing next to.
+   *
+   * Mopping up -- the third thing you can do to this valley, and the only one that does not
+   * change what the ground is. A cell that is alight beside black ground is finishing anyway;
+   * the swatter takes the last minutes off it, so it stops lighting the ground next to it and is
+   * not still alight when you wake up tomorrow. It costs `MOP_COST_METRES` a cell, and that is
+   * the decision the tool exists to make: a cell cooled is a cell of line not cut.
+   *
+   * Four refusals, each one something a crew boss says out loud:
+   *   `NOT_ALIGHT` -- there is nothing down there to cool;
+   *   `NO_EDGE` -- it does not touch black ground, and you work a mop from the line or from the
+   *     scar, never from the middle of standing fuel;
+   *   `TOO_HOT` -- the flame it is standing is over `HAND_FLAME_MAX`, and you would be burned;
+   *   `NO_CREW` -- the shift is spent.
+   *
+   * The two refusals that shape the tool are the last two, and both are the reason it is not a
+   * way to win: you cannot mop a head fire (its own flame is over the limit, and a crowning
+   * forest stands 12 m), and you cannot mop the leading edge of one at all, because the ground
+   * in front of it is standing fuel and there is nowhere to stand. What the mop is good for is
+   * ground that has already been through -- the strip along the inside of your line, the flank
+   * where the front has come round to the black -- and the damp of the morning, when even a
+   * fresh grass cell stands a flame under the limit and an hour with the swatter buys ground the
+   * same hour with a saw cannot reach.
+   *
+   * Note what is NOT a reason: brands. `fire.js` lifts them from a cell with an 8 m flame, which
+   * is above `HAND_FLAME_MAX`, so no cell this tool will touch was ever going to throw one.
+   */
+  mopAt(index, fire) {
+    // An index that is not a cell looks up `undefined` in the state array, which is not BURNING,
+    // so the bogus index is refused by the first test here. `cutAt` cannot borrow that trick: it
+    // is the price list it has to guard, and every comparison with the NaN a bad lookup returns
+    // is false, which is how it once charged a crew for ground nobody opened.
+    if (!fire || fire.state[index] !== BURNING) return { reason: MOP.NOT_ALIGHT, metres: 0 };
+    const flame = fire.flame[index];
+    // Refused before the edge is even looked at: a crew walked up to a 12 m flame to discover it
+    // is not on an edge has still been walked up to a 12 m flame.
+    if (flame > HAND_FLAME_MAX) return { reason: MOP.TOO_HOT, metres: 0, flame };
+    if (!onBlackEdge(fire, this.world, index)) return { reason: MOP.NO_EDGE, metres: 0, flame };
+    if (MOP_COST_METRES > this.labour) return { reason: MOP.NO_CREW, metres: 0, flame };
+    this.labour -= MOP_COST_METRES;
+    this.moppedMetres += MOP_COST_METRES;
+    fire.cool(index);
+    return { reason: MOP.COOLED, metres: MOP_COST_METRES, flame };
+  }
+
+  /**
+   * What a drag with the saw was told, once per gesture rather than once per cell.
+   *
+   * Only the refusals come here: a line that opened is drawn on the map a frame later, and a
+   * note about ground that visibly changed is noise. `BARREN` is not reported either -- dragging
+   * across the rock outcrops and back over yesterday's line is something a player does while
+   * thinking, and the last thing that needs doing is telling them about it.
+   */
+  reportCut(counts) {
+    const parts = [];
+    const hot = counts.get(CUT.ON_FIRE) ?? 0;
+    if (hot > 0) parts.push(`${hot} ${hot === 1 ? 'cell was' : 'cells were'} alight, and a crew does not fell into a fire`);
+    if ((counts.get(CUT.NO_CREW) ?? 0) > 0) parts.push('the crew has nothing left today');
+    if (parts.length === 0) return false;
+    this.say(this.hour, `cutting: ${parts.join('; ')}`, TONES.WARN);
+    return true;
+  }
+
+  /**
+   * What one gesture with the mop did, said once rather than once per cell.
+   *
+   * A drag samples every cell it crosses and the brush is a disc, so the pass that cools three
+   * cells can also be refused on eleven. One line for one gesture, in the order a crew boss
+   * reports it: what got done, then why the rest did not. The refusals are said because a tool
+   * that does nothing silently is indistinguishable from a broken tool, which is the failure this
+   * page can most easily fall into; the `NOT_ALIGHT` count is left out of a mixed report, where
+   * tapping the edge of the fire necessarily grazes cold ground, and said on its own when it is
+   * the whole of the gesture.
+   */
+  reportMop(counts) {
+    const cooled = counts.get(MOP.COOLED) ?? 0;
+    const parts = [];
+    if (cooled > 0) parts.push(`${cooled} ${cooled === 1 ? 'cell' : 'cells'} of edge cooled`);
+    const hot = counts.get(MOP.TOO_HOT) ?? 0;
+    if (hot > 0) parts.push(`${hot} ${hot === 1 ? 'cell too' : 'cells too'} hot to stand beside`);
+    const noEdge = counts.get(MOP.NO_EDGE) ?? 0;
+    if (noEdge > 0) parts.push(`${noEdge} not on an edge you can work from`);
+    const noCrew = counts.get(MOP.NO_CREW) ?? 0;
+    if (noCrew > 0) parts.push(`${noCrew} beyond what the crew has left`);
+    if (parts.length === 0 && (counts.get(MOP.NOT_ALIGHT) ?? 0) > 0) parts.push('nothing was alight there');
+    if (parts.length === 0) return false;
+    // Work done and nothing refused is the one good answer in this set, and it reads like one.
+    const clean = cooled > 0 && parts.length === 1;
+    this.say(this.hour, `mopping up: ${parts.join(', ')}`,
+      clean ? TONES.INFO : TONES.WARN);
+    return true;
   }
 
   /**
@@ -439,7 +618,7 @@ export class Day {
             ? (this.seasonOver() ? this.seasonSentence() : this.duskLine(fire))
             : this.hour < this.strike.at
               ? `Lightning is expected on the high ground around ${clock(this.strike.at)}. Cut your lines before it.`
-              : 'Cut a line by dragging on the map. Light a backburn by tapping with the torch.',
+              : 'Cut a line by dragging on the map. Light a backburn by tapping with the torch. Cool an edge with the mop, from the black.',
         ],
       };
     }
@@ -455,7 +634,12 @@ export class Day {
         tone: 'ok',
         lines: [
           ...woke(this),
-          `The fire is burning out: ${t.alight} cells are still alight and none of them has a flame to throw.`,
+          // The clause about lighting the ground beside it is not decoration. `flame[i]` is the
+          // column a cell stands, and it is gone a tenth of the way through a grass cell's burn;
+          // the cell keeps its BURNING state and goes on spreading at the rate its fuel gives for
+          // the rest of it. Saying only "no flame" tells the player the fire is finished with that
+          // ground, which is the opposite of what the board is about to do.
+          `The fire is burning out: ${t.alight} cells are still alight with no flame standing. Ground like that still lights the ground next to it, and it is cool enough to work with the mop.`,
           `${t.hectares.toFixed(0)} hectares have burnt, and ${standingSentence(this.houses.filter((h) => !h.lost).length, this.houses.length)}.`,
           ...(this.outcome !== null ? [this.duskLine(fire)] : []),
         ],
@@ -464,7 +648,7 @@ export class Day {
     const threat = nearestThreat(fire, this);
     const lines = woke(this);
     lines.push(`The head of the fire is running at ${ros.toFixed(0)} m/min with a ${flame.toFixed(0)} m flame${t.crowning ? ', in the crowns' : ''}.`);
-    lines.push(`A line has to be ${need.toFixed(0)} m wide to hold it${need > 2 * CELL ? ' -- more than one cell of the map' : '. You have ' + Math.round(this.labour) + ' m of crew left today.'}`);
+    lines.push(`A line has to be ${need.toFixed(0)} m wide to hold it${need > 2 * CELL ? ' \u2014 more than one cell of the map' : '. You have ' + Math.round(this.labour) + ' m of crew left today.'}`);
     // The one sentence in this card about the hour rather than the front. The whole day is
     // shaped by it -- `weather.js` has always said the morning is the hour for cutting -- and
     // a player who does not know that spends the cheap hours watching. `hold > 0` because a
@@ -482,6 +666,31 @@ export class Day {
     if (this.outcome !== null) lines.push(this.duskLine(fire));
     return { hour: clock(this.hour), tone: t.crowning ? 'bad' : ros > 10 ? 'warn' : 'ok', lines };
   }
+}
+
+/**
+ * Is this cell on an edge a crew can work from?
+ *
+ * Black is `isBlack` -- a line, a scar with its stock gone, bare rock. You mop from the black,
+ * walking the line with the flame at your feet, so a cell ringed by standing fuel is not an edge
+ * however small its flame is. Eight neighbours rather than four, because a crew on a line can
+ * reach the corner of the cell beyond it.
+ */
+function onBlackEdge(fire, w, index) {
+  const x = index % w.cols;
+  const y = (index / w.cols) | 0;
+  for (let dy = -1; dy <= 1; dy += 1) {
+    for (let dx = -1; dx <= 1; dx += 1) {
+      if (dx === 0 && dy === 0) continue;
+      const nx = x + dx;
+      const ny = y + dy;
+      if (nx < 0 || ny < 0 || nx >= w.cols || ny >= w.rows) continue;
+      // The off-map edge is not black: the map is a window on a country, and fire at its edge
+      // is not a fire anybody has contained.
+      if (isBlack(w, ny * w.cols + nx)) return true;
+    }
+  }
+  return false;
 }
 
 /** The furthest a flame anywhere in the fire can throw ignition heat. */
