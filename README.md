@@ -39,7 +39,7 @@ Rate of spread comes from a Rothermel-shaped wind and slope factor applied to pe
 | **Drag on the map** | Cut line with the crew. 15 m or 45 m wide, chosen under **Line width**. |
 | **Light a backburn** | Switch the gesture to the torch: tap or drag to set fuel alight where you want it. |
 | **`‖` 1× 4× 12×**, `Space` | How fast the afternoon runs. `Space` pauses and resumes. |
-| **Next day** | 09:00 tomorrow, on the country today left behind. Press it in the middle of a day if the forecast is bad and you would rather spend the crew on the next one. |
+| **Next day** | 09:00 tomorrow, on the country today left behind — including any fire. Press it mid-day if the forecast is bad; the front comes with you, it does not go out. |
 | **New season** | Day 1, and the valley as it was made. The button takes this name on day seven, and on the first morning after the last building goes up. |
 
 The day is 09:00 to 19:00. Lightning finds the ridge around 10:18 and where it lands is the hand you are dealt. You have **520 m of crew for the shift** and it is not topped up: a cell of grass line costs 15 m, heath 28.5 m, forest 51 m — which is also what the key under the map says, because it is printed from the same price list `cutAt` charges. Cutting is therefore a question of where, not whether — and in forest the torch is usually cheaper than the saw.

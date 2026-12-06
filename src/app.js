@@ -36,7 +36,7 @@ export function boot() {
   // still on the ground, and the buildings that are not.
   let seasonDay = 1;
   let day = new Day(world, { seed: DAY_SEED, number: seasonDay });
-  let fire = new Fire(world, { seed: FIRE_SEED });
+  const fire = new Fire(world, { seed: FIRE_SEED });
   const painter = new Painter(el('map'), world);
   const strip = el('strip');
 
@@ -263,8 +263,15 @@ export function boot() {
    * from what is left to burn.
    */
   function morning(number) {
-    day = new Day(world, { seed: DAY_SEED + number - 1, number });
-    fire = new Fire(world, { seed: FIRE_SEED + number - 1 });
+    // Counted before anything is reset, because it is the measure of what the player is
+    // bringing with them: a front left alight at dusk, or abandoned mid-afternoon.
+    const inherited = fire.tally().alight;
+    day = new Day(world, { seed: DAY_SEED + number - 1, number, inherited });
+    // The fire is not rebuilt, because it is the country's: whatever is still alight at dusk
+    // is alight at 09:00, and pressing Next day mid-afternoon is a decision to leave it, not
+    // an excuse for it to have gone out. `newDay` starts the day's own bookkeeping again --
+    // the hectares the card quotes, the ember list, the random stream.
+    fire.newDay(FIRE_SEED + number - 1);
     painter.puffs.length = 0;
     painter.terrainDirty = true;
     painter.stateDirty = true;
@@ -286,6 +293,7 @@ export function boot() {
   function nextDay() {
     if (day.seasonOver()) {
       world.reset();
+      fire.extinguish();
       seasonDay = 1;
     } else {
       seasonDay += 1;
@@ -523,6 +531,7 @@ export function boot() {
      */
     reset() {
       world.reset();
+      fire.extinguish();
       seasonDay = 1;
       morning(1);
       speed = 0;

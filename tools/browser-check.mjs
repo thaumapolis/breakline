@@ -669,6 +669,32 @@ for (const viewport of VIEWPORTS) {
       count: document.getElementById('day-count').textContent,
     };
   }, FUEL);
+  // Pressing Next day in the middle of an afternoon is a normal read of a bad forecast, and it
+  // must not be a way to put a fire out by changing the date. The front that is abandoned is
+  // the front the player wakes to; only the day's own tally starts again.
+  await fresh();
+  const abandoned = await page.evaluate(() => {
+    const b = window.breakline;
+    b.step(4.5 * 3600);
+    const before = b.fire.tally();
+    document.getElementById('reset').click();
+    const after = b.fire.tally();
+    return {
+      beforeAlight: before.alight,
+      beforeHa: before.hectares,
+      afterAlight: after.alight,
+      afterHa: after.hectares,
+      day: b.day.number,
+      inherited: b.day.inherited,
+      verdict: document.getElementById('verdict').textContent,
+    };
+  });
+  check(`${viewport.name}: abandoning a day mid-afternoon leaves the fire where it was`,
+    abandoned.beforeAlight > 0 && abandoned.afterAlight > 0
+      && abandoned.day === 2 && abandoned.inherited === abandoned.beforeAlight
+      && abandoned.afterHa === 0 && abandoned.beforeHa > 0
+      && abandoned.verdict.includes(`You woke to ${abandoned.beforeAlight} cells already alight`),
+    `${abandoned.beforeAlight} cells alight at 13:30 against ${abandoned.afterAlight} at 09:00 on day ${abandoned.day}; the day's own tally restarted from ${abandoned.beforeHa.toFixed(1)} ha to ${abandoned.afterHa}`);
   check(`${viewport.name}: the season runs out and hands the valley back`,
     cycle.labels.length === cycle.days
       && cycle.labels.slice(0, -1).every((l) => l === 'Next day')

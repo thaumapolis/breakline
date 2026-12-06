@@ -74,6 +74,17 @@ export function standingSentence(saved, of) {
   return `${saved} of ${of} buildings ${saved === 1 ? 'is' : 'are'} standing`;
 }
 
+/**
+ * Which the player has to be told, because before this morning's lightning there is only one
+ * fire and it is not this morning's: it came through the night with them. Said about the hour
+ * rather than the count, because both cards already give the count.
+ */
+function woke(day) {
+  return day.inherited > 0 && day.stuck
+    ? [`You woke to ${day.inherited} cells already alight from yesterday.`]
+    : [];
+}
+
 /** Names in English: two take an "and", three take a comma and one. */
 function named(list) {
   if (list.length <= 2) return list.join(' and ');
@@ -104,7 +115,7 @@ export function dryHour(startHour, endHour) {
 const DAMP_IS_NEWS = 0.75;
 
 export class Day {
-  constructor(world, { seed = 4, number = 1, seasonDays = SEASON_DAYS, startHour = 9, endHour = 19, strike = { at: 10.3, cell: null } } = {}) {
+  constructor(world, { seed = 4, number = 1, seasonDays = SEASON_DAYS, inherited = 0, startHour = 9, endHour = 19, strike = { at: 10.3, cell: null } } = {}) {
     this.world = world;
     this.seed = seed;
     // Which day of the season this is. 1 is the day the page opens on, and every
@@ -130,6 +141,10 @@ export class Day {
     this.brush = 1;
     this.strike = strike;
     this.stuck = strike.cell === null;
+    // Cells that were already alight when this morning began, which is what a fire carried
+    // over from yesterday measures. Zero on day 1 and on any morning the front burnt itself
+    // out by dusk; the card says which of the two the player is looking at.
+    this.inherited = inherited;
     this.notes = [];
     this.outcome = null;
     this.fire = null;
@@ -308,6 +323,23 @@ export class Day {
   }
 
   /**
+   * What a stopped clock means, in the words both dusk cards can use.
+   *
+   * Which card the player is reading at 19:00 depends on whether the fire happens to be
+   * flaming, and the same two facts have to reach them either way: what the button is called,
+   * and whether the fire comes into tomorrow with them. It is not a thing this game can be
+   * coy about -- leaving a front alight at dusk is a decision, and pressing Next day mid-
+   * afternoon is a way of making one without saying so.
+   */
+  duskLine(fire) {
+    if (this.seasonOver()) return `The season is over. Press ${this.nextLabel()} to start the valley again.`;
+    const alight = fire.tally().alight;
+    return alight > 0
+      ? `Still alight on ${alight} cells at dusk. Press ${this.nextLabel()} and it will be burning at 09:00.`
+      : `The fire is done for today. Press ${this.nextLabel()} for another forecast over the same valley.`;
+  }
+
+  /**
    * What a finished season is worth, in the two numbers the country keeps.
    *
    * The days counted are the days played, not `seasonDays`: a season that ended with the last
@@ -404,9 +436,7 @@ export class Day {
           // card: what it cost, which the card under this one says in numbers, and that the
           // button is still live, which is the only move left.
           this.outcome !== null
-            ? (this.seasonOver()
-              ? this.seasonSentence()
-              : `The fire is done for today. Press ${this.nextLabel()} for another forecast over the same valley.`)
+            ? (this.seasonOver() ? this.seasonSentence() : this.duskLine(fire))
             : this.hour < this.strike.at
               ? `Lightning is expected on the high ground around ${clock(this.strike.at)}. Cut your lines before it.`
               : 'Cut a line by dragging on the map. Light a backburn by tapping with the torch.',
@@ -424,13 +454,15 @@ export class Day {
         hour: clock(this.hour),
         tone: 'ok',
         lines: [
+          ...woke(this),
           `The fire is burning out: ${t.alight} cells are still alight and none of them has a flame to throw.`,
           `${t.hectares.toFixed(0)} hectares have burnt, and ${standingSentence(this.houses.filter((h) => !h.lost).length, this.houses.length)}.`,
+          ...(this.outcome !== null ? [this.duskLine(fire)] : []),
         ],
       };
     }
     const threat = nearestThreat(fire, this);
-    const lines = [];
+    const lines = woke(this);
     lines.push(`The head of the fire is running at ${ros.toFixed(0)} m/min with a ${flame.toFixed(0)} m flame${t.crowning ? ', in the crowns' : ''}.`);
     lines.push(`A line has to be ${need.toFixed(0)} m wide to hold it${need > 2 * CELL ? ' -- more than one cell of the map' : '. You have ' + Math.round(this.labour) + ' m of crew left today.'}`);
     // The one sentence in this card about the hour rather than the front. The whole day is
@@ -447,6 +479,7 @@ export class Day {
     } else {
       lines.push('Nothing worth saving is downwind of it.');
     }
+    if (this.outcome !== null) lines.push(this.duskLine(fire));
     return { hour: clock(this.hour), tone: t.crowning ? 'bad' : ros > 10 ? 'warn' : 'ok', lines };
   }
 }

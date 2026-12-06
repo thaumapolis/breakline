@@ -336,6 +336,43 @@ export class Fire {
   }
 
   /**
+   * The next morning, on the same fire.
+   *
+   * `state`, `pre`, `age`, `flame` and `crown` describe the country, not the day: a front
+   * alight at 19:00 is alight at 09:00, and the player is allowed to press Next day in the
+   * middle of a bad afternoon, which must not be a way to put a fire out by changing the
+   * date. What belongs to a day and starts again is the bookkeeping -- the hectares the card
+   * quotes, the per-step lists the painter and the ember rule read -- and the random stream,
+   * which is this day's gusts and this day's brands.
+   */
+  newDay(seed) {
+    this.burntArea = 0;
+    // `lastMaxROS` deliberately survives: it is the last rate measured *on this fire*, not a
+    // figure the day owes. Zeroing it made a carried morning print "0.0 metres / minute" next
+    // to a crown fire, which the map contradicted in the same glance; the first step of the
+    // new morning replaces it with the damp morning's own number.
+    this.spots = 0;
+    this.justLit.length = 0;
+    this.brandLands.length = 0;
+    this.rng = makeRng(seed);
+  }
+
+  /**
+   * Put the whole country out. One door: the season starting again, which is the only thing
+   * in this game that can honestly un-burn a hillside.
+   */
+  extinguish() {
+    this.state.fill(0);
+    this.pre.fill(0);
+    this.age.fill(0);
+    this.flame.fill(0);
+    this.crown.fill(0);
+    this.burningCount = 0;
+    this.justLit.length = 0;
+    this.brandLands.length = 0;
+  }
+
+  /**
    * Light a cell. False on ground with nothing to carry, which is the point of cutting it
    * and of last week's burn: bare rock, a line, and a scar with its litter gone are all
    * refused here, by the same test rather than by three.

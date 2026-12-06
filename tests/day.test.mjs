@@ -275,5 +275,65 @@ console.log('lightning on ground with nothing to catch goes out, and says so');
 }
 
 console.log('');
+console.log('a fire left alight comes into the morning with the player');
+{
+  // The seam the season opens: the day can be abandoned at any hour, and pressing on must not
+  // be a way to put a fire out. A band of the middle of the country is lit and the day is
+  // stepped to dusk the way `frame()` steps it, which leaves a front running at 19:00.
+  const world = makeWorld(20261205, 60, 40);
+  const fire = new Fire(world, { seed: 13 });
+  // No lightning: the front under test is the one lit here, and it is lit so late in the day
+  // that dusk finds it flaming rather than already spent.
+  const day = new Day(world, { seed: 7, strike: { at: 99, cell: null } });
+  while (day.hour < 18) {
+    day.step(60, fire);
+    fire.step(60, day.table);
+  }
+  // Well away from all three buildings and from the map's west edge, so that an hour of it is
+  // a fire on the country rather than a fire on the farm: the season has to still be running at
+  // dusk for this branch of the card to be the one a player reads.
+  for (let y = 6; y < 19; y += 1) fire.ignite(y * world.cols + 45, day.table);
+  while (day.hour < day.endHour) {
+    day.step(60, fire);
+    fire.step(60, day.table);
+  }
+  const atDusk = fire.tally();
+  const dusk = day.duskLine(fire);
+  check('the day ends with a front still running',
+    atDusk.alight > 0 && day.outcome !== null,
+    `${atDusk.alight} cells alight at ${clock(day.endHour)}, and the clock has stopped`);
+  check('the dusk card says the fire will be burning at 09:00, and names the button',
+    /will be burning at 09:00/.test(dusk) && dusk.includes(day.nextLabel()), dusk);
+
+  const yesterdayHa = atDusk.hectares;
+  const morning = new Day(world, { seed: 8, number: 2, inherited: atDusk.alight });
+  fire.newDay(14);
+  const woke = fire.tally();
+  check('the front survives the night, and the night itself burns nothing',
+    woke.alight === atDusk.alight && woke.alight > 0,
+    `${atDusk.alight} alight at dusk, ${woke.alight} at 09:00 -- the clock stops at 19:00, so the same cells are alight and no more`);
+  check('and the head keeps the rate it was measured at, so a carried morning does not claim a still fire',
+    woke.flame > 0.5 && morning.advisory(fire).lines.join(' ').match(/running at (\d+) m\/min/)[1] !== '0',
+    morning.advisory(fire).lines[1]);
+  check('but the hectares start again, so the card cannot quote yesterday\'s burn',
+    yesterdayHa > 0 && woke.hectares === 0,
+    `${yesterdayHa.toFixed(1)} ha had gone by the time the fire was carried over; the new day's tally reads ${woke.hectares}`);
+  check('and the morning card says the fire is not today\'s',
+    morning.advisory(fire).lines.join(' ').includes(`You woke to ${atDusk.alight} cells already alight`),
+    morning.advisory(fire).lines.join(' ').slice(0, 130));
+  const afterLightning = new Day(world, { seed: 8, number: 2, inherited: woke.alight });
+  while (afterLightning.hour < 11.5) {
+    afterLightning.step(60, fire);
+    fire.step(60, afterLightning.table);
+  }
+  check('once today\'s lightning has come, the card stops calling the whole fire yesterday\'s',
+    !/You woke to/.test(afterLightning.advisory(fire).lines.join(' ')),
+    afterLightning.advisory(fire).lines.join(' ').slice(0, 130));
+  fire.extinguish();
+  check('a new season puts the country back and the fire out with it',
+    fire.tally().alight === 0, `${fire.tally().alight} cells alight after extinguish()`);
+}
+
+console.log('');
 console.log(`${checks - failures}/${checks} checks passed`);
 process.exit(failures === 0 ? 0 : 1);
