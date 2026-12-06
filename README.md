@@ -30,31 +30,39 @@ Rate of spread comes from a Rothermel-shaped wind and slope factor applied to pe
 | Dead fuel at 30 per cent moisture | does not spread at all | the standard cut-off |
 | A break in grass | holds at one 15 m cell — a 4.5 m flame needs 6.7 m | 1.5 flame lengths |
 | A break in crowning forest | crossed at 15 m, holds at 30 m — a 12.3 m flame needs 18.5 m | 1.5 flame lengths |
+| Ground a crew can work with hand tools | 1.22 m flame, and flat 15 m of crew per cell of edge | the US wildland service's four-foot suppression limit ([NPS tactics guide](https://npshistory.com/publications/fire/wildland-fire-suppression-tactics-ref-guide-1996.pdf), [NIFC Red Book](https://www.nifc.gov/sites/default/files/redbook/archive/2000redbook.pdf)); FIRESC splits the same range at 0.5 m and 1.5 m |
 | One step, 1500 cells alight | 0.72 ms | enough for 60 fps with room |
 
 ## Controls
 
 | Control | What it does |
 | --- | --- |
-| **Drag on the map** | Cut line with the crew. 15 m or 45 m wide, chosen under **Line width**. |
+| **Drag on the map** | Cut line with the crew. 15 m or 45 m wide, chosen under **Line width**. Ground that is alight is refused — a crew does not fell into a fire. |
 | **Light a backburn** | Switch the gesture to the torch: tap or drag to set fuel alight where you want it. |
+| **Cool the edge** | Switch the gesture to the mop: tap or drag where the front is leaning on ground with nothing left on it — your line, yesterday's scar, bare rock. One cell of edge for 15 m of crew, and only while the flame stands under **1.2 m**. |
 | **`‖` 1× 4× 12×**, `Space` | How fast the afternoon runs. `Space` pauses and resumes. |
 | **Next day** | 09:00 tomorrow, on the country today left behind — including any fire. Press it mid-day if the forecast is bad; the front comes with you, it does not go out. |
 | **New season** | Day 1, and the valley as it was made. The button takes this name on day seven, and on the first morning after the last building goes up. |
 
 The day is 09:00 to 19:00. Lightning finds the ridge around 10:18 and where it lands is the hand you are dealt. You have **520 m of crew for the shift** and it is not topped up: a cell of grass line costs 15 m, heath 28.5 m, forest 51 m — which is also what the key under the map says, because it is printed from the same price list `cutAt` charges. Cutting is therefore a question of where, not whether — and in forest the torch is usually cheaper than the saw.
 
+Whatever you do with a tool, the valley answers where you did it: a line sits over the bottom-left of the map for a few seconds — `mopping up: 3 cells of edge cooled`, `cutting: 1 cell was alight, and a crew does not fell into a fire` — because a tool that spends a third of the shift and changes thirty-odd cells out of thirty-three thousand is otherwise indistinguishable from a broken one. The same sentence goes into the log under the map with the hour it was said, newest first, and the helper under the buttons is the one for the tool you are holding.
+
+![One cell of saw dragged through the front at 13:30, and the answer over the map: cutting — 1 cell was alight, and a crew does not fell into a fire](docs/answer.jpg)
+
 ## What to look for
 
 1. **The strip under "The day" is the forecast the fire is actually given**, not decoration: wind speed, wind direction and dead-fuel moisture, with a vertical line at the hour you are in and a dashed one at the hour the grass gets dry enough that damp stops slowing the fire. Watch the amber line climb after noon and the blue line fall, then watch the head fire's number on the board climb with it. The line you could get away with at 09:30 is not the line that holds at 14:00.
 2. **One cell, then two.** Set 15 m, drag a line right across the valley north of the creek, press `12×`, and read the far side. Then do nothing but make the line 45 m wide. The flame length on the board tells you which one you are about to need — that number is `1.5 × flame`, and it is the same number the spread code uses to decide whether heat crosses the gap.
-3. **The two scores disagree, and that is the game.** Doing nothing burns 424 ha and loses two of the three buildings. A single line right across the valley holds 206 ha and saves one building. Rings of line around all three homesteads cost 510 of your 520 metres of crew and still lose one, having barely changed the burn. Saving the valley and saving the buildings are different pieces of work with one crew.
-4. **The season, if you keep the buildings.** Seven days, and the country keeps what it loses between them: the scar you leave today is where tomorrow's lightning cannot land, and a building that came down on day two is still down on day five. The morning card says how much has gone and what is still standing. Defend the valley and the days get quieter behind you; lose it and the season ends when there is nothing left to defend.
+3. **The morning is the only hour the mop is a tool.** Cool the edge of the founding fire before the damp burns off — five cells, 75 m of crew, and the day ends at **0.1 ha** instead of 25.6 ha. Do the same thing an hour later and the flame is 4.4 m, four times what a person with hand tools can stand beside: the crew works the edge for the rest of the shift and the day ends at 25.6 ha anyway. The window is measured in both directions by `tests/day.test.mjs`, which is why the third tool is a way to win the morning rather than a way to win the day.
+4. **The two scores disagree, and that is the game.** Doing nothing burns 424 ha and loses two of the three buildings. A single line right across the valley holds 206 ha and saves one building. Rings of line around all three homesteads cost 510 of your 520 metres of crew and still lose one, having barely changed the burn. Saving the valley and saving the buildings are different pieces of work with one crew.
+5. **The season, if you keep the buildings.** Seven days, and the country keeps what it loses between them: the scar you leave today is where tomorrow's lightning cannot land, and a building that came down on day two is still down on day five. The morning card says how much has gone and what is still standing. Defend the valley and the days get quieter behind you; lose it and the season ends when there is nothing left to defend.
 
 ## Honest limits
 
 - **Embers are in the model and rare on this day.** Brands lift above an 8 m flame in a real wind, are counted per metre of front, and hold better than an even chance when they land in fuel — `tests/fire.test.mjs` measures them crossing a line that stops the front (11 brands, 430 ha beyond, on a 2 km front in a 40 km/h storm). But across the day this page plays, over this valley's mix of grass, heath and forest, the measured count is **zero brands in ten hours**. The front and its width are what you will fight.
 - **15 m cells.** A line is one or two cells wide because the map is 220 × 150 cells; the front's position is quantised to that, and a 45 m break is exactly three cells. Steps are chopped against the fastest front in the grid so a frame can never push a fire through a break it should have been stopped by.
+- **A cooled cell is an ended burn, not a wet one.** The mop does not add water to the model: it brings forward the transition a cell would reach on its own, so the cell stops giving flame, its stock is spent, and the ground left behind is the ground a burn leaves — black to a front and to tomorrow's lightning. That is a deliberate simplification of beating a smouldering edge with a swatter, and it is why the cooled edge holds on day 2 rather than needing doing again.
 - **A flame length is a mean.** Byram's `L` is a mean over the flame's life and depth, drawn here as a height. The raggedness on the front is decoration; the number behind it is not.
 - **The valley is the same for everyone** and the day is deterministic to the step: the same seeds give the same 424 ha. The season carries a country from one day to the next, but it lives in the page and nowhere else — nothing is written to storage, nothing is read from it, and a reload is day 1 of a season nobody has started.
 - **Not a forecasting tool.** Nothing here is initialised from your weather or your country; the fuel loads, the crown threshold and the ember rule are set to the ranges the published accounts give rather than to a site.
