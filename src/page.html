@@ -50,6 +50,11 @@ main { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); align-it
    the map inside it measured 568, so the key, the verdict and the whole right-hand edge of the
    frame hung outside the page. */
 .stage { display: grid; gap: 8px; min-width: 0; grid-template-columns: minmax(0, 1fr); }
+/* A grid counts an empty child as an item, so a parent waiting for the tool box still costs a
+ * row of gap: with the slot added, the legend sat 8 px further from the map on a wide window and
+ * the rail's first heading 12 px further down its card on a phone held upright. The end the box
+ * is not on collapses. */
+#tool-slot:empty, #tool-home:empty { display: none; }
 .map { position: relative; border: 1px solid var(--hair); border-radius: var(--r); background: #0b0a09; overflow: hidden; }
 canvas#map { display: block; width: 100%; height: auto; aspect-ratio: 22 / 15; touch-action: none; cursor: crosshair; }
 .clockbar { position: absolute; left: 8px; top: 8px; right: 8px; display: flex; gap: 8px; align-items: center;
@@ -92,6 +97,41 @@ canvas#map { display: block; width: 100%; height: auto; aspect-ratio: 22 / 15; t
    * shading means is a sentence about the picture rather than a number to plan with, and it
    * is still in the explainer below. */
   .key .tail { display: none; }
+  /* One place says where the tool box belongs, and `app.js` reads it and moves the node. The
+   * alternative -- the same breakpoint written in a stylesheet and in a `matchMedia` -- is two
+   * facts that can disagree, and a phone on its side is exactly where they would: the rail is
+   * beside the map there, so the buttons belong in it. */
+  #tool-slot { --place-tools: rail; }
+  @media (max-width: 999px) and (orientation: portrait) {
+    #tool-slot { --place-tools: stage; }
+    /* The box was standing on the rail's card; here it brings its own, so the three controls
+     * read as one object rather than as buttons loose on the page. */
+    #tool-slot:not(:empty) { background: var(--panel); border: 1px solid var(--hair);
+      border-radius: var(--r); padding: 10px 12px; }
+    #tool-slot button { min-height: 46px; }
+    /* The per-tool sentence describes the button it sits under, which is a rail thing. Upright
+     * there is no room for four lines between the valley and the hour's verdict, and the same
+     * words are in the explainer under the fold -- the treatment `.lede .long` and `.key .tail`
+     * already get on a phone, for the same reason. */
+    .toolhelp { display: none; }
+    /* The hour's verdict is the live sentence about the fire in front of the player; the key is
+     * the legend for the colours, which says the same thing every hour. Held upright there is
+     * room for one of them under the tool box, so the live sentence keeps its place and the
+     * legend takes the peek at the fold that says there is more to read. The first row of it --
+     * "Colour is fuel; the number is the crew a cell costs" -- is what shows. */
+    .stage > .map { order: 1; }
+    .stage > #tool-slot { order: 2; }
+    .stage > .verdict { order: 3; }
+    .stage > .key { order: 4; }
+    .stage > #defences { order: 5; }
+    /* The three verbs on one line rather than two, because a second line costs the verdict
+     * its room: at 360x640 the box ended 44 px below the fold with the width row cut in half,
+     * and 8 px above it with them together. The type stays at 13 px -- the row is what gives,
+     * not the label. Measured widths: 80 + 127 + 109 in a 314 px box. */
+    #tool-slot .row { gap: 4px; }
+    #tool-slot button { padding: 0 5px; font-size: 13px; }
+  }
+
   /* On a phone the clock, the wind and the crew are a row inside the same frame, so a card
    * pinned to the bottom of the frame lands on top of them -- measured at 390 px wide, where
    * it covered the wind pill whole. In the flow of the frame instead: the frame grows by one
@@ -232,6 +272,9 @@ footer a { color: var(--ember); }
         </div>
         <p class="notecard" id="note-card" role="status" aria-live="polite" hidden></p>
       </div>
+      <!-- Where the tool box lives when the window is held upright; `app.js` moves the one node
+           between here and its place in the rail, so there is never a second set of buttons. -->
+      <div id="tool-slot"></div>
       <div class="key" id="key" aria-label="How to read the map"></div>
       <div class="verdict" id="verdict" role="status" aria-live="polite">
         <p class="hour">09:00</p>
@@ -241,14 +284,14 @@ footer a { color: var(--ember); }
            one, the sentence above names whichever is threatened, and the rail keeps the
            controls and the day. On a wide window they sit side by side, in the same three-
            and four-up language as the numbers on the right. -->
-      <div>
+      <div id="defences">
         <h2>What you are defending</h2>
         <div class="houses" id="houses" style="margin-top:7px"></div>
       </div>
     </section>
 
     <aside class="panel">
-      <div>
+      <div id="tool-home"><div class="toolbox" id="tool-box">
         <h2>Your tools</h2>
         <div class="row" style="margin-top:7px">
           <button id="tool-cut" aria-pressed="true">Cut a line</button>
@@ -268,7 +311,7 @@ footer a { color: var(--ember); }
         <p class="toolhelp" data-tool="light" hidden>Tap to put fire on the ground yourself, so that when the wind turns there is nothing left for it to eat. It runs with the wind you have rather than the one you are waiting for, and it spends only fuel &mdash; the crew does not work it.</p>
         <p class="toolhelp" data-tool="mop" hidden>Work the edge where it leans on ground with nothing left on it &mdash; your line, yesterday&rsquo;s scar, bare rock &mdash; and only where the flame stands under <b>1.2 m</b>, which is as close as a person with hand tools can stand. A cell of edge costs <b>15 m</b> of crew whatever it grows, so every cell cooled is a cell of line not cut.</p>
         <div class="meter" style="margin-top:8px" aria-hidden="true"><i id="labour-bar" style="width:100%"></i></div>
-      </div>
+      </div></div>
 
       <div>
         <h2>The day <span class="of" id="day-count"></span></h2>

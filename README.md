@@ -12,7 +12,7 @@ A valley, a hot afternoon forecast, and the firebreaks you cut before the wind t
 
 ![The same minute in the browser: the map on the left, and on the right the tools, the forecast strip the fire is actually given, and its measured rate of spread, flame length and the width of line that follows](docs/page.jpg)
 
-![The same minute on a phone in portrait: the map, then the clock and crew under it, then what the fire is doing](docs/shot-phone.jpg)
+![The same minute on a phone in portrait: the valley with its clock and crew, then the three verbs, then the hour's verdict. Upright the tool box moves out of the right-hand column and under the map, because the column starts below the bottom of the screen there -- the same buttons are in the rail the moment the phone is turned](docs/shot-phone.jpg)
 
 ![The same minute on a phone on its side, where the map is sized from the height the screen has and the tools take the rest](docs/shot-landscape.jpg)
 
@@ -46,7 +46,7 @@ Rate of spread comes from a Rothermel-shaped wind and slope factor applied to pe
 
 The day is 09:00 to 19:00. Lightning finds the ridge around 10:18 and where it lands is the hand you are dealt. You have **520 m of crew for the shift** and it is not topped up: a cell of grass line costs 15 m, heath 28.5 m, forest 51 m — which is also what the key under the map says, because it is printed from the same price list `cutAt` charges. Cutting is therefore a question of where, not whether — and in forest the torch is usually cheaper than the saw.
 
-Whatever you do with a tool, the valley answers where you did it: a line sits over the bottom-left of the map for a few seconds — `mopping up: 3 cells of edge cooled`, `cutting: 1 cell was alight, and a crew does not fell into a fire` — because a tool that spends a third of the shift and changes thirty-odd cells out of thirty-three thousand is otherwise indistinguishable from a broken one. The same sentence goes into the log under the map with the hour it was said, newest first, and the helper under the buttons is the one for the tool you are holding.
+Whatever you do with a tool, the valley answers where you did it: a line sits over the bottom-left of the map for a few seconds — `mopping up: 3 cells of edge cooled`, `cutting: 1 cell was alight, and a crew does not fell into a fire` — because a tool that spends a third of the shift and changes thirty-odd cells out of thirty-three thousand is otherwise indistinguishable from a broken one. The same sentence goes into the log under the map with the hour it was said, newest first, and the helper under the buttons is the one for the tool you are holding (on a phone held upright that helper is one of the things that gives way to keep the controls above the fold; the words are in the explainer at the bottom of the page).
 
 ![One cell of saw dragged through the front at 13:30, and the answer over the map: cutting — 1 cell was alight, and a crew does not fell into a fire](docs/answer.jpg)
 

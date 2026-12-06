@@ -550,6 +550,30 @@ export function boot() {
   for (const tool of Object.values(TOOLS)) {
     el(`tool-${tool}`).addEventListener('click', () => selectTool(tool));
   }
+
+  /**
+   * Where the tool box is, on this shape of window.
+   *
+   * In the rail is right beside the valley on a laptop and on a phone held sideways. Held
+   * upright, the rail is a screen below the valley, and two of the game's three verbs -- the
+   * torch and the mop -- are then unreachable while the fire is on the screen. Measured before
+   * this moved anything: `Cool the edge` sat 177 px below the fold at 390x844 and 361 px at
+   * 360x640, behind a legend and a verdict that a first-time player has to scroll past to find
+   * the buttons at all.
+   *
+   * One node moves between two parents on the same width query the stylesheet uses, so there is
+   * still exactly one set of buttons, one `aria-pressed` state per tool, and one `selectTool`
+   * that keeps them in step; turning the phone puts the box back where the rail wants it.
+   */
+  const placeTools = () => {
+    const inStage = getComputedStyle(el('tool-slot')).getPropertyValue('--place-tools').trim() === 'stage';
+    (inStage ? el('tool-slot') : el('tool-home')).append(el('tool-box'));
+  };
+  placeTools();
+  // The node is the only copy and each candidate parent holds nothing else, so re-running this
+  // with the answer unchanged is a no-op -- which is why a plain resize listener is enough and
+  // no edge detection is needed.
+  window.addEventListener('resize', placeTools);
   el('brush-1').addEventListener('click', () => {
     day.brush = 1;
     press('brush-1', true);

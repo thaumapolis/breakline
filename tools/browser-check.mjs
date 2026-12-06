@@ -147,6 +147,21 @@ for (const viewport of VIEWPORTS) {
       instruct: document.querySelector('.lede').textContent.includes('Drag on the map'),
       names: [...document.querySelectorAll('#houses .house')].length,
       explains: document.querySelector('details') !== null,
+      // Where the page decided the tool box belongs. The DOM answers rather than the media
+      // query, so this measures what the player gets instead of restating the stylesheet.
+      box: { slot: document.getElementById('tool-slot').childElementCount,
+             home: document.getElementById('tool-home').childElementCount },
+      belowFold: (() => {
+        const fold = window.innerHeight;
+        const parts = { valley: '.map', 'cut a line': '#tool-cut', 'light a backburn': '#tool-light',
+                        'cool the edge': '#tool-mop', 'line width': '#brush-row' };
+        const out = {};
+        for (const [label, sel] of Object.entries(parts)) {
+          const bottom = document.querySelector(sel).getBoundingClientRect().bottom;
+          if (bottom > fold) out[label] = `${Math.round(bottom)} of ${fold}`;
+        }
+        return out;
+      })(),
     };
   });
   check(`${viewport.name}: the valley paints`, layout.css[0] > 200 && layout.css[1] > 150, `${layout.css.join('x')} css`);
@@ -171,6 +186,22 @@ for (const viewport of VIEWPORTS) {
   check(`${viewport.name}: says what it is and what to do`,
     layout.title.includes('BREAK') && layout.instruct, layout.title);
   check(`${viewport.name}: the three places are listed`, layout.names === 3, `${layout.names} rows`);
+  // Held upright the tool box is a card under the valley, because on a portrait phone the rail
+  // begins below the bottom of the screen; on its side, and on a desktop, it is back in the rail
+  // beside the map. One node moves, so there is one set of buttons either way -- and upright,
+  // the hour has to be playable without scrolling: the valley, the three verbs, the width, and
+  // the crew that pays for them. The verdict and the legend may need a swipe; the controls may
+  // not, because a control nobody reaches is not a control.
+  const upright = viewport.name === 'phone-portrait';
+  check(`${viewport.name}: the tool box sits ${upright ? 'under the valley' : 'in the rail'}, and there is one of it`,
+    upright ? layout.box.slot === 1 && layout.box.home === 0
+            : layout.box.slot === 0 && layout.box.home === 1,
+    `slot ${layout.box.slot} rail home ${layout.box.home}`);
+  if (upright) {
+    check(`${viewport.name}: the valley and every control fit the first screen`,
+      Object.keys(layout.belowFold).length === 0,
+      Object.entries(layout.belowFold).map(([k, v]) => `${k} at ${v}`).join(', ') || 'all above the fold');
+  }
 
   // The frames come before the fixtures. The fixtures rewrite the ground -- one of them
   // replaces the fuel with a monoculture to isolate the width rule -- and a baseline belongs
