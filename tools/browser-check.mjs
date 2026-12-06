@@ -233,6 +233,51 @@ for (const viewport of VIEWPORTS) {
       && row.shown !== null && Math.abs(row.charged - row.shown) < 0.05),
     pricing.map((row) => `${row.name}: key ${row.shown} m, crew ${row.charged} m`).join('; '));
 
+  // The strip now makes a claim about the day -- the hour the damp stops slowing the law --
+  // in a marker and in a sentence. Both are filled from the model, so the check walks the
+  // fire's own moisture through the seam and asks whether the printed hour is where the grass
+  // crosses the law's dry end. 6 per cent is restated here deliberately: the check should
+  // fail if `moistureFactor` ever saturates somewhere else than the page says it does.
+  await fresh();
+  const strip = await page.evaluate(() => {
+    const b = window.breakline;
+    const text = (id) => document.getElementById(id).textContent;
+    const hourOf = (label) => Number(label.slice(0, 2)) + Number(label.slice(3, 5)) / 60;
+    const fmcAt = (hour) => {
+      b.reset();
+      b.step((hour - b.day.startHour) * 3600);
+      return b.day.wind.fmc;
+    };
+    const dry = text('dry-hour');
+    const atDry = hourOf(dry);
+    return {
+      dry,
+      from: text('dry-hour-from'),
+      early: text('dry-early'),
+      strike: text('strike-hour'),
+      fmcDry: fmcAt(atDry),
+      fmcBefore: fmcAt(atDry - 0.5),
+    };
+  });
+  check(`${viewport.name}: the hour marked on the strip is the hour the grass is dry`,
+    /^\d\d:\d\d$/.test(strip.dry) && strip.fmcDry <= 0.0601 && strip.fmcBefore > 0.0601,
+    `${strip.dry}: grass ${(strip.fmcDry * 100).toFixed(1)}% there against ${(strip.fmcBefore * 100).toFixed(1)}% half an hour before`);
+  check(`${viewport.name}: the sentence under the strip has no blank left in it`,
+    strip.from !== '\u2014' && strip.early !== '\u2014' && strip.strike !== '\u2014'
+      && /^\d\d:\d\d$/.test(strip.strike) && Number(strip.early) > 0 && Number(strip.early) < 100,
+    `dry ${strip.dry}, from ${strip.from}, early ${strip.early}%, strike ${strip.strike}`);
+
+  // Half an hour after the page boots nothing is burning, which is the hour the whole day
+  // turns on: the crew is cheapest while the damp holds. The claim is read back off the card
+  // the visitor actually sees, not off the number behind it.
+  await fresh();
+  const calm = await page.evaluate(() => {
+    window.breakline.step(30 * 60);
+    return document.getElementById('verdict').textContent;
+  });
+  check(`${viewport.name}: the calm morning says what the damp is worth`,
+    /per cent of its afternoon speed/.test(calm), calm.replace(/\s+/g, ' ').slice(0, 130));
+
   // The readout has to be the model, restated rather than re-invented -- and it has to be
   // the model for a fire that is actually burning, so this lights a patch of the valley
   // before it reads the board back off the DOM.

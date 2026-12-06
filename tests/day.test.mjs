@@ -18,8 +18,8 @@
  *   node tests/day.test.mjs
  */
 import { CELL, FUEL, makeWorld } from '../src/world.js';
-import { clock } from '../src/weather.js';
-import { Fire } from '../src/fire.js';
+import { clock, dayMoisture } from '../src/weather.js';
+import { Fire, moistureFactor } from '../src/fire.js';
 import { Day, LABOUR_START } from '../src/day.js';
 
 let failures = 0;
@@ -109,12 +109,14 @@ console.log('the clock on the map cannot print a minute that does not exist');
 }
 
 console.log('');
-console.log('no sentence the page can print contains a number that does not exist');
+console.log('the day says when the morning stops holding the fire back');
 {
-  // At the moment of ignition the head has a flame and no measured rate, and the distance to
-  // a building divided by that rate is Infinity -- which the threat line printed as "about
-  // Infinity hours away" for the first minutes after every strike. The page steps the day at
-  // every hour, so the sentences are swept for a number that does not exist.
+  // The weather file has always known the shape of the day -- "you get an hour of slow fire
+  // in which to cut the lines that the afternoon will test", in `weather.js` -- and nothing
+  // on the page ever said it, so a player spent the only hours when cutting is cheap without
+  // knowing they were cheap. These pin the sentence to the law rather than to a phrase: the
+  // hour is wherever `moistureFactor` first stops being less than one, and the sentence is
+  // said only while that factor is still holding the fire.
   const world = makeWorld(11, 60, 40);
   const grass = world.fuel.indexOf(FUEL.GRASS);
   const at = (hour) => {
@@ -126,6 +128,50 @@ console.log('no sentence the page can print contains a number that does not exis
     while (day.hour < hour - 1e-9) day.step(60, fire);
     return { day, fire };
   };
+
+  const factor = (hour) => moistureFactor(dayMoisture(hour));
+  const morning = at(9.4);
+  const afternoon = at(15);
+  const dryAt = morning.day.dryAt;
+  const named = Number.isFinite(dryAt);
+  // The curve reaches saturation asymptotically -- 0.985 half an hour before the hour, so a
+  // "was clearly slower before" bound is the wrong shape. What has to hold is that the hour
+  // the day names is the step where the law crosses over, found off `dayMoisture` here
+  // rather than off the function being tested.
+  check('the day names the hour the law stops being slowed by damp',
+    named && factor(dryAt) >= 1 && factor(dryAt - 5 / 60) < 1,
+    named ? `${dryAt.toFixed(2)}: factor ${factor(dryAt).toFixed(4)} there against ${factor(dryAt - 5 / 60).toFixed(4)} a step before`
+      : `the day carries no dry hour (${typeof dryAt})`);
+  check('which on the shipped curve is about two in the afternoon',
+    named && dryAt > 13.5 && dryAt < 14.5, named ? dryAt.toFixed(2) : 'none');
+  const wet = morning.day.advisory(morning.fire).lines.join(' ');
+  const dry = afternoon.day.advisory(afternoon.fire).lines.join(' ');
+  check('while the damp holds, the sentence says by how much',
+    /faster/.test(wet) && /damp/i.test(wet), wet);
+  check('and it is not said once the law has stopped caring',
+    !/faster/.test(dry), dry);
+  // Before the strike there is no fire to describe, which is exactly when the crew is
+  // cheapest, so the calm card carries the same measured fact rather than leaving the hour
+  // unexplained -- and it stops carrying it once the damp has gone, because by four o'clock
+  // a fresh fire would not be held back at all.
+  const calm = (hour) => {
+    const day = new Day(world, { seed: 4, strike: { at: 99, cell: null } });
+    const fire = new Fire(world, { seed: 3 });
+    while (day.hour < hour - 1e-9) day.step(60, fire);
+    return { day, fire };
+  };
+  const calmMorning = calm(9.5).day.advisory(calm(9.5).fire).lines.join(' ');
+  const calmEvening = calm(16.5).day.advisory(calm(16.5).fire).lines.join(' ');
+  check('the calm morning says what the damp is worth',
+    /per cent of its afternoon speed/.test(calmMorning), calmMorning);
+  check('and a dry calm afternoon does not claim it',
+    !/afternoon speed/.test(calmEvening), calmEvening);
+
+  // The first sentence is also where an arithmetic hole prints: at the moment of ignition
+  // the head has a flame but no measured rate, and the distance divided by that rate is
+  // Infinity -- which this fixture reproduced on its first run, as "about Infinity hours
+  // away at this rate". A day is stepped by the page at every hour, so the sentences are
+  // swept for a number that does not exist rather than trusted at one hour.
   const absurd = [];
   for (let hour = 9.05; hour < 19; hour += 0.05) {
     const { day, fire } = at(hour);
@@ -135,6 +181,10 @@ console.log('no sentence the page can print contains a number that does not exis
   }
   check('no sentence the page can print contains a number that does not exist',
     absurd.length === 0, absurd.slice(0, 2).join(' | '));
+
+  check('the fire is really slower in the morning than in the afternoon',
+    moistureFactor(morning.day.weather.fmc) < 0.5 && moistureFactor(afternoon.day.weather.fmc) > 0.99,
+    `morning ${moistureFactor(morning.day.weather.fmc).toFixed(2)} against afternoon ${moistureFactor(afternoon.day.weather.fmc).toFixed(2)}`);
 }
 
 console.log('');

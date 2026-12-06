@@ -10,8 +10,8 @@
  */
 
 import { CELL, FUEL } from './world.js';
-import { BREAK_FLAME_LENGTHS, BURNT, BURNING, buildTable, metresPerMinute } from './fire.js';
-import { clock, weatherAt } from './weather.js';
+import { BREAK_FLAME_LENGTHS, BURNT, BURNING, FMC_DRIEST, buildTable, metresPerMinute, moistureFactor } from './fire.js';
+import { clock, dayMoisture, weatherAt } from './weather.js';
 
 export const TOOLS = { CUT: 'cut', LIGHT: 'light' };
 
@@ -66,6 +66,29 @@ export const EMBER_RADIUS_METRES = 60;
  */
 export const SMOTHERING_FLAME = 0.5;
 
+/**
+ * The hour the day first gets dry enough for moisture to stop slowing the law at all.
+ *
+ * `moistureFactor` saturates once the fuel is at FMC_DRIEST, so the morning's slowness ends
+ * at a time rather than fading out on a slope, and the time is the fact a player can act on:
+ * cutting is cheap while the damp holds and the fire is fast afterwards. Walked off the
+ * published curve at five-minute steps rather than written down, so a change to
+ * `dayMoisture` moves every sentence and marker that quotes it. `null` when the day never
+ * gets there -- a morning that stays damp has no such hour and the page must not invent one.
+ */
+export function dryHour(startHour, endHour) {
+  for (let hour = startHour; hour <= endHour; hour += 5 / 60) {
+    if (moistureFactor(dayMoisture(hour)) >= 1) return hour;
+  }
+  return null;
+}
+
+/** The damp factor below which the slowness is worth a sentence, on both the calm card and
+ *  the burning one. Above three quarters the day has taken back enough speed that the line
+ *  stops being about the fire in front of the player; at 0.99 it was reporting the weather
+ *  as news. */
+const DAMP_IS_NEWS = 0.75;
+
 export class Day {
   constructor(world, { seed = 4, startHour = 9, endHour = 19, strike = { at: 10.3, cell: null } } = {}) {
     this.world = world;
@@ -74,6 +97,7 @@ export class Day {
     this.endHour = endHour;
     this.hour = startHour;
     this.weather = weatherAt(startHour, seed);
+    this.dryAt = dryHour(startHour, endHour);
     this.table = buildTable(this.weather.fmc, this.weather);
     this.houses = world.homesteads.map((h) => ({
       ...h, lost: false, threat: false, flameMetres: null,
@@ -229,12 +253,18 @@ export class Day {
     const windKmh = this.weather.speed * 3.6;
     const windText = `${windNameOf(this.weather.degrees)} at ${Math.round(windKmh)} km/h`;
     const moisture = Math.round(this.weather.fmc * 100);
+    // How much of its dry-ground speed this moisture leaves a fire. One number, read twice:
+    // the calm card says it about the ground, the burning card about the fire in front.
+    const hold = moistureFactor(this.weather.fmc);
     if (t.alight === 0) {
       return {
         hour: clock(this.hour),
         tone: 'calm',
         lines: [
-          `Nothing is alight. The air is ${windText} and the dead grass is at ${moisture} per cent.`,
+          // The hour before the strike is the only one the crew can spend without a fire
+          // running, and the page used to mark it with a time and nothing else. The damp is
+          // why it is cheap, and the number is the law's own.
+          `Nothing is alight. The air is ${windText} and the dead grass is at ${moisture} per cent${hold > 0 && hold < DAMP_IS_NEWS ? `, which holds a fire to about ${Math.round(hold * 100)} per cent of its afternoon speed` : ''}.`,
           this.hour < this.strike.at
             ? `Lightning is expected on the high ground around ${clock(this.strike.at)}. Cut your lines before it.`
             : 'Cut a line by dragging on the map. Light a backburn by tapping with the torch.',
@@ -261,6 +291,13 @@ export class Day {
     const lines = [];
     lines.push(`The head of the fire is running at ${ros.toFixed(0)} m/min with a ${flame.toFixed(0)} m flame${t.crowning ? ', in the crowns' : ''}.`);
     lines.push(`A line has to be ${need.toFixed(0)} m wide to hold it${need > 2 * CELL ? ' -- more than one cell of the map' : '. You have ' + Math.round(this.labour) + ' m of crew left today.'}`);
+    // The one sentence in this card about the hour rather than the front. The whole day is
+    // shaped by it -- `weather.js` has always said the morning is the hour for cutting -- and
+    // a player who does not know that spends the cheap hours watching. `hold > 0` because a
+    // factor of nil asks for a ratio, and a fire with no rate is not slow, it is stopped.
+    if (hold > 0 && hold < DAMP_IS_NEWS) {
+      lines.push(`The damp in this ground holds it back: the same fuel at ${Math.round(FMC_DRIEST * 100)} per cent would carry it about ${Math.round(1 / hold)} times faster.`);
+    }
     if (threat !== null) {
       // A head with a flame and no rate yet has no arrival time, and dividing by it printed
       // "about Infinity hours away" for the first minutes after every strike.

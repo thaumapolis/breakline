@@ -45,7 +45,7 @@ The day is 09:00 to 19:00. Lightning finds the ridge around 10:18 and where it l
 
 ## What to look for
 
-1. **The strip under "The day" is the forecast the fire is actually given**, not decoration: wind speed, wind direction and dead-fuel moisture, with the vertical line at the hour you are in. Watch the amber line climb after noon and the blue line fall, then watch the head fire's number on the board climb with it. The line you could get away with at 09:30 is not the line that holds at 14:00.
+1. **The strip under "The day" is the forecast the fire is actually given**, not decoration: wind speed, wind direction and dead-fuel moisture, with a vertical line at the hour you are in and a dashed one at the hour the grass gets dry enough that damp stops slowing the fire. Watch the amber line climb after noon and the blue line fall, then watch the head fire's number on the board climb with it. The line you could get away with at 09:30 is not the line that holds at 14:00.
 2. **One cell, then two.** Set 15 m, drag a line right across the valley north of the creek, press `12×`, and read the far side. Then do nothing but make the line 45 m wide. The flame length on the board tells you which one you are about to need — that number is `1.5 × flame`, and it is the same number the spread code uses to decide whether heat crosses the gap.
 3. **The two scores disagree, and that is the game.** Doing nothing burns 424 ha and loses two of the three buildings. A single line right across the valley holds 206 ha and saves one building. Rings of line around all three homesteads cost 510 of your 520 metres of crew and still lose one, having barely changed the burn. Saving the valley and saving the buildings are different pieces of work with one crew.
 

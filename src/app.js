@@ -13,10 +13,10 @@
  */
 
 import { CELL, FUEL, makeWorld } from './world.js';
-import { Fire } from './fire.js';
+import { Fire, moistureFactor } from './fire.js';
 import { Day, LABOUR_START, SMOTHERING_FLAME, TOOLS, cutCostMetres } from './day.js';
 import { MAP_COLOURS, Painter } from './paint.js';
-import { clock, forecast } from './weather.js';
+import { clock, dayMoisture, forecast } from './weather.js';
 
 const WORLD_SEED = 20261205;
 const DAY_SEED = 7;
@@ -101,6 +101,37 @@ export function boot() {
     g.lineWidth = 1.6;
     g.stroke();
 
+    // The hour the damp stops mattering, marked on the curve it is read from. Drawn before
+    // the "now" line so the cursor stays the topmost vertical, and in the blue of the moisture
+    // trace rather than a colour of its own, because it *is* the moisture trace read against
+    // the law. `day.dryAt` walks `dayMoisture` against `moistureFactor`, so this line and the
+    // sentence under the strip move with the weather file instead of being written here too.
+    if (day.dryAt !== null) {
+      const x = ((day.dryAt - day.startHour) / (day.endHour - day.startHour)) * w;
+      g.save();
+      g.setLineDash([3, 3]);
+      g.strokeStyle = 'rgba(120,168,214,0.8)';
+      g.lineWidth = 1;
+      g.beginPath();
+      g.moveTo(x, 0);
+      g.lineTo(x, h);
+      g.stroke();
+      g.restore();
+      g.fillStyle = 'rgba(154,192,228,0.95)';
+      g.font = '10px ui-sans-serif, system-ui, sans-serif';
+      g.textAlign = x > w - 62 ? 'right' : 'left';
+      // Outlined, not just filled: the label lands where the moisture curve is at its lowest
+      // and the hour labels are, and a 10 px word with no edge disappears into both. Round
+      // joins for the same reason the map labels got them -- a miter throws a spike off the
+      // corner of a letter at this size.
+      g.lineJoin = 'round';
+      g.miterLimit = 2;
+      g.lineWidth = 3;
+      g.strokeStyle = 'rgba(16,13,11,0.88)';
+      g.strokeText(`dry ${clock(day.dryAt)}`, x + (x > w - 62 ? -4 : 4), h - 12);
+      g.fillText(`dry ${clock(day.dryAt)}`, x + (x > w - 62 ? -4 : 4), h - 12);
+    }
+
     const now = Math.max(0, Math.min(1, (day.hour - day.startHour) / (day.endHour - day.startHour)));
     g.strokeStyle = 'rgba(241,231,214,0.95)';
     g.lineWidth = 1;
@@ -115,6 +146,19 @@ export function boot() {
       const x = ((hour - day.startHour) / (day.endHour - day.startHour)) * w;
       g.fillText(clock(hour), Math.min(w - 26, Math.max(2, x - 12)), h - 1);
     }
+  }
+
+  /**
+   * The numbers in the sentence under the strip, filled from the day rather than typed.
+   *
+   * They were typed: the caption said "around 10:18" while the strike is an hour the Day
+   * holds, which agreed only for as long as nobody moved it.
+   */
+  function forecastNotes() {
+    el('dry-hour').textContent = day.dryAt === null ? 'never' : clock(day.dryAt);
+    el('dry-hour-from').textContent = clock(day.startHour);
+    el('dry-early').textContent = Math.round(moistureFactor(dayMoisture(day.startHour)) * 100);
+    el('strike-hour').textContent = clock(day.strike.at);
   }
 
   const houseRows = new Map();
@@ -376,6 +420,7 @@ export function boot() {
   buildHouses();
   buildKey();
   hud();
+  forecastNotes();
   requestAnimationFrame((t) => {
     last = t;
     frame(t);
@@ -414,6 +459,7 @@ export function boot() {
       buildHouses();
       hud();
       drawStrip();
+      forecastNotes();
     },
     step(seconds) {
       // The rule the animation loop follows, applied as it goes rather than once at the
