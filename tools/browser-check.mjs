@@ -279,6 +279,28 @@ for (const viewport of VIEWPORTS) {
   // lifted none (measured: 0 brands in ten hours), so this page would be showing off a
   // mechanism its own afternoon does not produce.
   await fresh();
+  // How the clock is advanced cannot change where the day gets to. `step(seconds)` used to
+  // take its slice count from how fast the fire was when the call started, so a cold morning
+  // was stepped in one piece: five hours at once reached 234 ha by 14:00 against 76 ha for
+  // the same minute reached in pieces, which is the afternoon the loop animates. A fixture
+  // measured through that door measured a day nobody plays. The span has to be long enough
+  // for a fire to exist in -- at three hours nothing has grown yet and the two paths agree
+  // at zero, which is a check that passes by measuring nothing.
+  const coarse = await page.evaluate(() => {
+    const b = window.breakline;
+    b.step(5 * 3600);
+    return b.fire.tally().hectares;
+  });
+  await fresh();
+  const fine = await page.evaluate(() => {
+    const b = window.breakline;
+    for (let i = 0; i < 25; i += 1) b.step(12 * 60);
+    return b.fire.tally().hectares;
+  });
+  check(`${viewport.name}: the day arrives wherever it was asked to be advanced`,
+    fine > 1 && Math.abs(coarse - fine) < 0.05 * fine,
+    `${coarse.toFixed(0)} ha in one five-hour call against ${fine.toFixed(0)} ha in twenty-five`);
+  await fresh();
   const left = await page.evaluate(() => {
     const b = window.breakline;
     b.step(9 * 3600);

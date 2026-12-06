@@ -100,8 +100,12 @@ export function forecast(seed = 1, stepMinutes = 15) {
 
 /** 14:35 as the clock the page shows. */
 export function clock(hour) {
-  const h = Math.floor(hour);
-  const m = Math.round((hour - h) * 60);
+  // Round to whole minutes before splitting the hour out. Splitting first and rounding the
+  // remainder shows any hour ending in half a minute or more as "09:60", which is thirty
+  // seconds of every hour on the pill in the corner of the map.
+  const whole = Math.round(hour * 60);
+  const h = Math.floor(whole / 60);
+  const m = whole - h * 60;
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
 }
 

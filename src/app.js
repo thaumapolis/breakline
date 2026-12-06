@@ -359,12 +359,18 @@ export function boot() {
       drawStrip();
     },
     step(seconds) {
-      const fastest = Math.max(0.02, fire.lastMaxROS);
-      const limit = (0.4 * CELL) / fastest;
-      const steps = Math.max(1, Math.ceil(seconds / limit));
-      for (let i = 0; i < steps; i += 1) {
-        day.step(seconds / steps, fire);
-        fire.step(seconds / steps, day.table);
+      // The rule the animation loop follows, applied as it goes rather than once at the
+      // start: each slice has to be short for the fire that is alight now. Deciding the
+      // slice count from how fast the fire was when the call began made a cold morning one
+      // step long, and one five-hour step put the front at 234 ha where the same minute
+      // reached in slices is 76 ha -- a state no frame of this game can produce.
+      let left = seconds;
+      while (left > 0) {
+        const fastest = Math.max(0.02, fire.lastMaxROS);
+        const slice = Math.min(left, (0.4 * CELL) / fastest);
+        day.step(slice, fire);
+        fire.step(slice, day.table);
+        left -= slice;
       }
       painter.stateDirty = true;
       painter.render(fire, day, seconds);

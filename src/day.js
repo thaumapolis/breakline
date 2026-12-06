@@ -184,7 +184,12 @@ export class Day {
   cutAt(index, fire) {
     const w = this.world;
     const cost = CUT_COST[w.fuel[index]] * CELL;
-    if (w.fuel[index] === FUEL.BARREN || w.cut[index] === 1 || cost > this.labour) return 0;
+    // An index that is not a cell, or a fuel the price list has no entry for, prices out
+    // as NaN -- and every comparison with NaN is false, so the affordability test below
+    // would pass and then subtract NaN from the crew, which is the one number the whole
+    // day is measured in. Refuse it as the unaffordable ground it is.
+    if (!Number.isFinite(cost) || w.fuel[index] === FUEL.BARREN || w.cut[index] === 1
+      || cost > this.labour) return 0;
     w.cut[index] = 1;
     w.fuel[index] = FUEL.BARREN;
     this.labour -= cost;

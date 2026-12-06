@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The acceptance checklist, in one command.
 #
-#   tools/check.sh            syntax, the spread law, generated-page freshness
+#   tools/check.sh            syntax, every model suite, generated-page freshness
 #   tools/check.sh --browser  also drive the built page in a headless browser: cut a line,
 #                             light a backburn, read the readout, hold the frames
 #
@@ -27,8 +27,14 @@ for f in src/*.js tests/*.mjs tools/*.mjs; do
   fi
 done
 
-echo "== the front, against the published band =="
-if "$NODE_BIN" tests/fire.test.mjs | sed 's/^/  /'; then :; else status=1; fi
+echo "== the model, measured =="
+# Every suite in tests/ runs. Not a list this file keeps by hand: a suite that exists and
+# is never executed is exactly the failure this script exists to prevent, and an unmatched
+# glob is left to fail as a missing suite rather than silently running nothing.
+for suite in tests/*.test.mjs; do
+  printf '  -- %s\n' "$suite"
+  if ! "$NODE_BIN" "$suite"; then status=1; fi
+done
 
 echo "== generated page is fresh =="
 # index.html is committed so that a preview pane or a Pages URL can open it without a build.
