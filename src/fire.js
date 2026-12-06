@@ -419,7 +419,14 @@ export class Fire {
           if (fuel[ny * cols + nx] !== FUEL.BARREN) break;
         }
         if (k < 2 || k > limit) continue; // no gap to cross, or nothing beyond it
-        const j = (y + oy * k) * cols + (x + ox * k);
+        // The walk can also end on the bounds test, with `k` still inside the reach and the
+        // cell it stopped at off the map. Indexing it anyway wrapped `(row, -1)` onto the
+        // previous row's last column, so a front at the west edge lit the east edge; a gap
+        // that runs off the valley has no far side, and the ray ends there.
+        const lx = x + ox * k;
+        const ly = y + oy * k;
+        if (lx < 0 || ly < 0 || lx >= cols || ly >= rows) continue;
+        const j = ly * cols + lx;
         if (state[j] !== UNBURNT) continue;
         const inside = gapPenalty((k - 1) * CELL, reach);
         if (inside <= 0) continue;

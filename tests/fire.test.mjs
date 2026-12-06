@@ -200,6 +200,39 @@ console.log('== brands carry fire across a break that would otherwise hold ==');
     `${stopped.past} cells and ${stopped.spots} brands without spotting; ${spotted.spots} brands lifted with it, ${(spotted.past * 0.0225).toFixed(0)} ha beyond the line`);
 }
 
+console.log('== a ray that leaves the map stops at the edge ==');
+{
+  // A ray that leaves the map has nowhere to land. The gap walk used to break out of its
+  // loop on the bounds test with `k` still inside the reach, and then index the cell it had
+  // just declared off the map -- and `(row, -1)` is the row above's last column. A front at
+  // the west edge therefore lit the east edge of the valley, which made every line on that
+  // far side worthless and looked exactly like a spot fire nobody could explain.
+  const cols = 60;
+  const rows = 30;
+  const edge = plane({ cols, rows, fuel: FUEL.FOREST });
+  for (let y = 0; y < rows; y += 1) {
+    edge.fuel[y * cols] = FUEL.BARREN;
+    for (let x = 8; x < cols; x += 1) {
+      edge.fuel[y * cols + x] = x === cols - 1 ? FUEL.FOREST : FUEL.BARREN;
+    }
+  }
+  const fire = new Fire(edge, { seed: 11, spotting: false });
+  const table = buildTable(0.06, breeze(40, 270));
+  for (let y = 0; y < rows; y += 1) fire.ignite(y * cols + 1, table);
+  const flame = spreadLaw(FUEL.FOREST, 0.06, 40);
+  check('the storm is fierce enough to aim a ray off the map', breakWidthFor(flame.flame) > CELL,
+    `forest needs ${breakWidthFor(flame.flame).toFixed(1)} m, the west edge is ${CELL} m away`);
+  for (let t = 0; t < 3600; t += 1) fire.step(1, table);
+  let west = 0;
+  for (let i = 0; i < fire.state.length; i += 1) {
+    if (fire.state[i] !== UNBURNT && i % cols > 0 && i % cols < 8) west += 1;
+  }
+  let far = 0;
+  for (let y = 0; y < rows; y += 1) if (fire.state[y * cols + cols - 1] !== UNBURNT) far += 1;
+  check('the west edge does not light the east edge', west > 0 && far === 0,
+    `${west} cells burnt against the edge, ${far} alight on the far side of the map`);
+}
+
 console.log('== the step is cheap enough to run at sixty frames ==');
 {
   const world = plane({ cols: 220, rows: 150 });
