@@ -19,6 +19,7 @@
 import { CELL, CONSUMABLE_LOAD, FUEL, SUN, normalOf } from './world.js';
 import { BURNING } from './fire.js';
 import { HAND_FLAME_MAX } from './day.js';
+import { airTravel } from './weather.js';
 
 /** How black the ash left behind is, per fuel: the load, times the fraction a front
  *  actually burns off. Grass gives up 95 per cent of a light load and leaves a pale ash;
@@ -117,16 +118,32 @@ function emberSprite(radius) {
 const FINDABLE_CELLS = 60;
 
 const SMOKE_LIMIT = 340;
-/** Burning cells per puff of smoke, and the size of one at birth.
+/** Burning cells per puff of smoke.
  *
  *  A puff every ten cells of front, born two cells wide, put a separate dot on the map every
  *  fifteen metres and read as grain on the lens; more of the same small sprites did not fix
  *  it, it only made more dots. This is fewer puffs, born wide enough that their neighbours
  *  overlap, which is what a fire front actually presents at this scale: a wall with a ragged
- *  top, not a row of chimneys. Fewer and fainter also keeps the budget of sprites untouched. */
-const PUFF_PER_CELLS = 7;
-const PUFF_BIRTH = 4.5;
-/** A puff's life in simulated seconds, and how wide it has spread by the end of it.
+ *  top, not a row of chimneys. */
+const PUFF_PER_CELLS = 4;
+/** A parcel's width across the wind, in cells, at the moment it leaves the flame. */
+const PUFF_BIRTH = 3;
+/** How much wider (across the wind) and longer (along it) a parcel is at the end of its
+ *  life than at the start, in cells.
+ *
+ *  Two different numbers on purpose, because they are two different things: turbulent
+ *  diffusion puffs a parcel out equally in every direction, and the shear between the ground
+ *  it is riding and the air above it drags it into a lens with its long axis downwind. Drawn
+ *  as one number -- which is what the first version did, a single diameter -- parcels grew
+ *  into their neighbours and the column had neither a leading edge nor a lean, and the whole
+ *  plume moved a third of one per cent of the map. Stretched along the road it has come, the
+ *  same count reads as a column streaming off the head. Nine cells of
+ *  cross-wind spread over a parcel's life is the near field of a real column opening out: a
+ *  plume is roughly a ten-degree cone, so two kilometres down it is a third of a kilometre
+ *  wide, and a column that never widened was a pipe, not a plume. */
+const PUFF_CROSS = 9;
+const PUFF_STRETCH = 15;
+/** A parcel's life in simulated seconds.
  *
  *  Two to three minutes, which at the afternoon wind streams the column one-and-a-half to
  *  two kilometres downwind -- about a third of the map. Real smoke crosses the whole
@@ -134,11 +151,31 @@ const PUFF_BIRTH = 4.5;
  *  the part that tells you where the fire is and which way it is going, and it is the part
  *  a map at this scale can actually show. */
 const PUFF_LIFE = [95, 175];
-const PUFF_SPREAD = 9;
-/** A puff's own opacity: it fades in over the first sixth of its life and thins away
- *  linearly after that. Kept high on purpose -- a column you cannot see is not the tell
- *  this exists to be, and the sprite already carries the soft edge. */
-const PUFF_PEAK = 0.2;
+/** Its own opacity, and the two shapes around it.
+ *
+ *  Measured against the same frame with the puff list emptied: at the shipped values the
+ *  plume moved 0.35 per cent of the map by more than eight units of luma, and a column that
+ *  changes a third of one per cent of the picture is not a tell, it is a rumour. A crown
+ *  fire four hundred hectares across puts up a column you cannot see the ground through, so
+ *  the near end is drawn opaque and the decay -- a power a little over one -- is what hands
+ *  the valley back as the run stretches out.
+ *
+ *  The ramp in over the first sixth of a parcel's life is not decoration. Smoke at the cell
+ *  it left is still below the anvil and belongs to the fire's own picture; by the time a
+ *  parcel has been carried a hundred metres it has cleared the flames and can be as dense as
+ *  it likes. Without the ramp the densest paint in the frame sat on the head and dulled it. */
+const PUFF_PEAK = 0.55;
+const PUFF_RISE = 0.18;
+/** How many parcels of real smoke one drawn parcel is allowed to stand for.
+ *
+ *  The population is capped, so as a front grows past the cap the drawn plume thins -- which
+ *  is the opposite of what a fire does, and made the biggest front of the day the one with
+ *  the least smoke over it. A drawn parcel therefore carries the load of the parcels it
+ *  replaced, and opacity is added the way light is actually stopped: a parcel that stands for
+ *  three lets through the cube of what one would, not a third more of itself. The load is
+ *  capped at three because past that the column stops being a picture of smoke and becomes a
+ *  lid over the valley, and the valley is what the player is playing with. */
+const PUFF_BUNDLE = 3;
 
 /** How much steeper the light falls across the ground than the ground really is.
  *  A map of a valley with 30 m of relief across 2 km is a map of a flat plain unless the
@@ -542,9 +579,11 @@ export class Painter {
     }
   }
 
-  /** `dtSim` is simulated seconds since the last frame: the plume drifts with the day,
-   *  and a paused day draws a still one. */
-  render(fire, game, dtSim) {
+  /** Everything the day knows about the fire, composited onto the ground. The frame carries
+   *  no elapsed time: what the plume looks like follows from the day's hour, so so does
+   *  every pixel baseline, and a paused day draws a still one because the hour is not
+   *  moving. */
+  render(fire, game) {
     const ctx = this.ctx;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
@@ -618,7 +657,7 @@ export class Painter {
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'source-over';
 
-    this.#smoke(fire, game, dtSim, px, py, cell);
+    this.#smoke(fire, game, px, py, cell);
     if (game) this.#houses(game, px, py, cell);
     this.#findable(fire, px, py, cell);
   }
@@ -626,63 +665,97 @@ export class Painter {
   /**
    * The plume.
    *
-   * Smoke is the cheapest honest tell on the map: it drifts with the same wind the front
-   * is reading, so a column leaning south-west says where the day is going an hour before
-   * the fire does.
+   * Smoke is the cheapest honest tell on the map: it left the fire reading the same wind the
+   * front is reading, so a column leaning south-west says where the day is going an hour
+   * before the fire does.
    *
-   * Two choices make it both a picture and a test. It advances on simulated seconds, so a
-   * paused day has a still plume and a pixel baseline of a burning valley reproduces. And
-   * it holds a target population rather than a spawn rate, with each puff born partway
-   * through its own life and back-displaced upwind by exactly the distance it would have
-   * travelled: a rate would need hundreds of integration steps to fill the plume after a
-   * four-hour jump, and a tell that only looks right after five minutes of watching is
-   * not much of a tell.
+   * Where a parcel sits comes from the air it has actually travelled in -- `airTravel`
+   * integrates the day's wind from the hour the parcel was released to this one -- rather
+   * than from the breeze blowing now. Two things fall out of that. A jump across the morning
+   * answers with a plume that has been through the morning's gusts rather than one blown
+   * steady for four hours; and the picture is a function of the state and the hour instead
+   * of how many frames it took to reach them, which is what lets a pixel baseline promise
+   * the same valley twice. A paused day is still, because the hour is not moving.
+   *
+   * It holds a target population rather than a spawn rate, with each parcel born partway
+   * through its own life and back along the road it would have taken: a rate would need
+   * hundreds of steps to fill the plume after a jump, and a tell that only looks right after
+   * five minutes of watching is not much of a tell.
+   *
+   * And it comes off the hottest ground in front of it. Emission *is* heat release, which is
+   * the thing lifting the ash off the floor at all, so the thickest column on the map stands
+   * over the head: the sky is a second way of finding the one thing a player is hunting for.
+   *
+   * There used to be a second sprite here, a warm glow over the young end of the column on
+   * the argument that a plume's base is standing in a furnace. Painting the same frame with
+   * and without that one layer moved 0.3 per cent of the picture and nothing a person could
+   * point at, so the sprite, its two constants and the composite switches are gone and smoke
+   * is one pale tone again.
    */
-  #smoke(fire, game, dtSim, px, py, cell) {
-    const wind = game.wind;
-    // Cells of horizontal travel per simulated second. The weather's speed is metres per
-    // second, and a cell is CELL metres. Smoke rides the mean wind over the flame, which
-    // is what makes the streak lie down at the angle it does.
-    const drift = wind.speed / CELL;
+  #smoke(fire, game, px, py, cell) {
+    const hour = game.hour;
     const puffs = this.puffs;
-    if (dtSim > 0) {
-      for (const p of puffs) {
-        p.age += dtSim;
-        p.x += wind.x * drift * dtSim;
-        p.y += wind.y * drift * dtSim;
-      }
-      for (let i = puffs.length - 1; i >= 0; i -= 1) {
-        if (puffs[i].age >= puffs[i].life) puffs.splice(i, 1);
-      }
+    for (let i = puffs.length - 1; i >= 0; i -= 1) {
+      if (hour - puffs[i].birth >= puffs[i].life / 3600) puffs.splice(i, 1);
     }
-    const want = Math.min(SMOKE_LIMIT, Math.floor(fire.burningCount / PUFF_PER_CELLS));
+    // What the front asks for, before the budget answers. The two numbers are kept apart
+    // because the second one is also what a drawn parcel has to stand for.
+    const demand = Math.floor(fire.burningCount / PUFF_PER_CELLS);
+    const want = Math.min(SMOKE_LIMIT, demand);
     const { cols } = this.world;
     const lit = fire.burningCells;
     while (puffs.length < want && lit.length > 0) {
-      // Counted up rather than drawn at random: the same fire has to throw the same plume
-      // in the same places in every frame and every baseline.
-      const i = lit[this.spawned % lit.length];
+      // Counted up rather than drawn at random: the same fire has to throw the same plume in
+      // the same places in every frame and every baseline. Two candidates are read and the
+      // hotter kept, which is a weighted sample cheap enough to run per puff -- the honest
+      // alternative is a prefix sum rebuilt every time the front moves, and by mid-afternoon
+      // a third of the valley is alight.
+      const a = lit[this.spawned % lit.length];
+      const b = lit[(this.spawned + 61) % lit.length];
+      const i = fire.flame[b] > fire.flame[a] ? b : a;
       const n = hash2(this.spawned += 1);
+      // A second draw, salted off the birth cell rather than the spawn count: `hash2` hands
+      // back three numbers and a fourth would have come out `undefined`, which turns a size
+      // into NaN and a NaN size into a sprite that is not drawn at all -- a plume that
+      // silently stops existing, with nothing in the console to say so.
+      const j = hash2(i + 7717);
       const life = PUFF_LIFE[0] + (n[0] + 0.5) * (PUFF_LIFE[1] - PUFF_LIFE[0]);
-      const age = (n[1] + 0.5) * life;
       puffs.push({
-        x: (i % cols) + n[2] * 0.9 - wind.x * drift * age,
-        y: Math.floor(i / cols) + n[0] * 0.9 - wind.y * drift * age,
-        age,
+        cx: (i % cols) + n[2] * 0.9,
+        cy: Math.floor(i / cols) + n[0] * 0.9,
+        birth: hour - ((n[1] + 0.5) * life) / 3600,
         life,
+        // The column's silhouette is the sum of a hundred ellipses, and if they are all the
+        // same size that sum has a smooth outline, which is the tell that a plume is a
+        // drawing. Four fifths of a size of variation, hashed off the birth cell so the same
+        // ground throws the same shape in every frame and every baseline.
+        size: 0.72 + (j[0] + 0.5) * 0.56,
         steam: false,
       });
     }
     const ctx = this.ctx;
+    const bundle = Math.min(PUFF_BUNDLE, Math.max(1, demand / Math.max(1, puffs.length)));
     for (const p of puffs) {
-      const t = p.age / p.life;
-      // Same sprite as the plume, because it is the same stuff -- ash lifted off ground -- with
-      // no fire behind it: a worked edge breathes once, small, and is gone.
-      const size = cell * (PUFF_BIRTH + PUFF_SPREAD * t) * (p.steam ? 0.5 : 1);
-      const alpha = PUFF_PEAK * Math.min(1, t * 6) * (1 - t) * (p.steam ? 1.7 : 1);
+      const t = ((hour - p.birth) * 3600) / p.life;
+      const left = Math.max(0, 1 - t);
+      const rise = Math.min(1, t / PUFF_RISE);
+      const one = PUFF_PEAK * rise * rise * (3 - 2 * rise) * left ** 1.3 * (p.steam ? 1.4 : 1);
+      const alpha = Math.min(0.92, 1 - (1 - one) ** bundle);
       if (alpha < 0.012) continue;
+      const run = airTravel(p.birth, hour, game.seed);
+      const east = run.x / CELL;
+      const south = run.y / CELL;
+      const across = cell * (PUFF_BIRTH + (p.steam ? 1.5 : PUFF_CROSS) * t) * p.size;
+      const long = p.steam ? across : across + cell * PUFF_STRETCH * t * p.size;
+      // The long axis is the road the parcel has come along, so the shear that stretches a
+      // column also turns it: parcels released before the change still lie along the old
+      // bearing and the ones dropped a minute ago along the new one.
+      ctx.translate(px(p.cx + east), py(p.cy + south));
+      ctx.rotate(Math.atan2(south, east));
       ctx.globalAlpha = alpha;
-      ctx.drawImage(this.smoke, px(p.x) - size / 2, py(p.y) - size / 2, size, size);
+      ctx.drawImage(this.smoke, -long / 2, -across / 2, long, across);
+      // Every layer after this one is composited in untransformed device pixels.
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
     }
     ctx.globalAlpha = 1;
   }
@@ -693,15 +766,18 @@ export class Painter {
    * Cooling a cell changes the picture by one cell of pale ash out of thirty-three thousand,
    * which nobody can see happen at five samples a cell -- so a tool that costs a fifth of the
    * crew's day and moves nothing on screen is a tool that reads as broken. The stroke answers
-   * instead, with the plume's own sprite and the plume's own wind: what a swatted edge actually
-   * does is lift ash and let off steam, and that is the whole of the effect.
+   * instead, with the plume's own sprite and the plume's own wind: what a swatted edge
+   * actually does is lift ash and let off steam, and that is the whole of the effect. It is
+   * not lofted, so it neither stretches nor glows, and it hangs where the wind is weakest.
    *
-   * It rides `puffs`, so a paused day freezes it in place and a pixel baseline of the moment
-   * after a stroke still reproduces.
+   * `hour` comes from the caller that has the day, because a parcel carries its release hour
+   * like every other one: a paused day freezes it, and a pixel baseline of the moment after a
+   * stroke still reproduces.
    */
-  steam(cellX, cellY) {
+  steam(cellX, cellY, hour) {
     if (this.puffs.length >= SMOKE_LIMIT) return;
-    this.puffs.push({ x: cellX, y: cellY, age: 0, life: PUFF_LIFE[1] * 0.55, steam: true });
+    this.puffs.push({ cx: cellX, cy: cellY, birth: hour, life: PUFF_LIFE[1] * 0.55,
+      size: 1, steam: true });
   }
 
   /**

@@ -80,6 +80,66 @@ export function weatherAt(hour, seed = 1) {
   };
 }
 
+/**
+ * Where the air has been, which is how the plume knows where it is.
+ *
+ * The forecast strip is the day's wind read before it happens. The smoke on the map is the
+ * same wind read after it happened, and the two are only one story if a parcel released at
+ * 14:00 sits where the afternoon carried it -- which is not where the 16:00 breeze would
+ * have put it, because the day's air turns. Integrating from release to now is what lets a
+ * column remember the turn it travelled through.
+ *
+ * The path is integrated once per seed, trapezoid on the wind *vector*: averaging the two
+ * speeds and then resolving them would straighten a bend the air actually took. Two minutes
+ * per sample, because `gustAt` is built from waves of nine and twenty-two minutes and a
+ * coarser rule cuts the corners off those. Cumulative, so a parcel's displacement is a
+ * subtraction rather than an integration: two lookups per puff per frame.
+ */
+const AIR_STEP_HOURS = 1 / 30;
+const AIR_HOURS = 24;
+
+/** One cumulative path per seed. The seeds are one per day of the season, so the table is
+ *  bounded by the calendar rather than by anything a player can do to it. */
+const airPaths = new Map();
+
+function atHour(path, hour) {
+  const s = Math.min(Math.max(hour, 0), AIR_HOURS) / AIR_STEP_HOURS;
+  const i = Math.floor(s);
+  const f = s - i;
+  const j = Math.min(i + 1, path.x.length - 1);
+  return {
+    x: path.x[i] + (path.x[j] - path.x[i]) * f,
+    y: path.y[i] + (path.y[j] - path.y[i]) * f,
+  };
+}
+
+/**
+ * How far the air has travelled between two hours of the day, in metres: `x` east, `y`
+ * south, the frame `weatherAt` writes its unit vector in. Reversed arguments give the
+ * journey back, and equal arguments give nothing, which is what a parcel born this instant
+ * needs.
+ */
+export function airTravel(fromHour, toHour, seed = 1) {
+  let path = airPaths.get(seed);
+  if (path === undefined) {
+    const steps = Math.round(AIR_HOURS / AIR_STEP_HOURS);
+    const seconds = AIR_STEP_HOURS * 3600;
+    const x = new Float64Array(steps + 1);
+    const y = new Float64Array(steps + 1);
+    for (let s = 1; s <= steps; s += 1) {
+      const a = weatherAt((s - 1) * AIR_STEP_HOURS, seed);
+      const b = weatherAt(s * AIR_STEP_HOURS, seed);
+      x[s] = x[s - 1] + ((a.x * a.speed + b.x * b.speed) / 2) * seconds;
+      y[s] = y[s - 1] + ((a.y * a.speed + b.y * b.speed) / 2) * seconds;
+    }
+    path = { x, y };
+    airPaths.set(seed, path);
+  }
+  const a = atHour(path, fromHour);
+  const b = atHour(path, toHour);
+  return { x: b.x - a.x, y: b.y - a.y };
+}
+
 /** Samples for the forecast strip: the whole day, read before it happens. */
 export function forecast(seed = 1, stepMinutes = 15) {
   const out = [];

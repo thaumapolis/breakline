@@ -218,11 +218,12 @@ for (const viewport of VIEWPORTS) {
       window.breakline.reset();
       if (seconds > 0) window.breakline.step(seconds);
       // Draw the plume from zero rather than from wherever the last fixture left it.
-      // `spawned` is the smoke's only memory -- each puff's size, age and place come out of
-      // hash2 of that counter -- and `reset()` clears the puffs but not the count, so the
-      // plume in a frame depended on everything the session had burnt before it. Measured on
-      // an unchanged build: two runs of the afternoon frame disagreed over 1.75% of the
-      // picture, which is 17 times the tolerance, in the sky above the fire.
+      // `spawned` is the smoke's only memory -- each puff's birth cell, size and age come out
+      // of hash2 of that counter, and its place from the hour it was born and the hour it is
+      // seen at -- and `reset()` clears the puffs but not the count, so the plume in a frame
+      // depended on everything the session had burnt before it. Measured on an unchanged
+      // build: two runs of the afternoon frame disagreed over 1.75% of the picture, which is
+      // 17 times the tolerance, in the sky above the fire.
       const p = window.breakline.painter;
       p.puffs.length = 0;
       p.spawned = 0;
@@ -325,6 +326,49 @@ for (const viewport of VIEWPORTS) {
     scar === null
       ? 'the painter has no ash layer to measure'
       : `mean luma ${scar.scarMean} where ${scar.groundMean} was the same ground with its fuel on it`);
+
+  // A column of smoke you cannot see is not a tell, and this one has shipped invisible. At
+  // the values it had, the whole plume moved 0.35 per cent of the map by more than eight units
+  // of luma; a size later read out of a hash slot that does not exist came back NaN, which
+  // canvas answers by drawing nothing and saying nothing. Neither failure shows up as an error
+  // and neither shows up as a layout problem, so the smoke is weighed rather than looked at:
+  // the frame is painted, painted again with the puff list emptied, and the two are subtracted.
+  //
+  // The state is made on purpose. The strike lands on the ridge, where the afternoon wind
+  // carries the column off the top of the map; a fire in the middle of the valley is the case
+  // the tell exists for, and it is the case a player meets as soon as they light a backburn.
+  await fresh();
+  const plume = await page.evaluate(async () => {
+    const b = window.breakline;
+    const canvas = document.getElementById('map');
+    const g = canvas.getContext('2d');
+    b.step(2 * 3600);
+    b.ignite(150, 75);
+    b.step(90 * 60);
+    await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+    const read = () => g.getImageData(0, 0, canvas.width, canvas.height).data;
+    const lit = read();
+    const saved = b.painter.puffs.slice();
+    b.painter.puffs.length = 0;
+    b.painter.render(b.fire, b.day);
+    const bare = read();
+    b.painter.puffs.push(...saved);
+    b.painter.render(b.fire, b.day);
+    const luma = (d, o) => 0.2126 * d[o] + 0.7152 * d[o + 1] + 0.0722 * d[o + 2];
+    let moved = 0;
+    let run = 0;
+    for (let o = 0; o < lit.length; o += 4) {
+      const d = luma(lit, o) - luma(bare, o);
+      run += d;
+      if (Math.abs(d) > 8) moved += 1;
+    }
+    return { puffs: saved.length, burning: b.fire.burningCount,
+      pct: (100 * moved) / (lit.length / 4), mean: run / (lit.length / 4) };
+  });
+  check(`${viewport.name}: the plume is on the map rather than in the model`,
+    plume.puffs > 0 && plume.pct > 3 && plume.mean > 0.2,
+    `${plume.puffs} parcels over ${plume.burning} alight cells move ${plume.pct.toFixed(1)}% of the `
+      + `canvas by more than 8 units of luma, brightening it by ${plume.mean.toFixed(2)} on average`);
 
   // The gesture is the whole interface, so it is driven through events rather than through
   // the model: press on the map, drag, let go, and ground that was standing is now a line

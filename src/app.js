@@ -62,7 +62,7 @@ export function boot() {
     drawStrip();
     // The ground and overlay layers are held at the world's own resolution, so a resize
     // only needs the two cached bitmaps composited again onto the new backing store.
-    painter.render(fire, day, 0);
+    painter.render(fire, day);
   }
 
   /** The forecast, drawn once and marked where the day has got to. */
@@ -263,7 +263,8 @@ export function boot() {
     chip(MAP_COLOURS.ember, 'alight', null, 'with the flame down, the mop can work it');
     const tail = document.createElement('span');
     tail.className = 'tail';
-    tail.textContent = 'Shading is the ground itself, lit from the north-west; thin lines are contours every 20 m.';
+    tail.textContent = 'Shading is the ground itself, lit from the north-west; thin lines are contours every 20 m. '
+      + 'Smoke leans the way the air is moving, and the thickest column is over the head.';
     box.append(tail);
   }
 
@@ -426,7 +427,7 @@ export function boot() {
       }
       painter.stateDirty = true;
     }
-    painter.render(fire, day, day.outcome === null ? simSeconds : 0);
+    painter.render(fire, day);
     if (now >= hudNext) {
       hudNext = now + 200;
       hud();
@@ -480,7 +481,7 @@ export function boot() {
         } else {
           const r = day.mopAt(i, fire);
           countReason(r.reason);
-          if (r.reason === MOP.COOLED) painter.steam(x, y);
+          if (r.reason === MOP.COOLED) painter.steam(x, y, day.hour);
         }
       }
     }
@@ -657,7 +658,7 @@ export function boot() {
       seasonDay = 1;
       morning(1);
       speed = 0;
-      painter.render(fire, day, 0);
+      painter.render(fire, day);
     },
     step(seconds) {
       // The rule the animation loop follows, applied as it goes rather than once at the
@@ -674,7 +675,7 @@ export function boot() {
         left -= slice;
       }
       painter.stateDirty = true;
-      painter.render(fire, day, seconds);
+      painter.render(fire, day);
       hud();
       return fire.tally();
     },

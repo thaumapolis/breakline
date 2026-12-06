@@ -13,7 +13,7 @@
  * Three framings of one minute: a desktop, a phone held up, and a phone held on its side,
  * because the sideways one is where a layout like this one fails quietly.
  *
- * Both are the same minute -- 13:30, the head fire in the crowns -- because the README's
+ * Four of them are the same minute -- 13:30, the head fire in the crowns -- because the README's
  * claim about them is that the desktop and the phone are showing one day, not two
  * convenient ones. The minute comes from `breakline.step`, the same door the golden frames
  * use, so a figure is a fact about the code rather than about when somebody pressed a
@@ -40,6 +40,15 @@ if (engine === undefined) throw new Error(`${specifier} exposes no ${engineName}
 /** 13:30 on the shipped seeds: 23 ha burnt, a 12 m flame, and the lower farm ringed. */
 const MINUTE = 4.5 * 3600;
 
+/** A fire the player lit rather than the one the sky lit, and the hour it was lit at.
+ *
+ *  The founding fire reaches the west edge of the valley by noon, and from there the wind
+ *  carries its column off the map, so no minute of the day the seeds make shows the smoke for
+ *  what it is. A torch in the middle of the valley does -- which is exactly what a player does
+ *  with the second tool, and the figure's caption says so. */
+const LIT_AT = 2 * 3600;
+const LIT_CELL = [150, 75];
+
 // `note` is what each figure does with the answer line over the map.
 //
 // The documentary three and the thumbnail are `quiet`: that line is a five-second answer to a
@@ -53,6 +62,10 @@ const FIGURES = [
   { file: 'docs/shot-landscape.jpg', width: 844, height: 390, dpr: 2.75, touch: true, note: 'quiet' },
   { file: 'docs/thumb.png', width: 1520, height: 900, dpr: 2, touch: false, element: '#map', note: 'quiet' },
   { file: 'docs/answer.jpg', width: 1600, height: 800, dpr: 1, touch: false, note: 'refusal' },
+  // The one figure that is not 13:30, for the reason at `LIT_AT`. The map alone, because what
+  // it shows is a column of smoke and the page around it would only say "a browser window".
+  { file: 'docs/plume.jpg', width: 1280, height: 800, dpr: 1.6, touch: false, note: 'quiet',
+    element: '#map', seconds: 3.5 * 3600, lit: true },
 ];
 
 const browser = await engine.launch({
@@ -68,10 +81,16 @@ for (const figure of FIGURES) {
   const page = await context.newPage();
   await page.goto(pageUrl);
   await page.waitForFunction(() => window.breakline !== undefined, { timeout: 20000 });
-  await page.evaluate(({ seconds, note }) => {
+  await page.evaluate(({ seconds, note, lit }) => {
     const b = window.breakline;
     b.reset();
-    b.step(seconds);
+    if (lit !== null) {
+      b.step(lit.at);
+      b.ignite(lit.cell[0], lit.cell[1]);
+      b.step(seconds - lit.at);
+    } else {
+      b.step(seconds);
+    }
     if (note === 'refusal') {
       // The middle of the front, one cell of saw: the rule in the act of refusing.
       const lit = b.fire.burningCells;
@@ -79,7 +98,10 @@ for (const figure of FIGURES) {
       b.cut(i % b.world.cols, Math.floor(i / b.world.cols));
     }
     if (note === 'quiet') document.getElementById('note-card').hidden = true;
-  }, { seconds: MINUTE, note: figure.note });
+  // `LIT_AT` and `LIT_CELL` are this file's constants; the page has never heard of them, so
+  // the whole instruction travels in the argument rather than being read off the scope.
+  }, { seconds: figure.seconds ?? MINUTE, note: figure.note,
+    lit: figure.lit === true ? { at: LIT_AT, cell: LIT_CELL } : null });
   const shot = path.resolve(root, figure.file);
   if (figure.element === undefined) {
     await page.screenshot({ path: shot, type: 'jpeg', quality: 80 });
