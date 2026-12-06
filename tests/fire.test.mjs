@@ -420,4 +420,6 @@ console.log('== the table is the law, at every load ==');
 
 console.log('');
 console.log(`${checks - failures}/${checks} checks passed`);
-process.exit(failures === 0 ? 0 : 1);
+// `exitCode`, not `process.exit()`: the hard exit was measured parking node 24.21.0 after the
+// verdict had printed, and it truncated piped stdout. See knowledge/nix-bash.md.
+process.exitCode = failures === 0 ? 0 : 1;

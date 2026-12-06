@@ -31,10 +31,12 @@ echo "== the model, measured =="
 # Every suite in tests/ runs. Not a list this file keeps by hand: a suite that exists and
 # is never executed is exactly the failure this script exists to prevent, and an unmatched
 # glob is left to fail as a missing suite rather than silently running nothing.
-# Each suite runs under a ceiling. Seen twice on this machine -- node 24.21.0 parked in a
-# futex with the summary line already printed, once for two and a half hours -- and a suite
-# that never returns hangs CI until the runner cancels at six hours, with a log that reads
-# like a pass. Killed loudly is the honest outcome for a suite that will not exit.
+# Each suite runs under a ceiling. A suite that never returns hangs CI until the runner
+# cancels at six hours, with a log that reads like a pass, and a parked node 24.21.0 was seen
+# doing exactly that -- twice locally and in CI run 47691740585, every time with the verdict
+# already printed. The suites now set `process.exitCode` rather than calling `process.exit()`,
+# which measured 0 parks in 16 runs against 2 in 6 before. Killed loudly stays the honest
+# outcome for the next cause.
 SUITE_TIMEOUT="${SUITE_TIMEOUT:-600}"
 for suite in tests/*.test.mjs; do
   printf '  -- %s\n' "$suite"
