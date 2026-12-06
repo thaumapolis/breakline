@@ -45,6 +45,17 @@ export const LABOUR_START = 520;
  *  would be a game in which the fire was never the thing you had to answer. */
 export const EMBER_RADIUS_METRES = 60;
 
+/**
+ * The flame below which an alight cell is smothering rather than burning.
+ *
+ * A cell keeps its BURNING state for the whole of its burn time while its flame follows a
+ * profile that ends at nothing, so late in a big burn there are hundreds of cells alight
+ * with no flame to throw. The board and the sentence have to agree about what that is --
+ * "the head is running at 25 m/min with a 0 m flame" is the page contradicting itself, and
+ * it is what a reader saw at 15:30 -- so the test lives here, once.
+ */
+export const SMOTHERING_FLAME = 0.5;
+
 export class Day {
   constructor(world, { seed = 4, startHour = 9, endHour = 19, strike = { at: 10.3, cell: null } } = {}) {
     this.world = world;
@@ -218,6 +229,19 @@ export class Day {
     const ros = metresPerMinute(fire.lastMaxROS);
     const flame = t.flame;
     const need = BREAK_FLAME_LENGTHS * flame;
+    if (flame < SMOTHERING_FLAME) {
+      // Alight, and going out where it stands. `lastMaxROS` is what the spread law gives
+      // for the fuel that is alight, which is a statement about a fire with a flame; quoting
+      // it here would put a number on the board that the map contradicts.
+      return {
+        hour: clock(this.hour),
+        tone: 'ok',
+        lines: [
+          `The fire is burning out: ${t.alight} cells are still alight and none of them has a flame to throw.`,
+          `${t.hectares.toFixed(0)} hectares have burnt, and ${this.houses.filter((h) => !h.lost).length} of ${this.houses.length} buildings are standing.`,
+        ],
+      };
+    }
     const threat = nearestThreat(fire, this);
     const lines = [];
     lines.push(`The head of the fire is running at ${ros.toFixed(0)} m/min with a ${flame.toFixed(0)} m flame${t.crowning ? ', in the crowns' : ''}.`);

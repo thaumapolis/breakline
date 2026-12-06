@@ -14,7 +14,7 @@
 
 import { CELL, makeWorld } from './world.js';
 import { Fire } from './fire.js';
-import { Day, LABOUR_START, TOOLS } from './day.js';
+import { Day, LABOUR_START, SMOTHERING_FLAME, TOOLS } from './day.js';
 import { Painter } from './paint.js';
 import { clock, forecast } from './weather.js';
 
@@ -164,9 +164,12 @@ export function boot() {
     el('labour-bar').style.width = `${(day.labour / LABOUR_START) * 100}%`;
 
     const t = fire.tally();
-    el('st-ros').textContent = t.alight === 0 ? '--' : (fire.lastMaxROS * 60).toFixed(1);
-    el('st-flame').textContent = t.alight === 0 ? '--' : t.flame.toFixed(1);
-    el('st-need').textContent = t.alight === 0 ? '--' : (1.5 * t.flame).toFixed(0);
+    // The same test the sentence under the map uses, so the board cannot report a head fire
+    // that the sentence says is going out.
+    const flaming = t.alight > 0 && t.flame >= SMOTHERING_FLAME;
+    el('st-ros').textContent = flaming ? (fire.lastMaxROS * 60).toFixed(1) : '--';
+    el('st-flame').textContent = flaming ? t.flame.toFixed(1) : '--';
+    el('st-need').textContent = flaming ? (1.5 * t.flame).toFixed(0) : '--';
     el('st-ha').textContent = t.hectares.toFixed(0);
 
     for (const house of day.houses) {
