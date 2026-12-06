@@ -1073,6 +1073,59 @@ for (const viewport of VIEWPORTS) {
       && cycle.number === 1 && cycle.burnt === 0 && cycle.lostRows === 0
       && /^day 1 of \d+$/.test(cycle.count),
     `labels ${cycle.labels.join('/')} for a ${cycle.days}-day season; back at day ${cycle.number} with ${cycle.burnt} burnt cells (the day had spent ${cycle.spent.burnt}) and ${cycle.lostRows} lost rows`);
+  // The season's ledger, played out rather than clicked through: every day stepped to dusk,
+  // and the close card read before the press that starts a new season. The calendar walk above
+  // abandons each day at 15:00, so this is the only fixture where days actually end and the
+  // diary fills. Desktop only, because it is the arithmetic that is under test here and each
+  // day costs about a hundred thousand model slices to step through.
+  if (viewport.name === 'desktop') {
+    await fresh();
+    const ledger = await page.evaluate((seconds) => {
+      const b = window.breakline;
+      const absent = document.getElementById('season') === null;
+      // Play it as it comes, and stop the morning the button changes its name. A valley left
+      // alone loses all three buildings by day 4 and the season ends then, not on day 7 -- so
+      // the number of days is a result here, not a constant the fixture may assume.
+      let played = 0;
+      while (played < b.SEASON_DAYS) {
+        b.step(seconds);
+        played += 1;
+        if (document.getElementById('reset').textContent === 'New season') break;
+        document.getElementById('reset').click();
+      }
+      const verdict = document.getElementById('verdict').textContent.replace(/\s+/g, ' ');
+      const rows = [...document.querySelectorAll('#season p:not(.hour)')].map((n) => n.textContent);
+      const sentence = verdict.match(/(\d+) ha has burnt in (\d+) days/);
+      return {
+        absent,
+        rows,
+        played,
+        seasonDays: b.SEASON_DAYS,
+        sentenceHa: sentence ? Number(sentence[1]) : null,
+        sentenceDays: sentence ? Number(sentence[2]) : null,
+        standing: [...document.querySelectorAll('#houses .house')]
+          .filter((r) => !r.classList.contains('lost')).length,
+      };
+    }, 10.5 * 3600);
+    const summed = ledger.rows.reduce((sum, row) => sum + Number(/(\d+) ha/.exec(row)[1]), 0);
+    const numbered = ledger.rows.every((row, i) => row.startsWith(`day ${i + 1}:`));
+    const named = ledger.rows.filter((row) => row.includes('came down')).length;
+    check(`${viewport.name}: a finished season keeps a day-by-day ledger`,
+      ledger.absent && numbered && ledger.rows.length === ledger.played && ledger.played >= 2
+        && ledger.sentenceDays === ledger.played && named >= 1,
+      `${ledger.rows.length} rows for ${ledger.played} days played of ${ledger.seasonDays}, `
+        + `numbered 1..${ledger.rows.length}, ${named} of them naming what came down, `
+        + `${ledger.standing} of 3 buildings left standing`);
+    // The two figures the close card prints come from different code -- one sums what each day
+    // tallied, the other counts ground in the country with nothing left on it -- and a reader
+    // holding both is entitled to arithmetic. The tolerance is a hectare a day for the two
+    // definitions of burnt ground not being one definition.
+    check(`${viewport.name}: the close card does not contradict itself about the season`,
+      ledger.sentenceHa !== null && Math.abs(summed - ledger.sentenceHa) <= ledger.played,
+      `rows sum to ${summed} ha against the sentence's ${ledger.sentenceHa} ha (tolerance `
+        + `${ledger.played} ha) -- ${ledger.rows.join(' / ')}`);
+  }
+
   check(`${viewport.name}: no console errors`, errors.length === 0, errors.slice(0, 3).join(' | '));
   await ctx.close();
 }

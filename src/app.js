@@ -55,6 +55,15 @@ export function boot() {
   // still on the ground, and the buildings that are not.
   let seasonDay = 1;
   let day = new Day(world, { seed: DAY_SEED, number: seasonDay });
+  /**
+   * One row per day this season has left behind, oldest first.
+   *
+   * The close of a season reads this rather than rebuilding a history out of the valley,
+   * because a day's own tally is gone by the next morning -- `fire.newDay` restarts it -- and
+   * what survives is only the country. Writing the row at the moment the day is left is what
+   * lets the close say which afternoon cost the farm, instead of one figure for the week.
+   */
+  const diary = [];
   const fire = new Fire(world, { seed: FIRE_SEED });
   const painter = new Painter(el('map'), world);
   const strip = el('strip');
@@ -321,14 +330,70 @@ export function boot() {
    * the last building goes up.
    */
   function nextDay() {
+    closeDay();
     if (day.seasonOver()) {
       world.reset();
       fire.extinguish();
       seasonDay = 1;
+      diary.length = 0;
     } else {
       seasonDay += 1;
     }
     morning(seasonDay);
+  }
+
+  /** What today has cost, in the shape the diary keeps. Read twice: once to write the row
+   *  when a day is left, once to show the day still in hand on the season's last card. */
+  function todayRow() {
+    const already = new Set(diary.flatMap((row) => row.lost));
+    return {
+      number: day.number,
+      hour: day.hour,
+      hectares: fire.tally().hectares,
+      metres: LABOUR_START - day.labour,
+      ended: day.outcome !== null,
+      lost: day.houses.filter((h) => h.lost && !already.has(h.name)).map((h) => h.name),
+    };
+  }
+
+  function closeDay() {
+    diary.push(todayRow());
+  }
+
+  /** "a", "a and b", "a, b and c". */
+  function listNames(names) {
+    if (names.length < 3) return names.join(' and ');
+    return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+  }
+
+  /**
+   * The season's ledger, appended to the card that says the season is over.
+   *
+   * The sentence above it is one figure for the whole season; this is the shape behind the
+   * figure -- what each day cost, how much line went into it, what came down -- so the week
+   * ends with something a player can act on next time rather than a number they cannot place.
+   * Every row is the model's own arithmetic; nothing here is estimated after the fact.
+   *
+   * The day in hand is included because the season ends at dusk, before the press that would
+   * write it into the diary, and a close missing its last day would not add up.
+   */
+  function seasonLedger() {
+    const box = document.createElement('div');
+    box.className = 'season';
+    box.id = 'season';
+    const lead = document.createElement('p');
+    lead.className = 'hour';
+    lead.textContent = 'the season, day by day';
+    box.append(lead);
+    for (const row of diary.concat([todayRow()])) {
+      const p = document.createElement('p');
+      const cost = `${row.hectares.toFixed(0)} ha${row.ended ? '' : ` by ${clock(row.hour)}`}`;
+      const line = row.metres > 0 ? `${Math.round(row.metres)} m of line` : 'no line cut';
+      const came = row.lost.length > 0 ? ` -- ${listNames(row.lost)} came down` : '';
+      p.textContent = `day ${row.number}: ${cost}, ${line}${came}`;
+      box.append(p);
+    }
+    return box;
   }
 
   function hud() {
@@ -354,6 +419,7 @@ export function boot() {
       p.textContent = `${standingSentence(day.outcome.saved, day.outcome.of)}, and ${day.outcome.hectares.toFixed(0)} hectares burnt today.`;
       verdict.append(p);
     }
+    if (day.seasonOver()) verdict.append(seasonLedger());
 
     el('day-count').textContent = `day ${seasonDay} of ${SEASON_DAYS}`;
     // The card under the map tells the player to press this button by name, so the name is
@@ -677,6 +743,7 @@ export function boot() {
       world.reset();
       fire.extinguish();
       seasonDay = 1;
+      diary.length = 0;
       morning(1);
       speed = 0;
       painter.render(fire, day);
