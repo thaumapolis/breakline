@@ -50,7 +50,13 @@ const CUT_COLOUR = [154, 126, 92];
 // within 20 of 255 of the page's own background, so the country the fire had spared -- the
 // thing a player is looking at when they read what the day cost -- was the least legible
 // part of the map.
-const BURNT_COLOUR = [88, 80, 72];
+//
+// The key was re-picked once the ash started being lit like the ground it covers. Measured
+// on the 16:30 desktop frame over the [88 80 72] key: the shaded ash came out at mean
+// (100 101 98) against (59 81 62) for the fuel underneath, which is the same luminance --
+// 72 against 72 -- so a burnt forest was no brighter than the forest it replaced and the
+// aftermath stopped reading as aftermath. This key puts it about 40 per cent above.
+const BURNT_COLOUR = [126, 116, 104];
 // A green flush where the creek keeps the grass alive into February.
 const GREEN_FLUSH = [146, 168, 98];
 
@@ -158,7 +164,7 @@ export class Painter {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
     this.world = world;
-    // The ash a burnt cell is drawn in takes its tone from the ground (see paintState),
+    // The ash a burnt cell is drawn in takes its tone from the ground (see `buildBase`),
     // which needs the valley's own height range. One pass here rather than a min and a max
     // in a loop that runs every time the ground changes.
     let low = Infinity;
@@ -180,13 +186,28 @@ export class Painter {
     // What has changed on the ground, in two layers because the two halves of the answer
     // are different kinds of thing.
     //
-    // Ground that has burnt is continuous: it gets the bilinear filter on the way up, so
-    // the edge of the fire is a scorched boundary rather than a staircase of tiles.
+    // Ground that has burnt is continuous: it comes up with the bilinear filter, so the edge
+    // of the fire is a scorched boundary rather than a staircase of tiles. What is kept at
+    // cell resolution is only the *mask*.
     this.scar = document.createElement('canvas');
     this.scar.width = world.cols;
     this.scar.height = world.rows;
     this.scarCtx = this.scar.getContext('2d');
     this.scarPixels = this.scarCtx.createImageData(world.cols, world.rows);
+    // Ash at the field's own resolution, so the ground under the fire keeps its shading,
+    // its contours and its grain. Drawing it at cell resolution is what turned a burnt
+    // hillside into a flat brown sheet with the valley's shape missing from it.
+    this.ashField = document.createElement('canvas');
+    this.ashField.width = this.field.width;
+    this.ashField.height = this.field.height;
+    this.ashCtx = this.ashField.getContext('2d');
+    this.ashPixels = this.ashCtx.createImageData(this.ashField.width, this.ashField.height);
+    // The ash field cut out by the burnt mask, ready to blit: two `drawImage` calls on a
+    // frame where the fire moved, rather than a second pass through the field loop.
+    this.ash = document.createElement('canvas');
+    this.ash.width = this.field.width;
+    this.ash.height = this.field.height;
+    this.ashCutCtx = this.ash.getContext('2d');
     // A line you cut is a decision with an edge, made at cell resolution: the filter stays
     // off, because smoothing it would lie about where the line ends and how wide it is --
     // and width is the whole question about a firebreak.
@@ -277,6 +298,25 @@ export class Painter {
     }
     this.base = colour;
     this.gradient = gradient;
+    // What each cell becomes when its fuel is gone. The tone is the ash the cell's fuel
+    // leaves (see ASH_TONE) plus the small elevation term that keeps a burnt bank from
+    // flattening into a haze on a desktop, and it is mottled by a fifth either way, cell by
+    // cell: a fire does not eat evenly, and without the mottle the burnt uplands came out
+    // smoother than the country around them, which read as cloud lying on the ground rather
+    // than ground with its surface gone. Both terms are deterministic, so a cell is the same
+    // ash in every baseline -- and neither depends on the fire, which is why this is built
+    // with the ground rather than on the frame the cell burns. `hash2` returns [-0.5, 0.5),
+    // so the mottle is centred as written; the centred form costs a fifth of the layer's
+    // brightness and still looks plausible, which is why it is stated rather than assumed.
+    const ash = new Float32Array(n * 3);
+    for (let i = 0; i < n; i += 1) {
+      const e = (elev[i] - this.elevLow) / this.elevSpan;
+      const v = (0.62 + ASH_TONE[fuel[i]] * 0.75 + e * 0.35) * (1 + hash2(i + 1)[0] * 0.4);
+      ash[i * 3] = BURNT_COLOUR[0] * v;
+      ash[i * 3 + 1] = BURNT_COLOUR[1] * v * 0.98;
+      ash[i * 3 + 2] = BURNT_COLOUR[2] * v * 0.94;
+    }
+    this.ashBase = ash;
   }
 
   /**
@@ -295,10 +335,25 @@ export class Painter {
   }
 
   paintField() {
+    const contour = this.contourInterval();
+    this.paintLayer(this.base, contour, this.fieldPixels, this.fieldCtx);
+    this.paintLayer(this.ashBase, contour, this.ashPixels, this.ashCtx);
+    this.terrainDirty = false;
+  }
+
+  /**
+   * One shaded map layer: interpolate a per-cell colour up to the field, light it from the
+   * sun, strike the contours, add the grain.
+   *
+   * Fuel and ash are the two callers, and that is the whole point. A fire consumes the
+   * surface, not the valley: the slope, the contours and the grain belong to the ground and
+   * survive the burn, so both layers are drawn by this law and differ only in which colour
+   * array is interpolated and which ink the contours are struck in.
+   */
+  paintLayer(source, contour, pixels, ctx) {
     const { cols, rows } = this.world;
     const f = this.fieldScale;
-    const contour = this.contourInterval();
-    const data = this.fieldPixels.data;
+    const data = pixels.data;
     let o = 0;
     for (let fy = 0; fy < rows * f; fy += 1) {
       const gy = fy / f - 0.5;
@@ -330,9 +385,9 @@ export class Painter {
         // it into silhouette.
         const shade = 0.62 + 0.82 * lightness;
         const cool = (1 - lightness) * 16;
-        let cr = this.base[a * 3] * wa + this.base[b * 3] * wb + this.base[c * 3] * wc + this.base[d * 3] * wd;
-        let cg = this.base[a * 3 + 1] * wa + this.base[b * 3 + 1] * wb + this.base[c * 3 + 1] * wc + this.base[d * 3 + 1] * wd;
-        let cb = this.base[a * 3 + 2] * wa + this.base[b * 3 + 2] * wb + this.base[c * 3 + 2] * wc + this.base[d * 3 + 2] * wd;
+        let cr = source[a * 3] * wa + source[b * 3] * wb + source[c * 3] * wc + source[d * 3] * wd;
+        let cg = source[a * 3 + 1] * wa + source[b * 3 + 1] * wb + source[c * 3 + 1] * wc + source[d * 3 + 1] * wd;
+        let cb = source[a * 3 + 2] * wa + source[b * 3 + 2] * wb + source[c * 3 + 2] * wc + source[d * 3 + 2] * wd;
 
         // Contours, drawn where the interpolated height crosses a multiple of the interval
         // and given a width in the same units: how fast the level changes across one field
@@ -364,43 +419,25 @@ export class Painter {
         o += 4;
       }
     }
-    this.fieldCtx.putImageData(this.fieldPixels, 0, 0);
-    this.terrainDirty = false;
+    ctx.putImageData(pixels, 0, 0);
   }
 
   paintState(fire) {
-    const { cols, rows, cut, elev, fuel } = this.world;
+    const { cols, rows, cut } = this.world;
     const scar = this.scarPixels.data;
     const line = this.linePixels.data;
     let o = 0;
+    let burnt = 0;
     for (let i = 0; i < cols * rows; i += 1, o += 4) {
       if (fire && fire.state[i] === BURNT) {
-        // Ash is not one colour, and the tone comes from what the fire ate (ASH_TONE), with
-        // a per-cell jitter of six per cent so the burn is not a contour map in greyscale.
-        // Both terms are deterministic, so a cell is the same ash in every baseline.
-        //
-        // Elevation carried this tone until it was measured rather than reasoned about. It
-        // did two things at once and one of them was wrong: fuel bands are themselves keyed
-        // to height (grass below 175 m, forest above 265 m), so an elevation ramp redraws
-        // the fuel boundaries *inside* the scar, and on a phone -- where the whole burnt
-        // area is 23 ha and 24 cells across -- that read as ground the fire had missed. Four
-        // tone laws were compared on the 13:30 phone frame and the 17:00 desktop frame; this
-        // is the one that reads as a single burnt area at both.
-        //
-        // The small elevation term is legibility, not physics: with none of it the burnt
-        // bank flattens into a haze on the desktop. The two terms are anti-correlated on
-        // this map, because the grass that leaves pale ash is by construction in the low
-        // country -- so the reader sees the sum, and the sum is what was looked at.
-        //
-        // The scar is nearly opaque (244 of 255) because the field under it still shows the
-        // fuel that was consumed, and a translucent ash draws that fuel back as a ghost: the
-        // two candidates below 214 were exactly the two where it was unclear what had burnt.
-        const e = (elev[i] - this.elevLow) / this.elevSpan;
-        const v = 0.62 + ASH_TONE[fuel[i]] * 0.75 + e * 0.35 + hash2(i + 1)[0] * 0.06;
-        scar[o] = clamp255(BURNT_COLOUR[0] * v);
-        scar[o + 1] = clamp255(BURNT_COLOUR[1] * v * 0.98);
-        scar[o + 2] = clamp255(BURNT_COLOUR[2] * v * 0.94);
-        scar[o + 3] = 244;
+        // Only *where*, not what colour: the shade of ash is a property of the ground and is
+        // built with it (see `buildBase`), and the shading, contours and grain are applied to
+        // it at the field's resolution (see `paintLayer`).
+        burnt += 1;
+        scar[o] = 255;
+        scar[o + 1] = 255;
+        scar[o + 2] = 255;
+        scar[o + 3] = 255;
       } else {
         scar[o + 3] = 0;
       }
@@ -415,7 +452,31 @@ export class Painter {
     }
     this.scarCtx.putImageData(this.scarPixels, 0, 0);
     this.lineCtx.putImageData(this.linePixels, 0, 0);
+    this.cutAsh(burnt);
     this.stateDirty = false;
+  }
+
+  /** The ash field, cut out by the burnt ground.
+   *
+   *  The mask comes up with the filter on, which is what makes the edge of the fire a
+   *  scorched boundary rather than a staircase, and the ash under it is at the field's own
+   *  resolution, so the relief reads inside the burnt ground exactly as it reads outside.
+   *  Two `drawImage` calls on a frame where the fire moved, and neither of them runs before
+   *  there is any burnt ground at all.
+   */
+  cutAsh(burnt) {
+    const g = this.ashCutCtx;
+    const { width, height } = this.ash;
+    g.globalCompositeOperation = 'source-over';
+    g.clearRect(0, 0, width, height);
+    if (burnt > 0) {
+      g.drawImage(this.ashField, 0, 0);
+      g.globalCompositeOperation = 'destination-in';
+      g.imageSmoothingEnabled = true;
+      g.imageSmoothingQuality = 'high';
+      g.drawImage(this.scar, 0, 0, width, height);
+      g.globalCompositeOperation = 'source-over';
+    }
   }
 
   /** `dtSim` is simulated seconds since the last frame: the plume drifts with the day,
@@ -435,7 +496,7 @@ export class Painter {
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(this.field, this.ox * this.dpr, this.oy * this.dpr, w, h);
-    ctx.drawImage(this.scar, this.ox * this.dpr, this.oy * this.dpr, w, h);
+    ctx.drawImage(this.ash, this.ox * this.dpr, this.oy * this.dpr, w, h);
     ctx.imageSmoothingEnabled = false;
     ctx.drawImage(this.line, this.ox * this.dpr, this.oy * this.dpr, w, h);
     ctx.imageSmoothingEnabled = true;

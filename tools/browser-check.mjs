@@ -194,6 +194,80 @@ for (const viewport of VIEWPORTS) {
     }
   }
 
+  // The fire consumes the fuel, not the valley. Both halves of that were broken once, and
+  // both were found by looking rather than by assertion: ash drawn from a per-cell tone
+  // alone carries no shading, so the ridge vanishes into a flat sheet, and an ash keyed to
+  // the same luminance as the forest it replaced stops reading as aftermath at all.
+  //
+  // So the two map layers are compared over the same ground: `ashField` is what the valley
+  // looks like with its fuel gone, `field` is what it looks like with the fuel standing, and
+  // the third sample is the country at large for scale. Comparing the scar against the
+  // standing country *in general* would be unfair in the other direction -- the fire ate
+  // upland forest and the sunlit grass flats are the brightest thing on the map -- so the
+  // "is it legible as aftermath" number is taken against the very cells it burnt.
+  await fresh();
+  await page.evaluate(() => window.breakline.step(7.5 * 3600));
+  const scar = await page.evaluate(() => {
+    const p = window.breakline.painter;
+    const fire = window.breakline.fire;
+    const { cols, rows } = window.breakline.world;
+    const read = (cv) => cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data;
+    if (!p.ashField) return null;
+    const lit = read(p.field);
+    const ash = read(p.ashField);
+    const f = p.fieldScale;
+    const luma = (d, o) => 0.299 * d[o] + 0.587 * d[o + 1] + 0.114 * d[o + 2];
+    const spread = (a) => {
+      const s = [...a].sort((x, y) => x - y);
+      return [s[Math.floor(s.length * 0.1)], s[Math.floor(s.length * 0.9)]];
+    };
+    const mean = (a) => a.reduce((s, v) => s + v, 0) / a.length;
+    const scarred = [];
+    const sameGround = [];
+    const standing = [];
+    for (let cy = 0; cy < rows; cy += 1) {
+      for (let cx = 0; cx < cols; cx += 1) {
+        const isBurnt = fire.state[cy * cols + cx] === 2;
+        for (let dy = 0; dy < f; dy += 1) {
+          for (let dx = 0; dx < f; dx += 1) {
+            const o = ((cy * f + dy) * p.field.width + cx * f + dx) * 4;
+            if (isBurnt) {
+              scarred.push(luma(ash, o));
+              sameGround.push(luma(lit, o));
+            } else {
+              standing.push(luma(lit, o));
+            }
+          }
+        }
+      }
+    }
+    const scarRange = spread(scarred);
+    // The fair yardstick for "does the ground still read" is the same ground: the standing
+    // country at large varies mostly by *fuel*, gold grass against dark forest, and a layer
+    // with one surface colour can never match that range and need not.
+    const groundRangeFull = spread(sameGround);
+    return {
+      cells: scarred.length / (f * f),
+      scarMean: Math.round(mean(scarred)),
+      groundMean: Math.round(mean(sameGround)),
+      scarRange: scarRange.map(Math.round),
+      groundRange: groundRangeFull.map(Math.round),
+      standingRange: spread(standing).map(Math.round),
+    };
+  });
+  check(`${viewport.name}: the burnt ground is lit like the ground it is`,
+    scar !== null && scar.cells > 500
+      && scar.scarRange[1] - scar.scarRange[0] > 0.5 * (scar.groundRange[1] - scar.groundRange[0]),
+    scar === null
+      ? 'the painter has no ash layer to measure'
+      : `${scar.cells} burnt cells span luma ${scar.scarRange.join('-')} where the same ground with its `
+        + `fuel on it spans ${scar.groundRange.join('-')}, and the country at large ${scar.standingRange.join('-')}`);
+  check(`${viewport.name}: the scar reads as aftermath, not as more forest`,
+    scar !== null && scar.scarMean > 1.25 * scar.groundMean,
+    scar === null
+      ? 'the painter has no ash layer to measure'
+      : `mean luma ${scar.scarMean} where ${scar.groundMean} was the same ground with its fuel on it`);
+
   // The gesture is the whole interface, so it is driven through events rather than through
   // the model: press on the map, drag, let go, and ground that was standing is now a line
   // that cost something to cut.
