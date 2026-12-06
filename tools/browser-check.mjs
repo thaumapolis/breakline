@@ -22,7 +22,7 @@ import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { comparePng, goldenDir, listGoldens, shouldUpdate, writeBaseline } from './golden.mjs';
-import { CELL, CONSUMABLE_LOAD, FUEL } from '../src/world.js';
+import { CELL, CONSUMABLE_LOAD, FUEL, FUEL_NAME } from '../src/world.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const outDir = path.resolve(root, process.argv[2] ?? '.tmp/shots');
@@ -642,6 +642,56 @@ for (const viewport of VIEWPORTS) {
   // against a fire that does not exist would teach the wrong lesson about the rule.
   check(`${viewport.name}: with nothing alight the width row does not rule on a width`,
     calm.needHidden && calm.dimmed === 0, `amber figure hidden: ${calm.needHidden}; dimmed buttons: ${calm.dimmed}`);
+
+  // The key's promise, measured on the painted canvas. A reader who has memorised the four
+  // swatches and nothing else has to be able to say which fuel a patch of the country is, so
+  // that reader is the test: every cell centre is assigned to the nearest of the four drawn
+  // class means. The shipped palette scores 78 per cent (heath 49); the set it replaced scored
+  // 57 (heath 15), because a hillshade spanning 0.41x to 1.53x of a cell's colour is a wider
+  // band than the gap between any two fuels -- see `MAP_STYLE` in `src/paint.js`. A floor
+  // rather than the number, because this is a claim about a reader and not about four literals.
+  const separable = await page.evaluate((names) => {
+    const canvas = document.getElementById('map');
+    const { cols, rows, fuel } = window.breakline.world;
+    const bits = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+    // Cell centres in device pixels. The two scales are separate because the grid is square
+    // only when the frame is the valley's own ratio, and reading one row past the buffer hands
+    // back `undefined`, which poisons a class mean with NaN and then *nothing* is nearest
+    // anything -- a check that fails as 0 per cent rather than as a suspicious 57.
+    const cw = canvas.width / cols;
+    const ch = canvas.height / rows;
+    const cells = [];
+    for (let i = 0; i < cols * rows; i += 1) {
+      const x = i % cols;
+      const y = (i / cols) | 0;
+      const p = (Math.round((y + 0.5) * ch) * canvas.width + Math.round((x + 0.5) * cw)) * 4;
+      cells.push([bits[p], bits[p + 1], bits[p + 2], fuel[i]]);
+    }
+    const sums = names.map(() => [0, 0, 0, 0]);
+    for (const c of cells) {
+      const m = sums[c[3]];
+      m[0] += c[0]; m[1] += c[1]; m[2] += c[2]; m[3] += 1;
+    }
+    const means = sums.filter((m) => m[3] > 0).map((m) => [m[0] / m[3], m[1] / m[3], m[2] / m[3]]);
+    const right = names.map(() => 0);
+    let hits = 0;
+    for (const c of cells) {
+      let best = -1;
+      let bestD = Infinity;
+      means.forEach((m, k) => {
+        const d = (m[0] - c[0]) ** 2 + (m[1] - c[1]) ** 2 + (m[2] - c[2]) ** 2;
+        if (d < bestD) { bestD = d; best = k; }
+      });
+      if (best === c[3]) { hits += 1; right[c[3]] += 1; }
+    }
+    return {
+      acc: Math.round((hits / cells.length) * 100),
+      per: names.map((n, k) => ({ name: n, pct: Math.round((right[k] / sums[k][3]) * 100) })),
+    };
+  }, FUEL_NAME);
+  check(`${viewport.name}: a reader holding only the key can tell the four fuels apart`,
+    separable.acc >= 70 && Math.min(...separable.per.map((p) => p.pct)) >= 30,
+    `${separable.acc}% of cells land on their own class mean -- ${separable.per.map((p) => `${p.name} ${p.pct}`).join(', ')}`);
 
   // The readout has to be the model, restated rather than re-invented -- and it has to be
   // the model for a fire that is actually burning, so this lights a patch of the valley

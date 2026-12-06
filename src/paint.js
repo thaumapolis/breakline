@@ -36,11 +36,36 @@ const ASH_TONE = (() => {
  *  of a palette: cured grass gold, heath grey-green, dry forest dark, rock pale, and burnt
  *  ground the grey of ash. */
 const FUEL_COLOUR = [
-  [126, 118, 106], // barren: pale rock and scree
-  [196, 172, 100], // grass: cured gold
-  [124, 130, 92], // heath: grey-green
-  [58, 84, 62], // forest: dark, and dense enough to look it
+  [162, 152, 134], // barren: rock and scree, the palest thing in the valley
+  [212, 190, 100], // grass: cured gold
+  [126, 140, 120], // heath: grey-green, and deliberately cool rather than a dimmer gold
+  [58, 82, 64], // forest: dark, and dense enough to look it
 ];
+
+/** Why these four and not the set they replace: the key says "colour is fuel", and a reader
+ *  holding that key could not find the fuel. Sampling every cell centre out of the painted
+ *  canvas at 1280 and assigning it to the nearest of the four drawn class means -- a machine
+ *  version of the one thing the key asks of a reader, and the same test for every candidate --
+ *  the old set got **57 per cent** of the 33,000 cells right (heath 15, barren 22, grass 56,
+ *  forest 78). These four get **78** (heath 49, grass 73, barren 34, forest 96), and most of
+ *  that is the shallower hillshade below.
+ *
+ *  The heath was the failure, and a mid-tone between a brighter grass and a darker forest
+ *  cannot be fixed by being a mid-tone: what moved it (15 -> 49) was a second channel, cool
+ *  where the grass is gold, which is also what heath looks like from the air once the grass
+ *  around it has cured.
+ *
+ *  Held against the other thing this palette was picked for (see the note below): the same
+ *  frame measures mean 116, median 102, p25 79, against 112, 99, 76 for the set it replaces.
+ *  Separability was not bought with a darker map, and a candidate at 80 per cent and mean 105
+ *  was refused for exactly that reason.
+ *
+ *  `barren` is the one place a number was overruled by the frame. A cold pale grey,
+ *  [168, 174, 174], scored 79.0 overall and kept rock and heath 25 apart where these sit 10
+ *  apart -- and at 1280 it put blue-white blobs all over the valley floor that read as cloud
+ *  or standing water, neither of which is on the key. Warm grey scores a point lower and reads
+ *  as ground. Rock is 5 per cent of the valley and the pair it trades with is heath, which is
+ *  28.5 m of crew rather than nothing; a picture nobody believes scores nothing. */
 
 // The three vegetated tints were lifted together on 2026-12-06. Forest is 47 per cent of
 // the valley by cell count -- measured out of `makeWorld`, not guessed -- and at the old
@@ -258,12 +283,15 @@ const MAP_STYLE = {
   ecotone: 1,
   /** The two terms of the hillshade: `floor + gain * (normal . sun)`.
    *
-   *  Deeper than the 0.62/0.82 this shipped with, to go with the lighter tints: a lighter
-   *  ground with the old shading lost the ridge and the spur, which is the one thing this
-   *  map has to say about itself. The floor is still high enough that a south face is a
-   *  hillside rather than a hole. */
-  shadeFloor: 0.58,
-  shadeGain: 0.95,
+   *  Shallower than the 0.58/0.95 this shipped with, which cost 0.41x to 1.53x of the fuel's
+   *  own colour -- a wider band than the gap between any two fuels, so the slope was painting
+   *  over the fuel: the within-class spread was 39/57/45/26 luma against a between-class
+   *  distance of 26 to 137, and the nearest-mean test above measured 57 with this shading and
+   *  74 with this shading alone. Relief is not lost, it is handed to the contour lines, which
+   *  are drawn at device resolution and stay crisp; what is lost is a sunlit heath cell being
+   *  as bright as a shaded grass cell. */
+  shadeFloor: 0.8,
+  shadeGain: 0.45,
   /** Scales the height and dryness tint, which is the map's large-scale warm-to-cool ramp. */
   altTint: 1,
   /** Ash lightness per fuel class, multiplied against the tone the load already gives it.
