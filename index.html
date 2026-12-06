@@ -206,7 +206,12 @@ button[aria-pressed="true"] { border-color: #8a6a2c; background: #3a2c17; color:
    is why it is a figure and not a sentence; the dimming is the comparison made for you, and
    it stays a *dim* rather than a lock, because a narrow line is still worth cutting when the
    crew cannot afford anything else and half a line beats none. */
-#line-need { font-size: 12.5px; color: var(--ember); font-variant-numeric: tabular-nums; }
+/* A chip rather than bare text: the row wraps whenever the rail is narrow -- a phone on its
+   side, a 1024-wide laptop -- and bare text on the wrapped line read as the opening words of
+   the paragraph under it, which is a different sentence about a different number. Enclosed, it
+   stays with the two buttons whatever width they are laid out at. */
+#line-need { font-size: 12.5px; color: var(--ember); font-variant-numeric: tabular-nums;
+  border: 1px solid var(--hair); border-radius: 999px; background: var(--panel-2); padding: 5px 11px; }
 #brush-row button.dimmed { color: var(--ink-dimmer); border-color: #4a3c2a; }
 button.big { min-height: 50px; font-weight: 600; }
 button:disabled { opacity: .55; cursor: default; }
@@ -215,7 +220,11 @@ button:disabled { opacity: .55; cursor: default; }
 
 canvas#strip { display: block; width: 100%; height: 74px; border: 1px solid var(--hair); border-radius: 8px; background: #100d0c; }
 
-.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; }
+/* Two across, always, rather than `auto-fit`: with four figures on the board, auto-fit put
+   three in a 479 px rail and left "Ground burnt" alone on a row of its own, which is the shape
+   a reader takes for a mistake. Four across needs 510 px of rail and the rail's floor below
+   never gives it that; two across keeps the figures the size the numbers deserve. */
+.stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .stat { background: var(--panel-2); border: 1px solid var(--hair); border-radius: 8px; padding: 9px 10px; }
 .stat .k { font-size: 10.5px; letter-spacing: .12em; text-transform: uppercase; color: var(--ink-dimmer); }
 .stat .v { font-size: 19px; font-weight: 600; font-variant-numeric: tabular-nums; margin-top: 2px; }
@@ -256,7 +265,18 @@ footer a { color: var(--ember); }
  * takes the width that frees. 300 px is the heading (about 120), the key's two rows (about 46)
  * and the gap, with a hundred and ten left over for the top of the card under the key. */
 @media (min-width: 1000px) and (min-height: 630px) {
-  main { grid-template-columns: minmax(0, calc((100dvh - 300px) * 22 / 15)) minmax(300px, 1fr); }
+  /* The floor is the rail's, not the map's. The map track is sized from the height the window
+   * has, which is right, but the rail has always taken whatever width that leaves -- so the
+   * width of the column holding every control was a leftover of a number derived from the
+   * *height*. At 1920 the leftover was 364 px, which put "Cool the edge" on a row of its own
+   * and wrapped the width row.
+   *
+   * The floor grows with the page and then stops, because a flat 440 px would take a fifth of a
+   * 1024-wide laptop: 30 per cent under 1133 px of page, 460 px above it. Where the floor binds
+   * it is the map that gives width, not the rail -- the map has an aspect ratio to keep and the
+   * rail has prose that only gets harder to read. */
+  main { grid-template-columns: minmax(0, calc((100dvh - 300px) * 22 / 15))
+    minmax(clamp(340px, 30%, 460px), 1fr); }
 }
 
 /* A phone on its side has no height, and the map is the thing that must keep it. */
@@ -279,7 +299,6 @@ footer a { color: var(--ember); }
   main { grid-template-columns: calc((100vh - 168px) * 22 / 15) minmax(280px, 1fr);
     grid-template-columns: calc((100dvh - 168px) * 22 / 15) minmax(280px, 1fr); }
   .panel { padding: 9px; gap: 9px; }
-  .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   canvas#strip { height: 56px; }
 }
 </style>
