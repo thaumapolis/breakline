@@ -105,6 +105,9 @@ export function boot() {
     g.lineWidth = 1.6;
     g.stroke();
 
+    // Where the dry-hour word ends up, so the hour row can avoid it. Null on a day that never
+    // gets dry enough for the law to stop being slowed, which is a day with no marker to make.
+    let dryBox = null;
     // The hour the damp stops mattering, marked on the curve it is read from. Drawn before
     // the "now" line so the cursor stays the topmost vertical, and in the blue of the moisture
     // trace rather than a colour of its own, because it *is* the moisture trace read against
@@ -121,19 +124,20 @@ export function boot() {
       g.lineTo(x, h);
       g.stroke();
       g.restore();
-      g.fillStyle = 'rgba(154,192,228,0.95)';
+      const label = `dry ${clock(day.dryAt)}`;
       g.font = '10px ui-sans-serif, system-ui, sans-serif';
-      g.textAlign = x > w - 62 ? 'right' : 'left';
-      // Outlined, not just filled: the label lands where the moisture curve is at its lowest
-      // and the hour labels are, and a 10 px word with no edge disappears into both. Round
-      // joins for the same reason the map labels got them -- a miter throws a spike off the
-      // corner of a letter at this size.
-      g.lineJoin = 'round';
-      g.miterLimit = 2;
-      g.lineWidth = 3;
-      g.strokeStyle = 'rgba(16,13,11,0.88)';
-      g.strokeText(`dry ${clock(day.dryAt)}`, x + (x > w - 62 ? -4 : 4), h - 12);
-      g.fillText(`dry ${clock(day.dryAt)}`, x + (x > w - 62 ? -4 : 4), h - 12);
+      const width = g.measureText(label).width;
+      // The word goes on a chip of its own now. Outlining it was the first answer, and it is
+      // not enough: the label lands exactly where the moisture trace bottoms out, one row
+      // above the hour labels, and on a landscape phone -- where the strip is drawn at about
+      // half the height it gets on a desktop -- the curve crosses the letters and the hour row
+      // closes up on them. A chip says which of the three lines this word belongs to.
+      const left = x + 4 + width + 3 < w ? x + 4 : x - 4 - width;
+      g.fillStyle = 'rgba(16,13,11,0.85)';
+      g.fillRect(left - 3, h - 23, width + 6, 13);
+      dryBox = { x0: left - 3, x1: left + width + 3 };
+      g.fillStyle = 'rgba(154,192,228,0.95)';
+      g.fillText(label, left, h - 13);
     }
 
     const now = Math.max(0, Math.min(1, (day.hour - day.startHour) / (day.endHour - day.startHour)));
@@ -148,7 +152,14 @@ export function boot() {
     g.font = '10px ui-sans-serif, system-ui, sans-serif';
     for (const hour of [9, 12, 15, 18]) {
       const x = ((hour - day.startHour) / (day.endHour - day.startHour)) * w;
-      g.fillText(clock(hour), Math.min(w - 26, Math.max(2, x - 12)), h - 1);
+      // 26 px is the width of an hour label at this font, the same figure the clamp below
+      // already uses to keep one off the right edge.
+      const tx = Math.min(w - 26, Math.max(2, x - 12));
+      // Dropped rather than shoved: two times printed into each other read as neither, and the
+      // hour the damp gives out is the more interesting of the two, which is why it has the
+      // chip and this one gives way.
+      if (dryBox !== null && tx < dryBox.x1 + 3 && tx + 26 > dryBox.x0 - 3) continue;
+      g.fillText(clock(hour), tx, h - 1);
     }
   }
 
