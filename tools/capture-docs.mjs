@@ -55,19 +55,21 @@ const LIT_CELL = [150, 75];
 /** The two figures of that fire, in seconds from 09:00.
  *
  *  `CARD_MINUTE` -- 12:30, 23 ha -- is the card, and it is not the most dramatic minute
- *  available. The front page embeds its cards and caps one at 44,000 B, and the cap is what
+ *  available. The front page embeds its cards and caps one at 52,000 B, and the cap is what
  *  picks the minute. Priced with the wall's own cutter (1162x581 WebP, q80, method 6) on the
- *  daylight key this page now ships, re-priced the day the ash was split by fuel class: 12:30 is
- *  42,838 B and the same framing at 13:00 is 53,206 B. Under the cap by 1,162 B and the fullest
- *  picture that allows -- a burnt block, a crown fire running, its column lying down the valley,
- *  all three named places on the map.
+ *  fuel-map key this page now ships, the whole day is within about 1.7 KB of the shipped frame:
+ *  10:30 with nothing alight 49,262 B, 11:30 49,282, 12:00 50,130, 12:30 50,930. So the minute
+ *  is not a budget lever any more -- the cap moved on 2026-12-06 rather than the map getting
+ *  worse, for the reasons recorded in the wall's `tools/make_thumbs.py` -- and 12:30 stays
+ *  because it is the fullest picture: a burnt block, a crown fire running, its column lying
+ *  down the valley, all three named places on the map.
  *
- *  A tighter card was tried on 2026-12-06 and measured out. Cropping the map to the wall's 2:1
- *  panel -- full width, 73 per cent of the height, so the country is drawn 1.37x larger -- reads
- *  better at the 581 CSS px a reader gets, but it is the *ground* that costs at that zoom, before
- *  a hectare burns: 42,300 B with the torch only just lit at 11:00, 49,238 B at 12:30, 64,744 B
- *  at 13:00. The cap would afford a card with nothing burning in it, so the whole valley stays
- *  and the letterbox stays with it.
+ *  A tighter card was priced on 2026-12-06, before the fuel-class edges and the ash were
+ *  changed, and measured out: cropping the map to the wall's 2:1 panel -- full width, 73 per
+ *  cent of the height, so the country is drawn 1.37x larger -- reads better at the 581 CSS px a
+ *  reader gets, but it cost 49,238 B at 12:30 where the whole valley cost 42,838 B. The ground
+ *  is what the encoder charges for, and it gets dearer the larger it is drawn; the whole valley
+ *  and its letterbox stay.
  *
  *  `PLUME_MINUTE` -- 13:00, 57 ha -- is an hour later, because that is when the fire has a
  *  column worth a figure: it lies along the north flank of the burn, still inside the map, and

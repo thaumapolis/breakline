@@ -105,9 +105,23 @@ const CUT_COLOUR = [154, 126, 92];
 // separates from the forest it ate by 1.48x and from the grass flat it ate by 1.01x -- a
 // burnt paddock was simply not on the map. `MAP_STYLE.ashGain` scales it per class, so the
 // uplands keep this pale ash and the flats and heath go to char instead.
-const BURNT_COLOUR = [140, 130, 116];
-// How much of the consumed fuel stays visible in the ash. See `buildBase`.
-const ASH_FUEL_MEMORY = 0.2;
+//
+// Cool and a little darker than the [140, 130, 116] this replaces, on the day-4 frame where
+// three days of burning have taken the left half of the valley. There the old tone read as
+// weather -- a warm, speckled fog lying over the country, with the map's colour going out of
+// it -- and this reads as a surface with an edge. The warmth came out of the same [1, 0.98,
+// 0.94] per-channel multiplier as this line, now [0.94, 0.97, 1.05].
+const BURNT_COLOUR = [124, 122, 118];
+/** How much of the consumed fuel stays visible in the ash. See `buildBase`.
+ *
+ *  Raised from 0.2 with the tone above, on the same day-4 frame: at a fifth the burnt half of
+ *  the country is one tone, and at two fifths the bands and paddocks that burnt are still
+ *  legible inside it, which is the structure the reader has just learned to see on the living
+ *  map. Measured on the 424 ha afternoon frame the scar now separates from every fuel it
+ *  crossed -- forest 1.46x, heath 1.35x, grass 1.34x against the 1.25x the check holds -- and
+ *  keeps 0.58 of the same ground's luma range across the slope, against that check's floor of
+ *  half. The relief term in `buildBase` is what pays for the second number. */
+const ASH_FUEL_MEMORY = 0.4;
 // A green flush where the creek keeps the grass alive into February.
 const GREEN_FLUSH = [146, 168, 98];
 
@@ -566,18 +580,26 @@ export class Painter {
     // the statistics of cloud: at a fifth either way the burnt uplands read as weather on
     // the ground. A tenth keeps the burn uneven without drawing that weather in.
     //
-    // A fifth of the fuel's own colour survives. A real burn leaves the pattern of what it
-    // ate -- a blacked heath is not the pale ash of a grass flat -- and this is the only
-    // term that gives the burnt country structure at the scale of the features the reader
-    // has just learned to see. Rock is excluded because it charred nothing.
+    // Two fifths of the fuel's own colour survives. A real burn leaves the pattern of what
+    // it ate -- a blacked heath is not the pale ash of a grass flat -- and this is the only
+    // term that gives the burnt country structure at the scale of the features the reader has
+    // just learned to see. Rock is excluded because it charred nothing, and the dilution it
+    // would suffer is why the relief term above is divided by what survives of the ash.
     const ash = new Float32Array(n * 3);
     for (let i = 0; i < n; i += 1) {
       const e = (elev[i] - this.elevLow) / this.elevSpan;
-      const v = (0.62 + ASH_TONE[fuel[i]] * 0.75 + e * 0.35) * (1 + hash2(i + 1)[0] * 0.2);
       const charred = fuel[i] === FUEL.BARREN ? 0 : ASH_FUEL_MEMORY;
+      // What the ground brings to its own ash -- the tone its fuel leaves and the lightness
+      // that slope gives it -- is diluted by the remnant below, so the relief term is scaled
+      // back up by 1 / (1 - memory). Left unscaled at memory 0.4, the burnt country's luma
+      // span fell to exactly half the same ground's with its fuel on it, which is the floor
+      // the browser check holds for aftermath that is still ground rather than a sheet laid
+      // over the valley.
+      const v = (0.62 + ASH_TONE[fuel[i]] * 0.75 + e * (0.35 / (1 - charred)))
+        * (1 + hash2(i + 1)[0] * 0.2);
       const remnant = FUEL_COLOUR[fuel[i]];
       for (let c = 0; c < 3; c += 1) {
-        ash[i * 3 + c] = ((BURNT_COLOUR[c] * [1, 0.98, 0.94][c]) * v * (1 - charred)
+        ash[i * 3 + c] = ((BURNT_COLOUR[c] * [0.94, 0.97, 1.05][c]) * v * (1 - charred)
           + remnant[c] * charred) * this.style.ashGain[fuel[i]];
       }
     }
