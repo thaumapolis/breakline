@@ -1,0 +1,92 @@
+# Breakline
+
+A valley, a hot afternoon forecast, and the firebreaks you cut before the wind turns. The fire is computed rather than painted: its rate of spread is measured out of the model against the published Australian band, and the width of line that stops it comes out of flame length rather than out of a designer's constant.
+
+**▶ [Play it now](https://thaumapolis.github.io/breakline/)** — no install, no network, nothing to build.
+
+![13:30: a crown fire crossing the ridge, three spot fires ahead of it, and 19 m of line needed](tests/golden/desktop-afternoon.png)
+
+**The one claim worth checking:** at 13:30 the board says the line has to be **19 m** wide. Cut a line one cell (15 m) across the valley and the fire walks through it. Cut the same line two cells (30 m) wide and it stops, with 249 ha burnt up to it. That is not two animations; it is one radiant-heat term discounted by the width of the gap.
+
+## What the model is
+
+Rate of spread comes from a Rothermel-shaped wind and slope factor applied to per-fuel base rates, and flame length from Byram: `I = 18.6 MJ/kg × fuel consumed × rate of spread`, `L = 0.0775 I^0.46`. The numbers below are measured out of `src/fire.js` by `tests/fire.test.mjs` on every commit, not quoted from the formulas.
+
+| Measured | Result | Against |
+| --- | --- | --- |
+| Head fire, dry grass | 1.5 / 3.5 / 14.5 / 24.0 m/min at 0 / 10 / 25 / 40 km/h | Vesta Mk 2 gives about 2–25 m/min for a free-burning Australian fire |
+| Backing fire | 0.21 of the head | "a fraction of the head" |
+| 20 per cent slope | ×2.00 | `exp(3.7 tan θ)` claims ×2.10 |
+| Dead fuel at 30 per cent moisture | does not spread at all | the standard cut-off |
+| A break in grass | holds at one 15 m cell — a 4.5 m flame needs 6.7 m | 1.5 flame lengths |
+| A break in crowning forest | crossed at 15 m, holds at 30 m — a 12.3 m flame needs 18.5 m | 1.5 flame lengths |
+| One step, 1500 cells alight | 0.72 ms | enough for 60 fps with room |
+
+## Controls
+
+| Control | What it does |
+| --- | --- |
+| **Drag on the map** | Cut line with the crew. 15 m or 45 m wide, chosen under **Line width**. |
+| **Light a backburn** | Switch the gesture to the torch: tap or drag to set fuel alight where you want it. |
+| **`‖` 1× 4× 12×**, `Space` | How fast the afternoon runs. `Space` pauses and resumes. |
+| **New day** | The same valley, the same forecast, the same lightning, from 09:00. |
+
+The day is 09:00 to 19:00. Lightning finds the ridge around 10:18 and where it lands is the hand you are dealt. You have **520 m of crew for the shift** and it is not topped up: a cell of grass line costs 15 m, heath 28 m, forest 51 m. Cutting is therefore a question of where, not whether — and in forest the torch is usually cheaper than the saw.
+
+## What to look for
+
+1. **The strip under "The day" is the forecast the fire is actually given**, not decoration: wind speed, wind direction and dead-fuel moisture, with the vertical line at the hour you are in. Watch the amber line climb after noon and the blue line fall, then watch the head fire's number on the board climb with it. The line you could get away with at 09:30 is not the line that holds at 14:00.
+2. **One cell, then two.** Set 15 m, drag a line right across the valley north of the creek, press `12×`, and read the far side. Then do nothing but make the line 45 m wide. The flame length on the board tells you which one you are about to need — that number is `1.5 × flame`, and it is the same number the spread code uses to decide whether heat crosses the gap.
+3. **The two scores disagree, and that is the game.** Doing nothing burns 424 ha and loses two of the three buildings. A single line right across the valley holds 206 ha and saves one building. Rings of line around all three homesteads cost 510 of your 520 metres of crew and still lose one, having barely changed the burn. Saving the valley and saving the buildings are different pieces of work with one crew.
+
+## Honest limits
+
+- **Embers are in the model and rare on this day.** Brands lift above an 8 m flame in a real wind, are counted per metre of front, and hold better than an even chance when they land in fuel — `tests/fire.test.mjs` measures them crossing a line that stops the front (11 brands, 430 ha beyond, on a 2 km front in a 40 km/h storm). But across the day this page plays, over this valley's mix of grass, heath and forest, the measured count is **zero brands in ten hours**. The front and its width are what you will fight.
+- **15 m cells.** A line is one or two cells wide because the map is 220 × 150 cells; the front's position is quantised to that, and a 45 m break is exactly three cells. Steps are chopped against the fastest front in the grid so a frame can never push a fire through a break it should have been stopped by.
+- **A flame length is a mean.** Byram's `L` is a mean over the flame's life and depth, drawn here as a height. The raggedness on the front is decoration; the number behind it is not.
+- **The valley is the same for everyone** and the day is deterministic to the step: the same seeds give the same 424 ha. There is no weather to be dealt and no progress to save — nothing is written to storage, and the page asks the network for nothing after it loads.
+- **Not a forecasting tool.** Nothing here is initialised from your weather or your country; the fuel loads, the crown threshold and the ember rule are set to the ranges the published accounts give rather than to a site.
+
+## Running it
+
+`index.html` is the file to open — one file, no network, nothing to install. It opens from disk, from a static server, or from a sandboxed preview pane with no origin.
+
+```sh
+python3 -m http.server -d . 8000   # then open http://localhost:8000/
+```
+
+## Building and testing
+
+Everything comes from one pinned nixpkgs revision: node, esbuild, Playwright and Chromium. There is no `npm install` step and no browser download.
+
+```sh
+nix develop                              # node, esbuild, Playwright, Chromium, git
+node tools/build.mjs                     # src/ -> index.html (one file, ~45 KB)
+nix flake check --print-build-logs        # parsing, the spread law, is index.html current?
+bash tools/check.sh --browser             # ...and the built page in headless Chromium
+```
+
+`tools/check.sh` is the whole acceptance checklist, and CI runs exactly those two commands. Nothing in it skips: a layer whose runtime is missing fails rather than reporting green, and the browser layer refuses to run against a stale `index.html` so that nobody can record a baseline from a page that is not the one being shipped.
+
+The browser layer asserts what a visitor would notice, through the bundle rather than the module — including that a real pointer drag cuts ground and spends crew, that the four numbers on the board are the model's own, and that a day you do nothing about costs two of three buildings. Six frames are baselined against `tests/golden/`: 09:00 and 13:30 at desktop, at an Android phone in portrait, and in landscape, at device pixel ratio 2.75.
+
+```sh
+UPDATE_GOLDEN=1 bash tools/check.sh --browser   # record new baselines -- then look at every one
+BROWSER=firefox bash tools/check.sh --browser   # Firefox; frames are named by engine in failures
+```
+
+## Source
+
+| File | What lives there |
+| --- | --- |
+| `src/world.js` | the valley: elevation, fuel, sites, the creek, the three homesteads. Deterministic from a seed. |
+| `src/weather.js` | the day's wind and moisture, and the forecast strip's samples. |
+| `src/fire.js` | the front. One heat integrator per cell, radiant throw across gaps, crowning, brands. |
+| `src/day.js` | the crew, the tools, the buildings, the sentences the page says. |
+| `src/paint.js` | relief, contours, ash, flame, smoke, labels. Reads the model; adds no physics. |
+| `src/app.js` | the loop that keeps the timestep honest, one gesture vocabulary, the readout. |
+| `tools/build.mjs` | esbuild into one file with the CSS and the page in it. |
+| `tests/fire.test.mjs` | 21 assertions that the front obeys the numbers the page prints. |
+| `tools/browser-check.mjs` | the built page, three viewports, six golden frames. |
+
+Sources of the published figures: the [Vesta Mk 2 user guide](https://research.csiro.au/vestamk2/wp-content/uploads/sites/443/2021/12/Vesta-Mk-2-users-guide-2021_a.pdf) for the rate-of-spread band, and the [Rural Fire Fire Danger Class criteria page](https://www.ruralfireresearch.co.nz/__data/assets/pdf_file/0010/63964/43200-FireDangerClassCriteria.pdf) for Byram's intensity and flame length.
