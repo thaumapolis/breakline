@@ -73,6 +73,13 @@ const CUT_COLOUR = [154, 126, 92];
 // ratio of 1.17, which is the aftermath quietly stopping read as aftermath again. Here it
 // measures 108 against the same 83, or 1.30. Ash follows the ground up or the cost of a
 // lighter map is paid in legibility.
+//
+// And then the guard was split by fuel class, which found the other half of the same bug:
+// one ash colour is one tone, and the fuel it has to separate from runs from cured gold
+// (luma about 171 lit) to dark forest (about 74). Measured on the 424 ha frame this tone
+// separates from the forest it ate by 1.48x and from the grass flat it ate by 1.01x -- a
+// burnt paddock was simply not on the map. `MAP_STYLE.ashGain` scales it per class, so the
+// uplands keep this pale ash and the flats and heath go to char instead.
 const BURNT_COLOUR = [140, 130, 116];
 // How much of the consumed fuel stays visible in the ash. See `buildBase`.
 const ASH_FUEL_MEMORY = 0.2;
@@ -259,6 +266,14 @@ const MAP_STYLE = {
   shadeGain: 0.95,
   /** Scales the height and dryness tint, which is the map's large-scale warm-to-cool ramp. */
   altTint: 1,
+  /** Ash lightness per fuel class, multiplied against the tone the load already gives it.
+   *
+   *  A burn has to read as aftermath on every fuel it crossed, and one ash colour cannot do
+   *  that against a fuel range from cured gold to near-black forest: measured on the 424 ha
+   *  frame, pale ash separates from the forest it ate by 1.48x and from the grass flat it ate
+   *  by 1.01x -- a burnt paddock was invisible. Swept class by class rather than globally,
+   *  because a global gain trades one class's legibility for the other's. */
+  ashGain: [1, 0.78, 0.62, 1],
   /** Standing-fuel grain, as a fraction. A blend takes the crispness out of the surface
    *  along with the hard class edge, and this is what puts the surface back. */
   grain: GRAIN,
@@ -518,8 +533,8 @@ export class Painter {
       const charred = fuel[i] === FUEL.BARREN ? 0 : ASH_FUEL_MEMORY;
       const remnant = FUEL_COLOUR[fuel[i]];
       for (let c = 0; c < 3; c += 1) {
-        ash[i * 3 + c] = (BURNT_COLOUR[c] * [1, 0.98, 0.94][c]) * v * (1 - charred)
-          + remnant[c] * charred;
+        ash[i * 3 + c] = ((BURNT_COLOUR[c] * [1, 0.98, 0.94][c]) * v * (1 - charred)
+          + remnant[c] * charred) * this.style.ashGain[fuel[i]];
       }
     }
     // Ash blends with the same radius as the standing country: the edge of a burn follows

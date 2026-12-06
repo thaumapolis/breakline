@@ -269,7 +269,7 @@ for (const viewport of VIEWPORTS) {
   const scar = await page.evaluate(() => {
     const p = window.breakline.painter;
     const fire = window.breakline.fire;
-    const { cols, rows } = window.breakline.world;
+    const { cols, rows, fuel } = window.breakline.world;
     const read = (cv) => cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data;
     if (!p.ashField) return null;
     const lit = read(p.field);
@@ -284,6 +284,9 @@ for (const viewport of VIEWPORTS) {
     const scarred = [];
     const sameGround = [];
     const standing = [];
+    // The same three means, kept apart by the fuel the burn came through. One ash tone has
+    // to separate from cured gold and from dark forest at once and cannot; see the check.
+    const byClass = new Map();
     for (let cy = 0; cy < rows; cy += 1) {
       for (let cx = 0; cx < cols; cx += 1) {
         const isBurnt = fire.state[cy * cols + cx] === 2;
@@ -291,8 +294,16 @@ for (const viewport of VIEWPORTS) {
           for (let dx = 0; dx < f; dx += 1) {
             const o = ((cy * f + dy) * p.field.width + cx * f + dx) * 4;
             if (isBurnt) {
-              scarred.push(luma(ash, o));
-              sameGround.push(luma(lit, o));
+              const here = luma(ash, o);
+              const was = luma(lit, o);
+              scarred.push(here);
+              sameGround.push(was);
+              const type = fuel[cy * cols + cx];
+              const c = byClass.get(type) ?? { scar: 0, ground: 0, px: 0 };
+              c.scar += here;
+              c.ground += was;
+              c.px += 1;
+              byClass.set(type, c);
             } else {
               standing.push(luma(lit, o));
             }
@@ -312,6 +323,10 @@ for (const viewport of VIEWPORTS) {
       scarRange: scarRange.map(Math.round),
       groundRange: groundRangeFull.map(Math.round),
       standingRange: spread(standing).map(Math.round),
+      classes: [...byClass.entries()].map(([type, c]) => {
+        const ratio = c.scar / c.ground;
+        return { type, cells: Math.round(c.px / (f * f)), sep: ratio >= 1 ? ratio : 1 / ratio };
+      }),
     };
   });
   check(`${viewport.name}: the burnt ground is lit like the ground it is`,
@@ -321,11 +336,20 @@ for (const viewport of VIEWPORTS) {
       ? 'the painter has no ash layer to measure'
       : `${scar.cells} burnt cells span luma ${scar.scarRange.join('-')} where the same ground with its `
         + `fuel on it spans ${scar.groundRange.join('-')}, and the country at large ${scar.standingRange.join('-')}`);
-  check(`${viewport.name}: the scar reads as aftermath, not as more forest`,
-    scar !== null && scar.scarMean > 1.25 * scar.groundMean,
+  // Split by fuel class rather than averaged over the burn, because the average is what lied
+  // here: the burnt country's own range is mostly a *fuel* range -- cured gold against dark
+  // forest -- and a pale ash sitting on gold cancels against it while the same tone on forest
+  // sings. Measured on this frame before the split, grass separated by 1.03x, heath 1.23x,
+  // forest 1.48x, and the aggregate passed. The bar is the same 1.25x it always was, in either
+  // direction, per class the fire actually ate enough of to be worth asking about.
+  const crossed = scar === null ? [] : scar.classes.filter((c) => c.cells > 200);
+  const fuelName = (type) => Object.keys(FUEL).find((k) => FUEL[k] === type)?.toLowerCase() ?? `fuel ${type}`;
+  check(`${viewport.name}: the scar reads as aftermath on every fuel the fire crossed`,
+    scar !== null && crossed.length >= 2 && crossed.every((c) => c.sep > 1.25),
     scar === null
       ? 'the painter has no ash layer to measure'
-      : `mean luma ${scar.scarMean} where ${scar.groundMean} was the same ground with its fuel on it`);
+      : `${crossed.map((c) => `${fuelName(c.type)} ${c.sep.toFixed(2)}x over ${c.cells} cells`).join(', ')}`
+        + ` -- mean luma ${scar.scarMean} where ${scar.groundMean} was the same ground with its fuel on it`);
 
   // A column of smoke you cannot see is not a tell, and this one has shipped invisible. At
   // the values it had, the whole plume moved 0.35 per cent of the map by more than eight units
