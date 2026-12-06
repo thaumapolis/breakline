@@ -262,7 +262,9 @@ export class Day {
     lines.push(`The head of the fire is running at ${ros.toFixed(0)} m/min with a ${flame.toFixed(0)} m flame${t.crowning ? ', in the crowns' : ''}.`);
     lines.push(`A line has to be ${need.toFixed(0)} m wide to hold it${need > 2 * CELL ? ' -- more than one cell of the map' : '. You have ' + Math.round(this.labour) + ' m of crew left today.'}`);
     if (threat !== null) {
-      lines.push(`${threat.house.name} is ${Math.round(threat.metres)} m downwind${threat.metres / 1000 > 0.15 ? `, about ${minutes(threat.minutes)} away at this rate` : ' and is in the fire now'}.`);
+      // A head with a flame and no rate yet has no arrival time, and dividing by it printed
+      // "about Infinity hours away" for the first minutes after every strike.
+      lines.push(`${threat.house.name} is ${Math.round(threat.metres)} m downwind${!Number.isFinite(threat.minutes) ? ', and the head is not gaining on it yet' : threat.metres / 1000 > 0.15 ? `, about ${minutes(threat.minutes)} away at this rate` : ' and is in the fire now'}.`);
     } else {
       lines.push('Nothing worth saving is downwind of it.');
     }

@@ -19,6 +19,7 @@
  */
 import { CELL, FUEL, makeWorld } from '../src/world.js';
 import { clock } from '../src/weather.js';
+import { Fire } from '../src/fire.js';
 import { Day, LABOUR_START } from '../src/day.js';
 
 let failures = 0;
@@ -105,6 +106,35 @@ console.log('the clock on the map cannot print a minute that does not exist');
     if (!(minutes >= 0 && minutes < 60)) stray.push(`${text} at ${i}`);
   }
   check('a second at a time for ten hours never leaves the hour', stray.length === 0, stray.slice(0, 3).join(' '));
+}
+
+console.log('');
+console.log('no sentence the page can print contains a number that does not exist');
+{
+  // At the moment of ignition the head has a flame and no measured rate, and the distance to
+  // a building divided by that rate is Infinity -- which the threat line printed as "about
+  // Infinity hours away" for the first minutes after every strike. The page steps the day at
+  // every hour, so the sentences are swept for a number that does not exist.
+  const world = makeWorld(11, 60, 40);
+  const grass = world.fuel.indexOf(FUEL.GRASS);
+  const at = (hour) => {
+    const day = new Day(world, { seed: 4, strike: { at: 8, cell: grass } });
+    const fire = new Fire(world, { seed: 3 });
+    // Lit by hand: a `strike` with a cell already in it is a day that has already been
+    // struck, and `step` only calls the lightning branch when it is still waiting.
+    fire.ignite(grass, day.table);
+    while (day.hour < hour - 1e-9) day.step(60, fire);
+    return { day, fire };
+  };
+  const absurd = [];
+  for (let hour = 9.05; hour < 19; hour += 0.05) {
+    const { day, fire } = at(hour);
+    for (const line of day.advisory(fire).lines) {
+      if (/Infinity|NaN|undefined/.test(line)) absurd.push(`${hour.toFixed(2)}: ${line}`);
+    }
+  }
+  check('no sentence the page can print contains a number that does not exist',
+    absurd.length === 0, absurd.slice(0, 2).join(' | '));
 }
 
 console.log('');
