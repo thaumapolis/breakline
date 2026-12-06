@@ -281,9 +281,22 @@ const MAP_STYLE = {
    *  crisp at device resolution, which is why a soft ground and a sharp map are not a
    *  contradiction. */
   ecotone: 1,
-  /** Fuel-class boundaries in field pixels -- one is a third of a cell, since `fieldScale` is
-   *  3. The strike-in this tunes is in `paintLayer`; 0 leaves the ecotone blend alone. */
-  fuelEdge: 1.1,
+  /** Fuel-class boundaries, struck on the true cell line in field pixels. `fieldScale` is 3, so
+   *  this is a fifth of a cell on either side of a boundary.
+   *
+   *  Tried against 0, 0.45, 0.75 and 1.1 at desktop and at the card, with the strength below.
+   *  Zero is what shipped until now, and at 1280 the valley reads as watercolour: the ecotone
+   *  blend spends most of a cell between two classes, so no class edge on the map can be placed,
+   *  which is the one feature this interface works on -- the line a front crosses and the width
+   *  a crew cuts. 0.45 loses the outline off the ridge top. 0.75 sits exactly on the floor the
+   *  browser check holds (half a cell's width clear of ink) and buys nothing over this. 1.1
+   *  claims three quarters of every bordered cell, which that check refuses outright, and it
+   *  draws the heath bands as dark rims of themselves.
+   *
+   *  Struck this way the ink costs nothing to read and pays a little back: the nearest-class-mean
+   *  test in `tools/browser-check.mjs` goes 78 to 81 per cent, and bare rock -- the weakest of
+   *  the four -- from 35 to 50. */
+  fuelEdge: 0.6,
   /** The two terms of the hillshade: `floor + gain * (normal . sun)`.
    *
    *  Shallower than the 0.58/0.95 this shipped with, which cost 0.41x to 1.53x of the fuel's
@@ -680,8 +693,13 @@ export class Painter {
         // near-black forest says nothing and the same hairline on cured gold says everything,
         // and a boundary visible on half the map is not a boundary. Width 0 turns this off.
         if (edgeWidth > 0) {
-          const dX = Math.min(tx, 1 - tx) * f;
-          const dY = Math.min(ty, 1 - ty) * f;
+          // `tx` is a sawtooth: 0 at the centre of cell x0, 1 at the centre of x0 + 1, so the
+          // class boundary sits at 0.5 and the distance to it is |tx - 0.5| cells. Reading it
+          // as min(tx, 1 - tx) -- which is what this did -- measures distance from the cell's
+          // own centre, so the ink landed on the middle of the cells either side of a boundary
+          // and left the boundary itself unpainted.
+          const dX = Math.abs(tx - 0.5) * f;
+          const dY = Math.abs(ty - 0.5) * f;
           let ink = 0;
           if (dX < edgeWidth) {
             const nb = tx < 0.5 ? x0 - 1 : x0 + 1;
@@ -696,7 +714,7 @@ export class Painter {
             }
           }
           if (ink > 0) {
-            const strength = ink * 0.34;
+            const strength = ink * 0.45;
             if (cr * 0.2126 + cg * 0.7152 + cb * 0.0722 > 96) {
               cr *= 1 - strength;
               cg *= 1 - strength * 0.94;

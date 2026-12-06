@@ -645,27 +645,45 @@ for (const viewport of VIEWPORTS) {
 
   // The key's promise, measured on the painted canvas. A reader who has memorised the four
   // swatches and nothing else has to be able to say which fuel a patch of the country is, so
-  // that reader is the test: every cell centre is assigned to the nearest of the four drawn
-  // class means. The shipped palette scores 78 per cent (heath 49); the set it replaced scored
-  // 57 (heath 15), because a hillshade spanning 0.41x to 1.53x of a cell's colour is a wider
-  // band than the gap between any two fuels -- see `MAP_STYLE` in `src/paint.js`. A floor
-  // rather than the number, because this is a claim about a reader and not about four literals.
+  // that reader is the test: samples are assigned to the nearest of the four drawn class means.
+  // The shipped palette scores 78 per cent (heath 49); the set it replaced scored 57 (heath 15),
+  // because a hillshade spanning 0.41x to 1.53x of a cell's colour is a wider band than the gap
+  // between any two fuels -- see `MAP_STYLE` in `src/paint.js`. A floor rather than the number,
+  // because this is a claim about a reader and not about four literals.
+  //
+  // A reader looks at a patch, not at a point, so this samples across the interior of every cell
+  // and stops short of the fuel-class ink. Sampling one pixel per cell centre made the ink and
+  // the fuel the same measurement: a boundary hairline is not evidence about the colour of a
+  // heath band, and the hairline could win the centre of a narrow band outright. That is the
+  // right division of labour -- this check rules on whether the four colours are still four
+  // colours, and the check under this one rules on how much of a cell the ink is allowed to take.
   const separable = await page.evaluate((names) => {
     const canvas = document.getElementById('map');
     const { cols, rows, fuel } = window.breakline.world;
+    const { fieldScale, style } = window.breakline.painter;
     const bits = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
-    // Cell centres in device pixels. The two scales are separate because the grid is square
-    // only when the frame is the valley's own ratio, and reading one row past the buffer hands
-    // back `undefined`, which poisons a class mean with NaN and then *nothing* is nearest
+    // Device pixels per cell. The two scales are separate because the grid is square only when
+    // the frame is the valley's own ratio, and reading one row past the buffer hands back
+    // `undefined`, which poisons a class mean with NaN and then *nothing* is nearest
     // anything -- a check that fails as 0 per cent rather than as a suspicious 57.
     const cw = canvas.width / cols;
     const ch = canvas.height / rows;
+    // How far from a cell's centre a sample may sit and still clear the ink that is struck on
+    // the boundary, as a fraction of a cell: `fuelEdge` is in field px, and the worst case is a
+    // cell with a different class on both sides. Zero collapses every sample onto the centre,
+    // which the ink-area check below refuses rather than this one having to score.
+    const inset = Math.max(0, 0.5 - style.fuelEdge / fieldScale);
+    const offsets = [[0, 0], [inset, 0], [-inset, 0], [0, inset], [0, -inset]];
     const cells = [];
     for (let i = 0; i < cols * rows; i += 1) {
       const x = i % cols;
       const y = (i / cols) | 0;
-      const p = (Math.round((y + 0.5) * ch) * canvas.width + Math.round((x + 0.5) * cw)) * 4;
-      cells.push([bits[p], bits[p + 1], bits[p + 2], fuel[i]]);
+      for (const [ox, oy] of offsets) {
+        const px = Math.min(canvas.width - 1, Math.max(0, Math.round((x + 0.5 + ox) * cw)));
+        const py = Math.min(canvas.height - 1, Math.max(0, Math.round((y + 0.5 + oy) * ch)));
+        const p = (py * canvas.width + px) * 4;
+        cells.push([bits[p], bits[p + 1], bits[p + 2], fuel[i]]);
+      }
     }
     const sums = names.map(() => [0, 0, 0, 0]);
     for (const c of cells) {
@@ -686,12 +704,23 @@ for (const viewport of VIEWPORTS) {
     }
     return {
       acc: Math.round((hits / cells.length) * 100),
+      clear: Math.round(2 * inset * 100),
       per: names.map((n, k) => ({ name: n, pct: Math.round((right[k] / sums[k][3]) * 100) })),
     };
   }, FUEL_NAME);
   check(`${viewport.name}: a reader holding only the key can tell the four fuels apart`,
     separable.acc >= 70 && Math.min(...separable.per.map((p) => p.pct)) >= 30,
     `${separable.acc}% of cells land on their own class mean -- ${separable.per.map((p) => `${p.name} ${p.pct}`).join(', ')}`);
+
+  // The other half of the same promise. The ink is a hairline struck on a boundary, not a fill:
+  // a cell whose middle is inside the band on both axes has no patch of its own colour left to
+  // read, and the fuels that live in one- and two-cell bands -- heath, here -- are exactly the
+  // ones a hairline can erase. Half a cell's width clear in each axis is the least a patch can
+  // be a patch, which at fieldScale 3 admits a `fuelEdge` up to 0.75 field px; the shipped value
+  // is 0.6, chosen below that floor against 0.75, 1.1 and no ink at all -- see `MAP_STYLE`.
+  check(`${viewport.name}: boundary ink leaves the middle of every cell its own colour`,
+    separable.clear >= 50,
+    `${separable.clear} per cent of a cell's width is clear of the ink band on both axes`);
 
   // The readout has to be the model, restated rather than re-invented -- and it has to be
   // the model for a fire that is actually burning, so this lights a patch of the valley
