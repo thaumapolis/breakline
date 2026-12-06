@@ -1,0 +1,325 @@
+/*
+ * Drive the built page in a real browser and assert what a visitor would notice.
+ *
+ * The claims on the screen are the test list: that the valley paints at all from a
+ * file:// URL with no origin; that the three places have names on the map; that dragging
+ * cuts ground and costs crew; that a crew with nothing left refuses rather than cutting a
+ * line it does not have; that lighting a backburn lights it; that the four numbers in the
+ * readout are the ones the model computed rather than the ones the dials were set to; and
+ * -- the promise the whole page rests on, tested here through the shipped single file
+ * rather than in Node against the module -- that a line wide enough to stop the front
+ * stops it, that a line a flame can reach across does not, and that doing nothing is a
+ * decision with a price on it.
+ *
+ * Exact colours are the goldens' business. What is measured here is gross on purpose: cells
+ * that changed, a count that grew, a number that agrees with the array it was measured from.
+ *
+ * UPDATE_GOLDEN=1 records frames instead of comparing them; look at every one before
+ * accepting it. BROWSER=firefox|chromium picks the engine and the engine is named in every
+ * failure, because a frame painted by one engine is not a baseline for the other.
+ */
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+import { pathToFileURL, fileURLToPath } from 'node:url';
+import { comparePng, goldenDir, listGoldens, shouldUpdate, writeBaseline } from './golden.mjs';
+import { CELL, FUEL } from '../src/world.js';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const outDir = path.resolve(root, process.argv[2] ?? '.tmp/shots');
+const pagePath = path.resolve(root, process.env.HTML_OUT ?? 'index.html');
+const pageUrl = pathToFileURL(pagePath).href;
+const engineName = process.env.BROWSER ?? 'chromium';
+mkdirSync(outDir, { recursive: true });
+
+const entry = process.env.PLAYWRIGHT_ENTRY;
+const specifier = entry ? (entry.startsWith('/') ? pathToFileURL(entry).href : entry) : 'playwright';
+const pkg = await import(specifier);
+const engine = pkg[engineName] ?? pkg.default?.[engineName];
+if (engine === undefined) throw new Error(`${specifier} exposes no ${engineName}`);
+
+const failures = [];
+function check(name, ok, detail = '') {
+  console.log(`  ${ok ? 'ok  ' : 'FAIL'} ${name}${detail ? `  ${detail}` : ''}`);
+  if (!ok) failures.push(name);
+}
+
+const browser = await engine.launch({
+  args: engineName === 'chromium'
+    ? ['--no-sandbox', '--disable-dev-shm-usage', '--use-gl=swiftshader']
+    : [],
+});
+
+// The phone rows are an Android phone, not a shrunken window: 2.75 is the device pixel
+// ratio of the class of handset this page has to work on, and a frame painted at dpr 1 is a
+// frame where every "is that pixelated?" judgement would be made against a picture no
+// handset shows. The painter caps the backing store at 3, so this is inside what it does.
+const VIEWPORTS = [
+  { name: 'desktop', width: 1280, height: 800, touch: false, dpr: 1 },
+  { name: 'phone-portrait', width: 390, height: 844, touch: true, dpr: 2.75 },
+  { name: 'phone-landscape', width: 844, height: 390, touch: true, dpr: 2.75 },
+];
+
+// Frames that have to agree with a committed baseline. `reset()` puts the day back to 09:00
+// on the same seeds and `step()` advances it a stated number of simulated seconds, so a
+// frame belongs to a state rather than to however fast the machine happened to be.
+const FRAMES = [
+  { state: 'arrival', seconds: 0 },
+  { state: 'afternoon', seconds: 4.5 * 3600 },
+];
+
+for (const viewport of VIEWPORTS) {
+  const ctx = await browser.newContext({
+    viewport: { width: viewport.width, height: viewport.height },
+    deviceScaleFactor: viewport.dpr,
+    hasTouch: viewport.touch,
+    isMobile: viewport.touch,
+  });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+  page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
+  console.log(`\n== ${viewport.name} ${viewport.width}x${viewport.height} ==`);
+
+  // A fixture that changes the ground reloads rather than resetting. `reset()` rewinds the
+  // weather and the fire, but the ground is the ground: a cell already marked cut stays cut,
+  // and `cutAt` refuses it -- so a fixture that lays fresh fuel over an old line would go on
+  // measuring a line it never cut. Reloading is the only honest zero.
+  const fresh = async () => {
+    await page.goto(pageUrl);
+    await page.waitForFunction(() => window.breakline !== undefined, { timeout: 20000 });
+    await page.evaluate(() => window.breakline.reset());
+  };
+  await fresh();
+
+  const layout = await page.evaluate(() => {
+    const p = window.breakline.painter;
+    const r = p.canvas.getBoundingClientRect();
+    return {
+      css: [Math.round(r.width), Math.round(r.height)],
+      exact: [r.width, r.height],
+      bitmap: [p.canvas.width, p.canvas.height],
+      dpr: p.dpr,
+      overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      title: document.querySelector('h1').textContent.trim(),
+      instruct: document.querySelector('.lede').textContent.includes('Drag on the map'),
+      names: [...document.querySelectorAll('#houses .house')].length,
+      explains: document.querySelector('details') !== null,
+    };
+  });
+  check(`${viewport.name}: the valley paints`, layout.css[0] > 200 && layout.css[1] > 150, `${layout.css.join('x')} css`);
+  // The painter's own contract, against the unrounded layout box: a landscape phone gives a
+  // fractional width, and comparing a rounded CSS width times a fractional dpr against a
+  // rounded bitmap is a test of the rounding rather than of the backing store.
+  check(`${viewport.name}: backing store is at device resolution`,
+    layout.bitmap[0] === Math.round(layout.exact[0] * layout.dpr)
+      && layout.bitmap[1] === Math.round(layout.exact[1] * layout.dpr),
+    `dpr ${layout.dpr}, bitmap ${layout.bitmap.join('x')} for a ${layout.exact[0].toFixed(1)}x${layout.exact[1].toFixed(1)} css box`);
+  check(`${viewport.name}: nothing hangs off the side`, layout.overflow <= 0, `${layout.overflow} px overflow`);
+  check(`${viewport.name}: says what it is and what to do`,
+    layout.title.includes('BREAK') && layout.instruct, layout.title);
+  check(`${viewport.name}: the three places are listed`, layout.names === 3, `${layout.names} rows`);
+
+  // The frames come before the fixtures. The fixtures rewrite the ground -- one of them
+  // replaces the fuel with a monoculture to isolate the width rule -- and a baseline belongs
+  // to the day as the seeds made it, not to whatever the last check left behind.
+  for (const frame of FRAMES) {
+    await page.evaluate((seconds) => {
+      window.breakline.reset();
+      if (seconds > 0) window.breakline.step(seconds);
+    }, frame.seconds);
+    const name = `${viewport.name}-${frame.state}.png`;
+    const shot = path.join(outDir, name);
+    await page.screenshot({ path: shot });
+    const baseline = path.join(goldenDir(root), name);
+    if (shouldUpdate()) {
+      writeBaseline(goldenDir(root), name, readFileSync(shot));
+      console.log(`  recorded ${name}`);
+    } else if (!existsSync(baseline)) {
+      check(`${viewport.name}: ${frame.state} has a baseline`, false, `no ${name} under tests/golden`);
+    } else {
+      const difference = await comparePng(page, shot, baseline, { maxDiffFraction: 0.001 });
+      check(`${viewport.name}: ${frame.state} matches its baseline`, difference === null,
+        difference === null ? '' : `[${engineName}] ${difference}`);
+    }
+  }
+
+  // The gesture is the whole interface, so it is driven through events rather than through
+  // the model: press on the map, drag, let go, and ground that was standing is now a line
+  // that cost something to cut.
+  await fresh();
+  const idle = await page.evaluate(() => ({
+    metres: window.breakline.day.cutMetres,
+    labour: window.breakline.day.labour,
+  }));
+  const box = await page.locator('#map').boundingBox();
+  const from = { x: box.x + box.width * 0.3, y: box.y + box.height * 0.34 };
+  const to = { x: box.x + box.width * 0.52, y: box.y + box.height * 0.52 };
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  for (let k = 1; k <= 8; k += 1) {
+    await page.mouse.move(from.x + ((to.x - from.x) * k) / 8, from.y + ((to.y - from.y) * k) / 8);
+  }
+  await page.mouse.up();
+  const gesture = await page.evaluate(() => {
+    const w = window.breakline.world;
+    let cells = 0;
+    for (let i = 0; i < w.cut.length; i += 1) cells += w.cut[i];
+    return { cells, metres: window.breakline.day.cutMetres, labour: window.breakline.day.labour };
+  });
+  check(`${viewport.name}: dragging on the map cuts ground and spends crew`,
+    gesture.cells >= 8 && gesture.metres === gesture.cells * CELL && gesture.metres > idle.metres
+      && gesture.labour < idle.labour,
+    `${gesture.metres} m of line cut for ${Math.round(idle.labour - gesture.labour)} m of crew`);
+
+  // The crew is a budget, not a mood: cutting spends it, and when it is gone the ground
+  // stays as it was rather than gaining a line for nothing.
+  const budget = await page.evaluate(() => {
+    const b = window.breakline;
+    b.reset();
+    const before = Math.round(b.day.labour);
+    b.day.labour = 20;
+    const x = b.world.homesteads[0].x;
+    const y = b.world.homesteads[0].y;
+    const cut = b.day.cutAt((y + 3) * b.world.cols + x, b.fire);
+    const after = Math.round(b.day.labour);
+    b.day.labour = 0;
+    const refused = b.day.cutAt((y + 4) * b.world.cols + x, b.fire);
+    return { before, after, cut, refused };
+  });
+  check(`${viewport.name}: cutting spends crew and a spent crew is refused`,
+    budget.cut > 0 && budget.after < 20 && budget.refused === 0,
+    `20 m of labour bought ${budget.cut} m of line; with none left it bought ${budget.refused}`);
+
+  // The readout has to be the model, restated rather than re-invented -- and it has to be
+  // the model for a fire that is actually burning, so this lights a patch of the valley
+  // before it reads the board back off the DOM.
+  await fresh();
+  const readout = await page.evaluate(() => {
+    const b = window.breakline;
+    const { cols, rows } = b.world;
+    const middleX = Math.round(cols * 0.28);
+    const middleY = Math.round(rows * 0.5);
+    let lit = 0;
+    for (let y = middleY - 2; y <= middleY + 2; y += 1) {
+      for (let x = middleX - 2; x <= middleX + 2; x += 1) if (b.ignite(x, y)) lit += 1;
+    }
+    b.step(1.5 * 3600);
+    const t = b.fire.tally();
+    const num = (id) => Number(document.getElementById(id).textContent.replace(/,/g, ''));
+    return {
+      lit, alight: t.alight,
+      ros: num('st-ros'), maxRos: b.fire.lastMaxROS * 60,
+      ha: num('st-ha'), modelHa: t.hectares,
+      flame: num('st-flame'), modelFlame: t.flame,
+      need: num('st-need'), modelNeed: 1.5 * t.flame,
+      clock: document.getElementById('pill-clock').textContent.trim(),
+      verdict: document.getElementById('verdict').textContent.trim(),
+    };
+  });
+  check(`${viewport.name}: a lit patch is a burning fire`, readout.lit > 0 && readout.alight > 0,
+    `${readout.lit} cells lit, ${readout.alight} still alight, ${readout.modelHa.toFixed(1)} ha burnt`);
+  check(`${viewport.name}: the numbers on the board are the numbers in the arrays`,
+    Math.abs(readout.ros - readout.maxRos) <= 0.05 * Math.max(1, readout.maxRos)
+      && Math.abs(readout.ha - readout.modelHa) <= 1
+      && Math.abs(readout.flame - readout.modelFlame) <= 0.05 * Math.max(1, readout.modelFlame),
+    `head ${readout.ros} against ${readout.maxRos.toFixed(1)} m/min, ${readout.ha} against ${readout.modelHa.toFixed(1)} ha`);
+  check(`${viewport.name}: the board's width to cut is one and a half flames`,
+    Math.abs(readout.need - readout.modelNeed) <= 1,
+    `${readout.need} m against ${readout.modelNeed.toFixed(1)} m for a ${readout.flame} m flame`);
+  check(`${viewport.name}: the page has something true to say about the hour`,
+    readout.verdict.length > 40 && /\d/.test(readout.verdict), readout.verdict.slice(0, 72));
+
+  // The width rule, end to end through the bundle. The two runs differ in one thing -- how
+  // many cells wide the line is -- so the ground is set to one fuel along the band and labour
+  // is plenty, because what is under test is the gap, not the budget.
+  //
+  // They run to 13:30 rather than a shorter hour on purpose. The flame rule is about how far
+  // a flame can throw heat across a gap, and the morning air on this day gives a metre and a
+  // half of flame, which any line at all defeats; the afternoon gives twelve, which is the
+  // case the page is actually making to the person holding the torch.
+  // Brands are switched off inside the fixture: a front held at a line throws embers, and an
+  // ember a kilometre ahead is not a front, so leaving them on would test the wind's long arm
+  // rather than the width of the gap. They have their own measurement in the model suite.
+  const ruleRun = ({ widthCells }) => page.evaluate(({ widthCells, forest }) => {
+    const b = window.breakline;
+    const { world, day, fire } = b;
+    const { cols, rows } = world;
+    const line = Math.round(cols * 0.45);
+    fire.spotting = false;
+    day.labour = 1e6;
+    for (let y = 0; y < rows; y += 1) {
+      for (let x = 20; x < cols - 20; x += 1) world.fuel[y * cols + x] = forest;
+    }
+    let cut = 0;
+    for (let y = 0; y < rows; y += 1) {
+      for (let x = line; x < line + widthCells; x += 1) cut += day.cutAt(y * cols + x, fire);
+    }
+    for (let y = 40; y < rows - 40; y += 2) fire.ignite(y * cols + 25, day.table);
+    b.step(4.5 * 3600);
+    let beyond = 0;
+    for (let i = 0; i < fire.state.length; i += 1) {
+      if (fire.state[i] !== 0 && i % cols >= line + widthCells) beyond += 1;
+    }
+    return { beyond, cut, spots: fire.spots, ha: fire.tally().hectares };
+  }, { widthCells, forest: FUEL.FOREST });
+  await fresh();
+  const narrow = await ruleRun({ widthCells: 1 });
+  await fresh();
+  const wide = await ruleRun({ widthCells: 2 });
+  check(`${viewport.name}: a flame reaches across one cell of line`,
+    narrow.beyond > 0 && narrow.cut === 150 * CELL,
+    `${narrow.beyond} cells burnt beyond a ${CELL} m line, ${narrow.cut} m cut, no embers`);
+  check(`${viewport.name}: the same line two cells wide holds the front`,
+    wide.beyond === 0 && wide.cut === 300 * CELL,
+    `${wide.beyond} cells beyond a ${2 * CELL} m line, ${wide.cut} m cut, ${wide.ha.toFixed(1)} ha burnt up to it`);
+  // What the day is worth, on the real valley rather than the monoculture above: the same
+  // morning twice, once left alone and once with a line cut across it. Embers are not claimed
+  // here. The mechanism is in the model and `tests/fire.test.mjs` measures it on a front long
+  // enough to lift brands, but across this whole day and its mixed fuels the shipped day
+  // lifted none (measured: 0 brands in ten hours), so this page would be showing off a
+  // mechanism its own afternoon does not produce.
+  await fresh();
+  const left = await page.evaluate(() => {
+    const b = window.breakline;
+    b.step(9 * 3600);
+    return {
+      ha: b.fire.tally().hectares,
+      lost: b.day.houses.filter((h) => h.lost).length,
+      rows: [...document.querySelectorAll('#houses .house .s')].map((s) => s.textContent),
+    };
+  });
+  await fresh();
+  const held = await page.evaluate(() => {
+    const b = window.breakline;
+    const { world, day, fire } = b;
+    const line = Math.round(world.cols * 0.45);
+    day.labour = 1e6; // the budget has its own check; this one is about where the line is
+    for (let y = 0; y < world.rows; y += 1) {
+      for (let x = line; x < line + 2; x += 1) day.cutAt(y * world.cols + x, fire);
+    }
+    b.step(9 * 3600);
+    return { ha: b.fire.tally().hectares, lost: b.day.houses.filter((h) => h.lost).length };
+  });
+  check(`${viewport.name}: a day you do nothing about costs buildings`,
+    left.lost >= 1 && left.rows.filter((r) => r === 'lost').length === left.lost,
+    `${left.lost} of ${left.rows.length} gone, ${left.ha.toFixed(0)} ha burnt, the board reads ${left.rows.join('/')}`);
+  check(`${viewport.name}: the same ground with a line across it burns less`,
+    held.ha < 0.75 * left.ha,
+    `${held.ha.toFixed(0)} ha with a ${2 * CELL} m line against ${left.ha.toFixed(0)} ha without, ${held.lost} buildings lost against ${left.lost}`);
+  check(`${viewport.name}: no console errors`, errors.length === 0, errors.slice(0, 3).join(' | '));
+  await ctx.close();
+}
+
+await browser.close();
+
+const committed = listGoldens(goldenDir(root));
+if (!shouldUpdate() && committed.length < VIEWPORTS.length * FRAMES.length) {
+  check('baselines are committed', false,
+    `${committed.length} of ${VIEWPORTS.length * FRAMES.length} golden frames under ${goldenDir(root)}`);
+}
+
+if (failures.length > 0) {
+  console.log(`\n${failures.length} browser check(s) FAILED`);
+  process.exit(1);
+}
+console.log('\nbrowser checks passed');
