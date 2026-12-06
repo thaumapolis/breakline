@@ -39,8 +39,6 @@ main { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); align-it
 .stage { display: grid; gap: 8px; min-width: 0; }
 .map { position: relative; border: 1px solid var(--hair); border-radius: var(--r); background: #0b0a09; overflow: hidden; }
 canvas#map { display: block; width: 100%; height: auto; aspect-ratio: 22 / 15; touch-action: none; cursor: crosshair; }
-@media (max-width: 999px) { canvas#map { aspect-ratio: 4 / 3; } }
-
 .clockbar { position: absolute; left: 8px; top: 8px; right: 8px; display: flex; gap: 8px; align-items: center;
   justify-content: space-between; pointer-events: none; font-variant-numeric: tabular-nums; }
 .pill { background: rgba(14,12,11,.82); border: 1px solid var(--hair); border-radius: 999px; padding: 5px 11px;
@@ -48,6 +46,20 @@ canvas#map { display: block; width: 100%; height: auto; aspect-ratio: 22 / 15; t
 .pill b { color: var(--ember); font-weight: 600; }
 .pill.warn b { color: var(--flame); }
 .pill.bad b { color: var(--bad); }
+
+/* A phone in either orientation. These sit after the rules they undo -- a media query adds
+ * no specificity of its own, and the same declarations written above the base rules simply
+ * lost, which is how the readout ended up still sitting over the fire front. */
+@media (max-width: 999px) {
+  /* Below the map, inside the same frame: the top of it is where the head of the fire runs,
+   * and the clock was covering the thing it exists to report. */
+  .clockbar { position: static; padding: 7px 8px; }
+  .pill { flex: 1 1 auto; text-align: center; }
+  /* One sentence and the two gestures above the map; the why of it is in the explainer
+   * underneath, and a portrait screen that opens with six lines of prose is a screen where
+   * the valley has not yet had a chance to say anything. */
+  .lede .long { display: none; }
+}
 
 .verdict { border: 1px solid var(--hair); border-left: 3px solid var(--ember); border-radius: 8px; background: var(--panel);
   padding: 10px 13px; font-size: 14.5px; line-height: 1.45; }
@@ -112,7 +124,7 @@ footer a { color: var(--ember); }
   main { grid-template-columns: minmax(0, 1fr) minmax(280px, 320px); }
   header { padding-bottom: 0; }
   h1 { font-size: 22px; }
-  canvas#map { aspect-ratio: auto; height: calc(100vh - 108px); }
+  canvas#map { aspect-ratio: auto; height: calc(100vh - 144px); }
   .panel { padding: 9px; gap: 9px; }
   .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   canvas#strip { height: 56px; }

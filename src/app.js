@@ -31,8 +31,8 @@ const el = (id) => document.getElementById(id);
 
 export function boot() {
   const world = makeWorld(WORLD_SEED, COLS, ROWS);
-  const day = new Day(world, { seed: DAY_SEED });
-  const fire = new Fire(world, { seed: FIRE_SEED });
+  let day = new Day(world, { seed: DAY_SEED });
+  let fire = new Fire(world, { seed: FIRE_SEED });
   const painter = new Painter(el('map'), world);
   const strip = el('strip');
 
@@ -121,6 +121,7 @@ export function boot() {
   function buildHouses() {
     const box = el('houses');
     box.textContent = '';
+    houseRows.clear();
     for (const house of day.houses) {
       const row = document.createElement('div');
       row.className = 'house';
@@ -320,11 +321,40 @@ export function boot() {
     frame(t);
   });
 
-  /** The seam the browser checks and the goldens drive. Steps are driven explicitly in
-   *  fire time, so a screenshot is a state rather than a race against the wall clock. */
+  /**
+   * The seam the browser checks and the goldens drive. Steps are driven explicitly in fire
+   * time, so a screenshot is a state rather than a race against the wall clock.
+   *
+   * `day` and `fire` are read through getters on purpose. They are replaced by `reset()`,
+   * and a handle that kept pointing at the objects the page booted with would leave a check
+   * measuring a day the screen is no longer showing -- which reads as a broken model when it
+   * is only a stale pointer.
+   */
   window.breakline = {
-    world, day, fire, painter,
+    world, painter,
+    get day() { return day; },
+    get fire() { return fire; },
     speed: (s) => { speed = s; },
+    /**
+     * Back to 09:00 on the same ground, from the same seeds.
+     *
+     * The animation clock starts the moment the page boots, so a screenshot taken a beat
+     * later is a beat of simulated time further in. Everything visual here is reproducible
+     * from (world, day, fire) and a number of simulated seconds, and this is the door that
+     * lets a pixel baseline be pinned to those instead of to how fast the machine was.
+     */
+    reset() {
+      day = new Day(world, { seed: DAY_SEED });
+      fire = new Fire(world, { seed: FIRE_SEED });
+      painter.puffs.length = 0;
+      painter.terrainDirty = true;
+      painter.stateDirty = true;
+      speed = 0;
+      painter.render(fire, day, 0);
+      buildHouses();
+      hud();
+      drawStrip();
+    },
     step(seconds) {
       const fastest = Math.max(0.02, fire.lastMaxROS);
       const limit = (0.4 * CELL) / fastest;

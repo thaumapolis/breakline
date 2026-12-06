@@ -41,9 +41,15 @@ const BURNT_COLOUR = [52, 45, 40];
 const GREEN_FLUSH = [146, 168, 98];
 
 const SMOKE_LIMIT = 340;
-/** Burning cells per puff of smoke. Ten is tuned so a storm front of a few hundred
- *  alight cells fills the budget and a smouldering corner still shows a thread. */
-const PUFF_PER_CELLS = 10;
+/** Burning cells per puff of smoke, and the size of one at birth.
+ *
+ *  A puff every ten cells of front, born two cells wide, put a separate dot on the map every
+ *  fifteen metres and read as grain on the lens; more of the same small sprites did not fix
+ *  it, it only made more dots. This is fewer puffs, born wide enough that their neighbours
+ *  overlap, which is what a fire front actually presents at this scale: a wall with a ragged
+ *  top, not a row of chimneys. Fewer and fainter also keeps the budget of sprites untouched. */
+const PUFF_PER_CELLS = 7;
+const PUFF_BIRTH = 4.5;
 /** A puff's life in simulated seconds, and how wide it has spread by the end of it.
  *
  *  Two to three minutes, which at the afternoon wind streams the column one-and-a-half to
@@ -56,7 +62,7 @@ const PUFF_SPREAD = 9;
 /** A puff's own opacity: it fades in over the first sixth of its life and thins away
  *  linearly after that. Kept high on purpose -- a column you cannot see is not the tell
  *  this exists to be, and the sprite already carries the soft edge. */
-const PUFF_PEAK = 0.55;
+const PUFF_PEAK = 0.2;
 
 /** How much steeper the light falls across the ground than the ground really is.
  *  A map of a valley with 30 m of relief across 2 km is a map of a flat plain unless the
@@ -326,13 +332,19 @@ export class Painter {
     const scar = this.scarPixels.data;
     const line = this.linePixels.data;
     let o = 0;
+    let cx = 0;
+    let cy = 0;
     for (let i = 0; i < cols * rows; i += 1, o += 4) {
       if (fire && fire.state[i] === BURNT) {
-        // Ash is not one colour. Ground is pale where the grass went up fast and dark
-        // where the roots cooked, and one flat fill made the burn read as a stamped
-        // polygon. The variation is hashed from the cell, so it is the same ash every
-        // time that cell is drawn and the pixel baselines stay reproducible.
-        const v = 1 + hash2(i + 1)[0] * 0.5;
+        // Ash is not one colour: ground is pale where the grass went up fast and dark where
+        // the roots cooked, and one flat fill made the burn read as a stamped polygon. But
+        // the variation has to be bigger than a cell -- hashed per cell it was plus or minus
+        // a quarter at four pixels, which is the frequency the eye reads as dirt on the lens
+        // rather than as ground. A block of four cells carries the tone, and a fifth of the
+        // amplitude is left per cell so the blocks do not read as blocks. Both are hashed
+        // from coordinates, so the same ash is drawn every time and the baselines hold.
+        const block = hash2((((cx >> 2) * 73856093) ^ ((cy >> 2) * 19349663)) >>> 0)[0];
+        const v = 1 + block * 0.34 + hash2(i + 1)[0] * 0.08;
         scar[o] = clamp255(BURNT_COLOUR[0] * v);
         scar[o + 1] = clamp255(BURNT_COLOUR[1] * v * 0.98);
         scar[o + 2] = clamp255(BURNT_COLOUR[2] * v * 0.94);
@@ -340,6 +352,8 @@ export class Painter {
       } else {
         scar[o + 3] = 0;
       }
+      cx += 1;
+      if (cx === cols) { cx = 0; cy += 1; }
       if (cut[i] === 1) {
         line[o] = CUT_COLOUR[0];
         line[o + 1] = CUT_COLOUR[1];
@@ -474,7 +488,7 @@ export class Painter {
     const ctx = this.ctx;
     for (const p of puffs) {
       const t = p.age / p.life;
-      const size = cell * (2 + PUFF_SPREAD * t);
+      const size = cell * (PUFF_BIRTH + PUFF_SPREAD * t);
       const alpha = PUFF_PEAK * Math.min(1, t * 6) * (1 - t);
       if (alpha < 0.012) continue;
       ctx.globalAlpha = alpha;
