@@ -281,6 +281,9 @@ const MAP_STYLE = {
    *  crisp at device resolution, which is why a soft ground and a sharp map are not a
    *  contradiction. */
   ecotone: 1,
+  /** Fuel-class boundaries in field pixels -- one is a third of a cell, since `fieldScale` is
+   *  3. The strike-in this tunes is in `paintLayer`; 0 leaves the ecotone blend alone. */
+  fuelEdge: 1.1,
   /** The two terms of the hillshade: `floor + gain * (normal . sun)`.
    *
    *  Shallower than the 0.58/0.95 this shipped with, which cost 0.41x to 1.53x of the fuel's
@@ -587,7 +590,10 @@ export class Painter {
 
   paintField() {
     const contour = this.contourInterval();
-    this.paintLayer(this.base, contour, this.style.grain, this.fieldPixels, this.fieldCtx);
+    this.paintLayer(this.base, contour, this.style.grain, this.fieldPixels, this.fieldCtx, true);
+    // The scar keeps the sun, the contours and its own speckle, and deliberately not the fuel
+    // boundaries: what burnt is already legible in the classes above it, and a burnt valley
+    // outlined in polygons is a map of last week.
     this.paintLayer(this.ashBase, contour, ASH_GRAIN, this.ashPixels, this.ashCtx);
     this.terrainDirty = false;
   }
@@ -601,9 +607,11 @@ export class Painter {
    * survive the burn, so both layers are drawn by this law and differ only in which colour
    * array is interpolated and which ink the contours are struck in.
    */
-  paintLayer(source, contour, grainAmplitude, pixels, ctx) {
+  paintLayer(source, contour, grainAmplitude, pixels, ctx, classEdges = false) {
     const { cols, rows } = this.world;
     const f = this.fieldScale;
+    const fuel = this.world.fuel;
+    const edgeWidth = classEdges ? this.style.fuelEdge : 0;
     const data = pixels.data;
     let o = 0;
     for (let fy = 0; fy < rows * f; fy += 1) {
@@ -660,6 +668,45 @@ export class Painter {
           cr *= 1 - ink;
           cg *= 1 - ink * 0.97;
           cb *= 1 - ink * 0.9;
+        }
+
+        // Fuel classes are polygons, not gradients: a cell is grass or it is forest, and the
+        // ecotone blend spends most of a cell blurring where one stops and the other starts.
+        // That blend is a large part of why the ground reads as a photograph rather than a
+        // map, and it blurs the one feature the interface works on -- the edge a front crosses
+        // and the width a crew cuts. So the boundary is struck back in at the true cell line.
+        //
+        // The ink goes against the surface instead of always down: a dark hairline on
+        // near-black forest says nothing and the same hairline on cured gold says everything,
+        // and a boundary visible on half the map is not a boundary. Width 0 turns this off.
+        if (edgeWidth > 0) {
+          const dX = Math.min(tx, 1 - tx) * f;
+          const dY = Math.min(ty, 1 - ty) * f;
+          let ink = 0;
+          if (dX < edgeWidth) {
+            const nb = tx < 0.5 ? x0 - 1 : x0 + 1;
+            if (nb >= 0 && nb < cols && fuel[a] !== fuel[y0 * cols + nb]) {
+              ink = Math.max(ink, 1 - dX / edgeWidth);
+            }
+          }
+          if (dY < edgeWidth) {
+            const nb = ty < 0.5 ? y0 - 1 : y0 + 1;
+            if (nb >= 0 && nb < rows && fuel[a] !== fuel[nb * cols + x0]) {
+              ink = Math.max(ink, 1 - dY / edgeWidth);
+            }
+          }
+          if (ink > 0) {
+            const strength = ink * 0.34;
+            if (cr * 0.2126 + cg * 0.7152 + cb * 0.0722 > 96) {
+              cr *= 1 - strength;
+              cg *= 1 - strength * 0.94;
+              cb *= 1 - strength * 0.86;
+            } else {
+              cr += 140 * strength;
+              cg += 128 * strength;
+              cb += 108 * strength;
+            }
+          }
         }
 
         // Grain, hashed from the pixel offset so it is the same grain every rebuild. The
