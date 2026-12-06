@@ -530,6 +530,28 @@ for (const viewport of VIEWPORTS) {
   check(`${viewport.name}: the same ground with a line across it burns less`,
     held.ha < 0.75 * left.ha,
     `${held.ha.toFixed(0)} ha with a ${2 * CELL} m line against ${left.ha.toFixed(0)} ha without, ${held.lost} buildings lost against ${left.lost}`);
+  // The last card a day shows is the only one nobody can skip: the clock has stopped, so it
+  // is where the price is read. Two ways it used to be wrong, both found by reading it -- the
+  // count of buildings took a plural whatever it counted, and it went on explaining the drag
+  // to a player who has no moves left.
+  await fresh();
+  const over = await page.evaluate(() => {
+    const b = window.breakline;
+    b.step(10.5 * 3600);
+    const saved = b.day.houses.filter((h) => !h.lost).length;
+    return {
+      outcome: b.day.outcome,
+      saved,
+      verdict: document.getElementById('verdict').textContent,
+    };
+  });
+  const sentence = over === null || over.outcome === null
+    ? ''
+    : `${over.saved} of ${over.outcome.of} buildings ${over.saved === 1 ? 'is' : 'are'} standing`;
+  check(`${viewport.name}: the day's last card says the price and the move left`,
+    over.outcome !== null && over.verdict.includes(sentence)
+      && over.verdict.includes('New day') && !/dragging/i.test(over.verdict),
+    over.outcome === null ? 'the day never ended, so there is no last card' : over.verdict.replace(/\s+/g, ' ').slice(0, 118));
   check(`${viewport.name}: no console errors`, errors.length === 0, errors.slice(0, 3).join(' | '));
   await ctx.close();
 }

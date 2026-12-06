@@ -66,6 +66,11 @@ export const EMBER_RADIUS_METRES = 60;
  */
 export const SMOTHERING_FLAME = 0.5;
 
+/** How many of the valley's buildings are still standing, said so that one of them is one. */
+export function standingSentence(saved, of) {
+  return `${saved} of ${of} buildings ${saved === 1 ? 'is' : 'are'} standing`;
+}
+
 /**
  * The hour the day first gets dry enough for moisture to stop slowing the law at all.
  *
@@ -265,9 +270,14 @@ export class Day {
           // running, and the page used to mark it with a time and nothing else. The damp is
           // why it is cheap, and the number is the law's own.
           `Nothing is alight. The air is ${windText} and the dead grass is at ${moisture} per cent${hold > 0 && hold < DAMP_IS_NEWS ? `, which holds a fire to about ${Math.round(hold * 100)} per cent of its afternoon speed` : ''}.`,
-          this.hour < this.strike.at
-            ? `Lightning is expected on the high ground around ${clock(this.strike.at)}. Cut your lines before it.`
-            : 'Cut a line by dragging on the map. Light a backburn by tapping with the torch.',
+          // The day is over is not the hour to explain the drag. Two things are true on that
+          // card: what it cost, which the card under this one says in numbers, and that the
+          // button is still live, which is the only move left.
+          this.outcome !== null
+            ? 'The fire is done for today. Press New day for another forecast over the same valley.'
+            : this.hour < this.strike.at
+              ? `Lightning is expected on the high ground around ${clock(this.strike.at)}. Cut your lines before it.`
+              : 'Cut a line by dragging on the map. Light a backburn by tapping with the torch.',
         ],
       };
     }
@@ -283,7 +293,7 @@ export class Day {
         tone: 'ok',
         lines: [
           `The fire is burning out: ${t.alight} cells are still alight and none of them has a flame to throw.`,
-          `${t.hectares.toFixed(0)} hectares have burnt, and ${this.houses.filter((h) => !h.lost).length} of ${this.houses.length} buildings are standing.`,
+          `${t.hectares.toFixed(0)} hectares have burnt, and ${standingSentence(this.houses.filter((h) => !h.lost).length, this.houses.length)}.`,
         ],
       };
     }

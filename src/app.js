@@ -14,7 +14,7 @@
 
 import { CELL, FUEL, makeWorld } from './world.js';
 import { Fire, moistureFactor } from './fire.js';
-import { Day, LABOUR_START, SMOTHERING_FLAME, TOOLS, cutCostMetres } from './day.js';
+import { Day, LABOUR_START, SMOTHERING_FLAME, TOOLS, cutCostMetres, standingSentence } from './day.js';
 import { MAP_COLOURS, Painter } from './paint.js';
 import { clock, dayMoisture, forecast } from './weather.js';
 
@@ -252,7 +252,9 @@ export function boot() {
     }
     if (day.outcome !== null) {
       const p = document.createElement('p');
-      p.textContent = `The day is over. ${day.outcome.saved} of ${day.outcome.of} buildings are standing, and ${day.outcome.hectares.toFixed(0)} hectares have burnt.`;
+      // The card above has just said the fire is done; this line is only the price, and it
+      // says it in the same words the burning-out card uses.
+      p.textContent = `${standingSentence(day.outcome.saved, day.outcome.of)}, and ${day.outcome.hectares.toFixed(0)} hectares have burnt.`;
       verdict.append(p);
     }
 
