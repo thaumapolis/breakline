@@ -128,6 +128,17 @@ export class Painter {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
     this.world = world;
+    // The ash a burnt cell is drawn in takes its tone from the ground (see paintState),
+    // which needs the valley's own height range. One pass here rather than a min and a max
+    // in a loop that runs every time the ground changes.
+    let low = Infinity;
+    let high = -Infinity;
+    for (const h of world.elev) {
+      if (h < low) low = h;
+      if (h > high) high = h;
+    }
+    this.elevLow = low;
+    this.elevSpan = Math.max(1, high - low);
     // The relief, at three times the grid, interpolated: elevation is continuous ground,
     // and drawing it at cell resolution is what turned the valley into a mosaic.
     this.fieldScale = 3;
@@ -328,23 +339,23 @@ export class Painter {
   }
 
   paintState(fire) {
-    const { cols, rows, cut } = this.world;
+    const { cols, rows, cut, elev } = this.world;
     const scar = this.scarPixels.data;
     const line = this.linePixels.data;
     let o = 0;
-    let cx = 0;
-    let cy = 0;
     for (let i = 0; i < cols * rows; i += 1, o += 4) {
       if (fire && fire.state[i] === BURNT) {
-        // Ash is not one colour: ground is pale where the grass went up fast and dark where
-        // the roots cooked, and one flat fill made the burn read as a stamped polygon. But
-        // the variation has to be bigger than a cell -- hashed per cell it was plus or minus
-        // a quarter at four pixels, which is the frequency the eye reads as dirt on the lens
-        // rather than as ground. A block of four cells carries the tone, and a fifth of the
-        // amplitude is left per cell so the blocks do not read as blocks. Both are hashed
-        // from coordinates, so the same ash is drawn every time and the baselines hold.
-        const block = hash2((((cx >> 2) * 73856093) ^ ((cy >> 2) * 19349663)) >>> 0)[0];
-        const v = 1 + block * 0.34 + hash2(i + 1)[0] * 0.08;
+        // Ash is not one colour, and the tone has to come from the ground rather than from a
+        // noise field. Two attempts at variation both failed on the same thing: a per-cell
+        // hash at plus or minus a quarter is a checkerboard at four pixels, and a hash on a
+        // four-cell block is a coarser checkerboard with soft edges. The elevation the fire
+        // itself is reading is already smooth and already means something -- pale ash where
+        // the ridge dried out and the grass went up fast, dark ash where the duff in the
+        // gully cooked -- so it carries the tone, with a per-cell jitter of six per cent
+        // left so the burn is not a contour map in greyscale. Both terms are deterministic,
+        // so a cell is the same ash in every frame and every baseline.
+        const e = (elev[i] - this.elevLow) / this.elevSpan;
+        const v = 0.78 + e * 0.46 + hash2(i + 1)[0] * 0.06;
         scar[o] = clamp255(BURNT_COLOUR[0] * v);
         scar[o + 1] = clamp255(BURNT_COLOUR[1] * v * 0.98);
         scar[o + 2] = clamp255(BURNT_COLOUR[2] * v * 0.94);
@@ -352,8 +363,6 @@ export class Painter {
       } else {
         scar[o + 3] = 0;
       }
-      cx += 1;
-      if (cx === cols) { cx = 0; cy += 1; }
       if (cut[i] === 1) {
         line[o] = CUT_COLOUR[0];
         line[o + 1] = CUT_COLOUR[1];
