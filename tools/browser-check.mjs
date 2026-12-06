@@ -43,11 +43,39 @@ function check(name, ok, detail = '') {
   if (!ok) failures.push(name);
 }
 
+// Playwright's own answer wins, because it is the answer that matches the engine this
+// repository's baselines were painted with. A registry holding a different build number --
+// which is what any machine with more than one Playwright on it looks like -- makes that
+// call throw, and only then is the binary the wrapper found used, because not being able to
+// look at the page is a worse trade than looking at it in a build whose text metrics are
+// not the committed ones. Taking whichever chromium sorts last out of /nix/store and
+// handing it over unconditionally was tried first, and it silently re-recorded every frame
+// with another build's font fallback: 39% of the arrival baseline moved without the page
+// changing at all.
+let executablePath;
+let engineFrom;
+try {
+  // `executablePath()` is arithmetic, not a lookup: it names the build the engine wants
+  // whether or not it is installed, so existence is the actual question.
+  const pinned = engine.executablePath();
+  if (existsSync(pinned)) {
+    executablePath = pinned;
+    engineFrom = 'the build Playwright pins';
+  } else {
+    throw new Error(`${pinned} is not installed`);
+  }
+} catch {
+  executablePath = process.env.BROWSER_PATH || undefined;
+  engineFrom = executablePath ? 'the wrapper' : 'Playwright itself';
+}
 const browser = await engine.launch({
+  executablePath,
   args: engineName === 'chromium'
     ? ['--no-sandbox', '--disable-dev-shm-usage', '--use-gl=swiftshader']
     : [],
 });
+
+console.log(`engine: ${engineName} from ${engineFrom} at ${executablePath ?? 'its own default'}`);
 
 // The phone rows are an Android phone, not a shrunken window: 2.75 is the device pixel
 // ratio of the class of handset this page has to work on, and a frame painted at dpr 1 is a
@@ -137,7 +165,19 @@ for (const viewport of VIEWPORTS) {
     await page.evaluate((seconds) => {
       window.breakline.reset();
       if (seconds > 0) window.breakline.step(seconds);
+      // Draw the plume from zero rather than from wherever the last fixture left it.
+      // `spawned` is the smoke's only memory -- each puff's size, age and place come out of
+      // hash2 of that counter -- and `reset()` clears the puffs but not the count, so the
+      // plume in a frame depended on everything the session had burnt before it. Measured on
+      // an unchanged build: two runs of the afternoon frame disagreed over 1.75% of the
+      // picture, which is 17 times the tolerance, in the sky above the fire.
+      const p = window.breakline.painter;
+      p.puffs.length = 0;
+      p.spawned = 0;
     }, frame.seconds);
+    // Two frames, not one: the first draws the day the fixture asked for, the second settles
+    // the plume that frame spawns. The day is paused at this point, so nothing else moves.
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
     const name = `${viewport.name}-${frame.state}.png`;
     const shot = path.join(outDir, name);
     await page.screenshot({ path: shot });

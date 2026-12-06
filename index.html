@@ -21,8 +21,15 @@ Edit those and re-run the build; nothing here is hand-written. -->
   --hold: #79a06a;
   --bad: #d8563a;
   --r: 10px;
-  --ui: ui-sans-serif, system-ui, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-  --mono: ui-monospace, "SF Mono", "DejaVu Sans Mono", monospace;
+  /* DejaVu Sans is named first on purpose. The fontconfig this project's checks run under
+     offers exactly one family set, and a family it does not recognise -- "ui-sans-serif",
+     "system-ui" -- is answered with the closest thing it has, which in that set is DejaVu
+     Math TeX Gyre: a maths face, and the one every label and clock on this page was being
+     drawn in. Where DejaVu is installed the page now asks for it by name, which is the same
+     answer with no guessing; where it is not (Android, macOS, Windows) the stack falls
+     through to the platform's own UI face exactly as before. */
+  --ui: "DejaVu Sans", ui-sans-serif, system-ui, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --mono: "DejaVu Sans Mono", ui-monospace, "SF Mono", monospace;
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; background: var(--night); color: var(--ink); font-family: var(--ui); }

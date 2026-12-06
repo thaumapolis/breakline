@@ -61,8 +61,12 @@ if [ -z "${BROWSER_PATH:-}" ]; then
   fi
 fi
 
+# No apostrophe inside a ${VAR:-default}: bash 5.3 treats the quote as opening a new one and
+# the whole file fails to parse ("bad substitution: no closing `}'"). The dev shell's bash
+# accepts it, so this only bites exactly where it is meant to be convenient -- a shell that
+# is not `nix develop`.
 echo "engine:      $ENGINE"
-echo "playwright:  ${PLAYWRIGHT_ENTRY:-resolved from Playwright's own package}"
-echo "browser:     ${BROWSER_PATH:-resolved from Playwright's own download}"
+echo "playwright:  ${PLAYWRIGHT_ENTRY:-resolved by Playwright itself}"
+echo "browser:     ${BROWSER_PATH:-resolved by Playwright itself}"
 
 exec node tools/browser-check.mjs "${1:-.tmp/shots}"
