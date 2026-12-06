@@ -1,10 +1,16 @@
 # Breakline
 
+<!-- Front page image: docs/thumb.jpg -->
+
+[![check](https://github.com/thaumapolis/breakline/actions/workflows/ci.yml/badge.svg)](https://github.com/thaumapolis/breakline/actions/workflows/ci.yml)
+
 A valley, a hot afternoon forecast, and the firebreaks you cut before the wind turns. The fire is computed rather than painted: its rate of spread is measured out of the model against the published Australian band, and the width of line that stops it comes out of flame length rather than out of a designer's constant.
 
 **▶ [Play it now](https://thaumapolis.github.io/breakline/)** — no install, no network, nothing to build.
 
-![13:30: a crown fire crossing the ridge, three spot fires ahead of it, and 19 m of line needed](tests/golden/desktop-afternoon.png)
+![14:18: a crown fire across the ridge behind it, held at the creek, with 19 m of line needed and 520 m of crew untouched](docs/thumb.jpg)
+
+![The same minute on a phone in portrait: the map, then the clock and crew under it, then what the fire is doing](docs/shot-phone.jpg)
 
 **The one claim worth checking:** at 13:30 the board says the line has to be **19 m** wide. Cut a line one cell (15 m) across the valley and the fire walks through it. Cut the same line two cells (30 m) wide and it stops, with 249 ha burnt up to it. That is not two animations; it is one radiant-heat term discounted by the width of the gap.
 
