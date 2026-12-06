@@ -4,25 +4,28 @@
  *   node tools/capture-docs.mjs        # docs/page.jpg, shot-phone.jpg, shot-landscape.jpg,
                                       # docs/answer.jpg, thumb.png
  *
- * The fourth figure is the map alone -- `docs/thumb.png`, the picture this repository
- * nominates for the organisation's front page. It is captured by asking for the canvas
- * element rather than the page, so the card is the map and nothing else, at two device
- * pixels apiece because the card is cut to 1162 px wide and a thumbnail that had to be
- * upscaled is the blur a visitor notices first.
+ * Two figures are the map alone, captured by asking for the canvas element rather than the
+ * page, so they are the map and nothing else: `docs/thumb.png`, the picture this repository
+ * nominates for the organisation's front page, and `docs/plume.jpg`, the README's figure for
+ * the smoke. Both are painted at two device pixels apiece, because the card is cut to 1162 px
+ * wide and a thumbnail that had to be upscaled is the blur a visitor notices first.
  *
- * Three framings of one minute: a desktop, a phone held up, and a phone held on its side,
- * because the sideways one is where a layout like this one fails quietly.
+ * Three framings of one minute -- a desktop, a phone held up, a phone held on its side, because
+ * the sideways one is where a layout like this one fails quietly -- and the README's claim about
+ * the three is that the desktop and the phone are showing one day, not two convenient ones. The
+ * minute comes from `breakline.step`, the same door the golden frames use, so a figure is a fact
+ * about the code rather than about when somebody pressed a button, and re-running this after a
+ * change is what keeps the README from describing a page that no longer exists.
  *
- * Four of them are the same minute -- 13:30, the head fire in the crowns -- because the README's
- * claim about them is that the desktop and the phone are showing one day, not two
- * convenient ones. The minute comes from `breakline.step`, the same door the golden frames
- * use, so a figure is a fact about the code rather than about when somebody pressed a
- * button, and re-running this after a change is what keeps the README from describing a
- * page that no longer exists.
+ * Every figure prints the readout the page is showing at that moment, so a caption's numbers
+ * are quoted from the run that painted the picture rather than remembered by whoever wrote the
+ * prose.
  *
- * JPEG at quality 80 because these are photographs of a map, not diagrams: the same frame
- * as a PNG is four times the bytes for nothing a reader would notice, and a README figure
- * is fetched by everyone who opens the repository.
+ * A figure's bytes follow its extension. JPEG at quality 80 for the `.jpg` figures, because
+ * these are photographs of a map and not diagrams: the same frame as a PNG is four times the
+ * bytes for nothing a reader would notice, and a README figure is fetched by everyone who
+ * opens the repository. PNG for `docs/thumb.png`, because the wall re-encodes that one into
+ * WebP and a lossy round trip before the second encoder costs about 5 KB of the budget.
  */
 import path from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
@@ -49,23 +52,41 @@ const MINUTE = 4.5 * 3600;
 const LIT_AT = 2 * 3600;
 const LIT_CELL = [150, 75];
 
+/** The two figures of that fire, in seconds from 09:00.
+ *
+ *  `CARD_MINUTE` -- 12:30, 23 ha -- is the card, and it is not the most dramatic minute
+ *  available: the front page embeds its cards and caps one at 44,000 B, and what the encoder
+ *  charges for is ash. The same framing priced at 41.0 KB here, 47.1 KB at 13:30 on the strike
+ *  fire, and 53.5 KB with this fire an hour later. Under the cap, and still the fullest picture
+ *  the cap allows: a burnt block, a crown fire running, its column lying down the valley, and
+ *  all three named places on the map.
+ *
+ *  `PLUME_MINUTE` -- 13:00, 57 ha -- is an hour later, because that is when the fire has a
+ *  column worth a figure: it lies along the north flank of the burn, still inside the map, and
+ *  it is over ground that has already burnt. Painted at the card's two device pixels because
+ *  the README shows it close to that width, where 1.6 was a slight upscale. */
+const CARD_MINUTE = 3.5 * 3600;
+const PLUME_MINUTE = 4.0 * 3600;
+
 // `note` is what each figure does with the answer line over the map.
 //
 // The documentary three and the thumbnail are `quiet`: that line is a five-second answer to a
 // gesture nobody made in a figure, so leaving it up would make the picture a fact about how
-// long the run had taken since the day last spoke. The fourth figure is the opposite -- the
-// answer is the subject -- and it is the one gesture the page refuses in front of you, because
-// the refusal is the sentence a newcomer most needs to see.
+// long the run had taken since the day last spoke. `refusal` is the opposite -- the answer is
+// the subject -- and it is the one gesture the page refuses in front of you, because the
+// refusal is the sentence a newcomer most needs to see.
 const FIGURES = [
   { file: 'docs/page.jpg', width: 1600, height: 800, dpr: 1, touch: false, note: 'quiet' },
   { file: 'docs/shot-phone.jpg', width: 390, height: 844, dpr: 2.75, touch: true, note: 'quiet' },
   { file: 'docs/shot-landscape.jpg', width: 844, height: 390, dpr: 2.75, touch: true, note: 'quiet' },
-  { file: 'docs/thumb.png', width: 1520, height: 900, dpr: 2, touch: false, element: '#map', note: 'quiet' },
+  { file: 'docs/thumb.png', width: 1520, height: 900, dpr: 2, touch: false, element: '#map',
+    note: 'quiet', seconds: CARD_MINUTE, lit: true },
   { file: 'docs/answer.jpg', width: 1600, height: 800, dpr: 1, touch: false, note: 'refusal' },
-  // The one figure that is not 13:30, for the reason at `LIT_AT`. The map alone, because what
-  // it shows is a column of smoke and the page around it would only say "a browser window".
-  { file: 'docs/plume.jpg', width: 1280, height: 800, dpr: 1.6, touch: false, note: 'quiet',
-    element: '#map', seconds: 3.5 * 3600, lit: true },
+  // The map alone, because what it shows is a column of smoke and the page around it would
+  // only say "a browser window". Same fire as the card, an hour later, for the reason on
+  // `PLUME_MINUTE`; the two of them are the only figures that are not 13:30.
+  { file: 'docs/plume.jpg', width: 1280, height: 800, dpr: 2, touch: false, note: 'quiet',
+    element: '#map', seconds: PLUME_MINUTE, lit: true },
 ];
 
 const browser = await engine.launch({
@@ -102,13 +123,20 @@ for (const figure of FIGURES) {
   // the whole instruction travels in the argument rather than being read off the scope.
   }, { seconds: figure.seconds ?? MINUTE, note: figure.note,
     lit: figure.lit === true ? { at: LIT_AT, cell: LIT_CELL } : null });
+  const readout = await page.evaluate(() => {
+    const text = (id) => document.getElementById(id).textContent.trim();
+    return ['pill-clock', 'pill-wind', 'pill-labour', 'st-ros', 'st-flame', 'st-need', 'st-ha']
+      .map((id) => text(id).replace(/\s+/g, ' ')).join(' | ');
+  });
   const shot = path.resolve(root, figure.file);
+  const encoding = figure.file.endsWith('.png') ? { type: 'png' } : { type: 'jpeg', quality: 80 };
   if (figure.element === undefined) {
-    await page.screenshot({ path: shot, type: 'jpeg', quality: 80 });
+    await page.screenshot({ path: shot, ...encoding });
   } else {
-    await page.locator(figure.element).screenshot({ path: shot, type: 'png' });
+    await page.locator(figure.element).screenshot({ path: shot, ...encoding });
   }
   console.log(`  wrote ${figure.file} at ${figure.width}x${figure.height} dpr ${figure.dpr}`);
+  console.log(`         ${readout}`);
   await context.close();
 }
 await browser.close();

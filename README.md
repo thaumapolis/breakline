@@ -8,15 +8,15 @@ A valley, a hot afternoon forecast, and the firebreaks you cut before the wind t
 
 **▶ [Play it now](https://thaumapolis.github.io/breakline/)** — no install, no network, nothing to build. That link and [`index.html`](index.html) are the same committed file; opening it from disk behaves identically and asks for nothing at all.
 
-![13:30, twenty-three hectares in: a crown fire off the ridge, the valley still green below it, 19 m of line needed and none of the 520 m of crew spent](docs/thumb.png)
+![12:30 on the shipped day. The bright rim right of centre is a fire lit by the torch ninety minutes earlier -- 23 ha gone, a 10.3 m flame that wants 15 m of line, a head at 23.5 m/min, wind 25 km/h with the grass at 8% -- and the small fire at the left is the day's own lightning strike. None of the crew's 520 m has been spent. The map is 3.3 km across](docs/thumb.png)
 
-![12:30, ninety minutes after a fire was lit by the torch in the middle of the valley: the column lies down the way the air is moving, its dense end stands over the head, and the contours still read through it. The map is 3.3 km across and this smoke is three minutes old](docs/plume.jpg)
+![The same fire half an hour after the frame above, 57 ha in: the column lies the way the air is moving, its dense end stands over the head, and the contours still read through it. The creek along the bottom of the burn is the last thing between it and the two farms, and the hut stands on the far side of that line -- head fire 25.2 m/min, flame 11.0 m, 17 m of line wanted, and still no crew spent](docs/plume.jpg)
 
-![The same minute in the browser: the map on the left, and on the right the tools, the forecast strip the fire is actually given, and its measured rate of spread, flame length and the width of line that follows](docs/page.jpg)
+![13:30 in the browser -- the same minute in all three of the figures that follow: the map on the left, and on the right the tools, the forecast strip the fire is actually given, and its measured rate of spread, flame length and the width of line that follows](docs/page.jpg)
 
-![The same minute on a phone in portrait: held upright, the frame carries its own readout -- the hour, the wind, the crew, the pace of the afternoon and the three verbs, with the hour's verdict under it -- because the right-hand column begins below the bottom of the screen there. Turn the phone and both go back into the rail](docs/shot-phone.jpg)
+![13:30 on a phone in portrait: held upright, the frame carries its own readout -- the hour, the wind, the crew, the pace of the afternoon and the three verbs, with the hour's verdict under it -- because the right-hand column begins below the bottom of the screen there. Turn the phone and both go back into the rail](docs/shot-phone.jpg)
 
-![The same minute on a phone on its side, where the map is sized from the height the screen has and the tools take the rest](docs/shot-landscape.jpg)
+![13:30 on a phone on its side, where the map is sized from the height the screen has and the tools take the rest](docs/shot-landscape.jpg)
 
 **The one claim worth checking:** at 13:30 the board says a line has to be **19 m** wide. Cut one cell (15 m) across a forest front and the fire walks through it -- 2,160 cells alight on the far side of a gap the same model says needs 18.5 m. Cut the same line two cells (30 m) wide and nothing crosses: 0 cells beyond, 29.7 ha burnt up to it. Across the valley itself the difference the line makes by the end of the day is 424 ha left alone against 206 ha held. Those are not three animations; they are one radiant-heat term discounted by the width of the gap, and the first two are printed by `tests/fire.test.mjs` on every commit.
 
@@ -100,7 +100,7 @@ UPDATE_GOLDEN=1 bash tools/check.sh --browser   # record new baselines -- then l
 BROWSER=firefox bash tools/check.sh --browser   # Firefox; frames are named by engine in failures
 ```
 
-The three figures above, and `docs/thumb.png` -- the map alone, which is the picture this repository nominates for the organisation's front page -- are painted by `node tools/capture-docs.mjs` through the same state seam the goldens use -- 13:30 on the shipped seeds, in a desktop frame and in both phone orientations. Run it after anything a reader would see changes, or the README ends up describing a page that no longer exists.
+The figures above are painted by `node tools/capture-docs.mjs` through the same state seam the goldens use: the desktop and the two phone framings at 13:30 on the day the sky lit, and the two map-only figures -- `docs/thumb.png`, the card this repository nominates for the organisation's front page, and `docs/plume.jpg` -- on a fire the torch lit. Each one prints the readout it was painted at, so the captions are quoted from the run rather than remembered by whoever wrote them. The card is 12:30 and not 13:30 because the front page embeds its cards and caps one at 44,000 bytes, and what the encoder charges for is ash: this framing prices at 41.0 KB at 12:30, 47.1 KB at 13:30, and 53.5 KB an hour into the torch fire. Run the tool after anything a reader would see changes, or the README ends up describing a page that no longer exists.
 
 ## Source
 
