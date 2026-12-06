@@ -150,11 +150,14 @@ for (const viewport of VIEWPORTS) {
       // Where the page decided the tool box belongs. The DOM answers rather than the media
       // query, so this measures what the player gets instead of restating the stylesheet.
       box: { slot: document.getElementById('tool-slot').childElementCount,
-             home: document.getElementById('tool-home').childElementCount },
+             home: document.getElementById('tool-home').childElementCount,
+             paceSlot: document.getElementById('pace-slot').childElementCount,
+             paceHome: document.getElementById('pace-home').childElementCount },
       belowFold: (() => {
         const fold = window.innerHeight;
-        const parts = { valley: '.map', 'cut a line': '#tool-cut', 'light a backburn': '#tool-light',
-                        'cool the edge': '#tool-mop', 'line width': '#brush-row' };
+        const parts = { valley: '.map', pace: '#pace-slot', 'next day': '#reset',
+                        'cut a line': '#tool-cut', 'light a backburn': '#tool-light',
+                        'cool the edge': '#tool-mop' };
         const out = {};
         for (const [label, sel] of Object.entries(parts)) {
           const bottom = document.querySelector(sel).getBoundingClientRect().bottom;
@@ -193,10 +196,14 @@ for (const viewport of VIEWPORTS) {
   // the crew that pays for them. The verdict and the legend may need a swipe; the controls may
   // not, because a control nobody reaches is not a control.
   const upright = viewport.name === 'phone-portrait';
+  // `wanted` is the valley's aspect a few lines above; this one is about where a box belongs.
+  const placed = upright ? { in: 1, out: 0 } : { in: 0, out: 1 };
   check(`${viewport.name}: the tool box sits ${upright ? 'under the valley' : 'in the rail'}, and there is one of it`,
-    upright ? layout.box.slot === 1 && layout.box.home === 0
-            : layout.box.slot === 0 && layout.box.home === 1,
+    layout.box.slot === placed.in && layout.box.home === placed.out,
     `slot ${layout.box.slot} rail home ${layout.box.home}`);
+  check(`${viewport.name}: the pace row sits ${upright ? 'with the clock' : 'in the rail'}, and there is one of it`,
+    layout.box.paceSlot === placed.in && layout.box.paceHome === placed.out,
+    `frame slot ${layout.box.paceSlot} rail home ${layout.box.paceHome}`);
   if (upright) {
     check(`${viewport.name}: the valley and every control fit the first screen`,
       Object.keys(layout.belowFold).length === 0,
@@ -424,11 +431,15 @@ for (const viewport of VIEWPORTS) {
       mop: document.getElementById('tool-mop').getAttribute('aria-pressed'),
       cut: document.getElementById('tool-cut').getAttribute('aria-pressed'),
     };
+    const verbTopBefore = Math.round(document.getElementById('tool-cut').getBoundingClientRect().top);
     b.mop(cell.x, cell.y);
     const row = document.querySelector('#notes li');
     const card = document.getElementById('note-card');
     return {
       cell, lit, before, pressed,
+      // Measured across the moment the card speaks: 76 px of layout used to arrive with it.
+      verbTopAfter: Math.round(document.getElementById('tool-cut').getBoundingClientRect().top),
+      verbTopBefore,
       after: { alight: b.fire.tally().alight, labour: b.day.labour },
       tool: b.day.tool,
       note: row === null ? null : row.textContent,
@@ -457,8 +468,12 @@ for (const viewport of VIEWPORTS) {
       && mopped.brushHidden === true && String(mopped.helpers) === 'mop',
     `a ${mopped.before.flame?.toFixed(2)} m flame at (${mopped.cell.x},${mopped.cell.y}): ${mopped.before.alight} cell alight then ${mopped.after.alight}, ${(mopped.before.labour - mopped.after.labour).toFixed(0)} m of crew, ${mopped.steam} puff; "${mopped.cardText}"`);
 
-  // The card is a glance, not a fixture: it gives the map back after a few seconds. Desktop
-  // only, because it is the one shape where the card lies over the valley.
+  check(`${viewport.name}: the answer card does not move the controls`,
+    mopped.verbTopBefore === mopped.verbTopAfter,
+    `the saw button was at ${mopped.verbTopBefore} before the card and ${mopped.verbTopAfter} with it open`);
+
+  // The card is a glance, not a fixture: it gives the map back after a few seconds. It lies over
+  // the valley at every shape now, which is what keeps the tools where they were.
   if (viewport.name === 'desktop') {
     const noteOnScreenMs = await page.evaluate(() => window.breakline.noteOnScreenMs);
     await page.waitForTimeout(noteOnScreenMs + 200);

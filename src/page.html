@@ -54,8 +54,13 @@ main { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); align-it
  * row of gap: with the slot added, the legend sat 8 px further from the map on a wide window and
  * the rail's first heading 12 px further down its card on a phone held upright. The end the box
  * is not on collapses. */
-#tool-slot:empty, #tool-home:empty { display: none; }
+#tool-slot, #pace-slot { --place-in: rail; }
+#tool-slot:empty, #pace-slot:empty, #tool-home:empty, #pace-home:empty { display: none; }
 .map { position: relative; border: 1px solid var(--hair); border-radius: var(--r); background: #0b0a09; overflow: hidden; }
+/* The picture and nothing but the picture, so that "pinned to the bottom of this" means the
+ * bottom of the country rather than the bottom of a frame that also carries the readout and, on
+ * a phone, the controls. The answer card is positioned against this box. */
+.scene { position: relative; }
 canvas#map { display: block; width: 100%; height: auto; aspect-ratio: 22 / 15; touch-action: none; cursor: crosshair; }
 .clockbar { position: absolute; left: 8px; top: 8px; right: 8px; display: flex; gap: 8px; align-items: center;
   justify-content: space-between; pointer-events: none; font-variant-numeric: tabular-nums; }
@@ -101,14 +106,31 @@ canvas#map { display: block; width: 100%; height: auto; aspect-ratio: 22 / 15; t
    * alternative -- the same breakpoint written in a stylesheet and in a `matchMedia` -- is two
    * facts that can disagree, and a phone on its side is exactly where they would: the rail is
    * beside the map there, so the buttons belong in it. */
-  #tool-slot { --place-tools: rail; }
+  #tool-slot, #pace-slot { --place-in: rail; }
   @media (max-width: 999px) and (orientation: portrait) {
-    #tool-slot { --place-tools: stage; }
-    /* The box was standing on the rail's card; here it brings its own, so the three controls
-     * read as one object rather than as buttons loose on the page. */
-    #tool-slot:not(:empty) { background: var(--panel); border: 1px solid var(--hair);
-      border-radius: var(--r); padding: 10px 12px; }
+    #tool-slot, #pace-slot { --place-in: stage; }
+    #tool-slot { padding: 0 8px 8px; }
+    /* Upright only -- sideways the text has room to breathe and the line box is left alone.
+     * Five lines of intro at 1.5 leading cost the same as a control row, and the sentence the
+     * bar gave up was not enough on its own. */
+    .lede { line-height: 1.42; }
+    /* The bar and the pill over the map say the same number. Upright, the bar's 16 px are the
+     * difference between the hour's verdict finishing on the screen and finishing mid-sentence,
+     * and a sentence that tells you the ridge is due to be struck at 10:18 outranks a bar. */
+    #tool-slot .meter { display: none; }
     #tool-slot button { min-height: 46px; }
+    /* The pace row belongs with the clock it governs, and upright the clock lives inside the
+     * map's frame. In the rail it measured 335 px below the fold at 390x844: a player who was
+     * tired of waiting for the crown fire had to scroll the valley off the screen to find 4x,
+     * and the day is 6.7 minutes of wall clock at 1x. The frame is the one place it can go
+     * that costs no new heading and keeps `Next day` with the speed it is read against. */
+    #pace-slot { padding: 0 8px 8px; }
+    /* Five buttons share one line here or the strip costs two and pushes the verbs off the
+     * screen: the rail's 52 px minimum plus 10 px of padding made `Next day` wrap at 360 px,
+     * which put the three verbs 21 px below the fold. Four at 46 plus three gaps of 6 plus
+     * `Next day` measures about 302 in the 322 the frame has left. */
+    #pace-slot .speeds { gap: 5px; }
+    #pace-slot .speeds button { min-width: 46px; padding: 0 7px; }
     /* The per-tool sentence describes the button it sits under, which is a rail thing. Upright
      * there is no room for four lines between the valley and the hour's verdict, and the same
      * words are in the explainer under the fold -- the treatment `.lede .long` and `.key .tail`
@@ -120,10 +142,9 @@ canvas#map { display: block; width: 100%; height: auto; aspect-ratio: 22 / 15; t
      * legend takes the peek at the fold that says there is more to read. The first row of it --
      * "Colour is fuel; the number is the crew a cell costs" -- is what shows. */
     .stage > .map { order: 1; }
-    .stage > #tool-slot { order: 2; }
-    .stage > .verdict { order: 3; }
-    .stage > .key { order: 4; }
-    .stage > #defences { order: 5; }
+    .stage > .verdict { order: 2; }
+    .stage > .key { order: 3; }
+    .stage > #defences { order: 4; }
     /* The three verbs on one line rather than two, because a second line costs the verdict
      * its room: at 360x640 the box ended 44 px below the fold with the width row cut in half,
      * and 8 px above it with them together. The type stays at 13 px -- the row is what gives,
@@ -132,11 +153,9 @@ canvas#map { display: block; width: 100%; height: auto; aspect-ratio: 22 / 15; t
     #tool-slot button { padding: 0 5px; font-size: 13px; }
   }
 
-  /* On a phone the clock, the wind and the crew are a row inside the same frame, so a card
-   * pinned to the bottom of the frame lands on top of them -- measured at 390 px wide, where
-   * it covered the wind pill whole. In the flow of the frame instead: the frame grows by one
-   * line for as long as the note lasts, which is what a note is for. */
-  .notecard { position: static; margin: 0 8px 8px; max-width: none; }
+  /* Nothing to undo here any more. The answer card is pinned to the picture (`.scene`), which is
+   * the one box on the frame whose bottom edge is not holding something you need to read or tap:
+   * the readout row, the pace strip and the tools are all below it. */
 }
 
 .verdict { border: 1px solid var(--hair); border-left: 3px solid var(--ember); border-radius: 8px; background: var(--panel);
@@ -264,17 +283,28 @@ footer a { color: var(--ember); }
   <main>
     <section class="stage">
       <div class="map">
-        <canvas id="map" aria-label="Map of the valley: fuel, slopes, three buildings, and the fire"></canvas>
+        <div class="scene">
+          <canvas id="map" aria-label="Map of the valley: fuel, slopes, three buildings, and the fire"></canvas>
+          <!-- The answer to what you just did, over the country rather than in its flow: in the
+               flow it cost 76 px of layout every time it spoke, which slid the tool buttons 76 px
+               down under a thumb that was on its way to the next one. `pointer-events: none` from
+               its own rule means it cannot swallow the drag it is describing. -->
+          <p class="notecard" id="note-card" role="status" aria-live="polite" hidden></p>
+        </div>
         <div class="clockbar">
           <span class="pill" id="pill-clock">09:00</span>
           <span class="pill" id="pill-wind">calm</span>
           <span class="pill" id="pill-labour">crew 520 m</span>
         </div>
-        <p class="notecard" id="note-card" role="status" aria-live="polite" hidden></p>
+        <!-- The second home of the pace row, on the frame's lower edge under the readout: the
+             speed of the afternoon belongs with the hour it speeds up. -->
+        <div id="pace-slot"></div>
+        <!-- And the tool box's second home, same reasoning: inside the frame it costs no card,
+             no heading and no border of its own, which is the height the hour's verdict needs. -->
+        <div id="tool-slot"></div>
       </div>
       <!-- Where the tool box lives when the window is held upright; `app.js` moves the one node
            between here and its place in the rail, so there is never a second set of buttons. -->
-      <div id="tool-slot"></div>
       <div class="key" id="key" aria-label="How to read the map"></div>
       <div class="verdict" id="verdict" role="status" aria-live="polite">
         <p class="hour">09:00</p>
@@ -315,13 +345,13 @@ footer a { color: var(--ember); }
 
       <div>
         <h2>The day <span class="of" id="day-count"></span></h2>
-        <div class="row speeds" style="margin-top:7px">
+        <div id="pace-home"><div class="row speeds" id="pace-row" style="margin-top:7px">
           <button id="speed-0" aria-pressed="false">&#10073;&#10073;</button>
           <button id="speed-1" aria-pressed="true">1&times;</button>
           <button id="speed-4" aria-pressed="false">4&times;</button>
           <button id="speed-12" aria-pressed="false">12&times;</button>
           <button id="reset" style="margin-left:auto">Next day</button>
-        </div>
+        </div></div>
         <canvas id="strip" aria-label="Forecast for the day: wind speed, wind direction and fuel moisture"></canvas>
         <p style="margin:5px 0 0;font-size:12.5px;color:var(--ink-dimmer)">The strip is the forecast the fire is actually given: wind speed (amber), wind direction (cream, higher means veering), moisture in the dead grass (blue, lower means drier). The dashed blue line is <b id="dry-hour">&mdash;</b>, the hour the grass gets dry enough that damp stops slowing the fire; at <b id="dry-hour-from">&mdash;</b> it holds the same ground to <b id="dry-early">&mdash;</b> per cent of that speed. Lightning is expected on the ridge around <b id="strike-hour">&mdash;</b>.</p>
       </div>

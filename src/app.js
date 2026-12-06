@@ -552,28 +552,35 @@ export function boot() {
   }
 
   /**
-   * Where the tool box is, on this shape of window.
+   * Where the two controls that want to be near the valley are, on this shape of window.
    *
    * In the rail is right beside the valley on a laptop and on a phone held sideways. Held
-   * upright, the rail is a screen below the valley, and two of the game's three verbs -- the
-   * torch and the mop -- are then unreachable while the fire is on the screen. Measured before
-   * this moved anything: `Cool the edge` sat 177 px below the fold at 390x844 and 361 px at
-   * 360x640, behind a legend and a verdict that a first-time player has to scroll past to find
-   * the buttons at all.
+   * upright, the rail is a screen below the valley, and the things a player reaches for dozens
+   * of times a day are then off the screen while the fire is on it. Measured before any of this
+   * moved: `Cool the edge` sat 177 px below the fold at 390x844 and 361 px at 360x640, and the
+   * pace row 335 px below -- so the only way to stop waiting out a 6.7-minute afternoon at 1x
+   * was to scroll the valley away to find the 4x button.
    *
-   * One node moves between two parents on the same width query the stylesheet uses, so there is
-   * still exactly one set of buttons, one `aria-pressed` state per tool, and one `selectTool`
-   * that keeps them in step; turning the phone puts the box back where the rail wants it.
+   * Each node moves between two parents by asking the stylesheet, through `--place-in`, which
+   * end is which -- so the breakpoint is written once, and the media query that knows about
+   * `orientation` is the same fact the DOM obeys. One node per control means one set of buttons,
+   * one `aria-pressed` state, one `selectTool`; turning the phone puts both back in the rail.
    */
-  const placeTools = () => {
-    const inStage = getComputedStyle(el('tool-slot')).getPropertyValue('--place-tools').trim() === 'stage';
-    (inStage ? el('tool-slot') : el('tool-home')).append(el('tool-box'));
+  // The node, the harbour it wants when it is near the valley, and the place it came from. The
+  // two must differ: the first pass tried to append the pace harbour into itself on a wide
+  // window, which is the one thing `append` refuses to do.
+  const MOVE = [['tool-box', 'tool-slot', 'tool-home'], ['pace-row', 'pace-slot', 'pace-home']];
+  const placeControls = () => {
+    for (const [node, slot, home] of MOVE) {
+      const near = getComputedStyle(el(slot)).getPropertyValue('--place-in').trim() === 'stage';
+      (near ? el(slot) : el(home)).append(el(node));
+    }
   };
-  placeTools();
-  // The node is the only copy and each candidate parent holds nothing else, so re-running this
+  placeControls();
+  // Each node is the only copy and each candidate parent holds nothing else, so re-running this
   // with the answer unchanged is a no-op -- which is why a plain resize listener is enough and
   // no edge detection is needed.
-  window.addEventListener('resize', placeTools);
+  window.addEventListener('resize', placeControls);
   el('brush-1').addEventListener('click', () => {
     day.brush = 1;
     press('brush-1', true);

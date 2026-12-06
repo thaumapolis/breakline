@@ -12,7 +12,7 @@ A valley, a hot afternoon forecast, and the firebreaks you cut before the wind t
 
 ![The same minute in the browser: the map on the left, and on the right the tools, the forecast strip the fire is actually given, and its measured rate of spread, flame length and the width of line that follows](docs/page.jpg)
 
-![The same minute on a phone in portrait: the valley with its clock and crew, then the three verbs, then the hour's verdict. Upright the tool box moves out of the right-hand column and under the map, because the column starts below the bottom of the screen there -- the same buttons are in the rail the moment the phone is turned](docs/shot-phone.jpg)
+![The same minute on a phone in portrait: held upright, the frame carries its own readout -- the hour, the wind, the crew, the pace of the afternoon and the three verbs, with the hour's verdict under it -- because the right-hand column begins below the bottom of the screen there. Turn the phone and both go back into the rail](docs/shot-phone.jpg)
 
 ![The same minute on a phone on its side, where the map is sized from the height the screen has and the tools take the rest](docs/shot-landscape.jpg)
 
@@ -40,13 +40,13 @@ Rate of spread comes from a Rothermel-shaped wind and slope factor applied to pe
 | **Drag on the map** | Cut line with the crew. 15 m or 45 m wide, chosen under **Line width**. Ground that is alight is refused — a crew does not fell into a fire. |
 | **Light a backburn** | Switch the gesture to the torch: tap or drag to set fuel alight where you want it. |
 | **Cool the edge** | Switch the gesture to the mop: tap or drag where the front is leaning on ground with nothing left on it — your line, yesterday's scar, bare rock. One cell of edge for 15 m of crew, and only while the flame stands under **1.2 m**. |
-| **`‖` 1× 4× 12×**, `Space` | How fast the afternoon runs. `Space` pauses and resumes. |
+| **`‖` 1× 4× 12×**, `Space` | How fast the afternoon runs -- the day is 6.7 minutes of wall clock at 1× and 33 s at 12×. `Space` pauses and resumes. On a phone held upright the strip sits under the clock, inside the frame: it is the control you reach for while watching, and the rail is a screen away there. |
 | **Next day** | 09:00 tomorrow, on the country today left behind — including any fire. Press it mid-day if the forecast is bad; the front comes with you, it does not go out. |
 | **New season** | Day 1, and the valley as it was made. The button takes this name on day seven, and on the first morning after the last building goes up. |
 
 The day is 09:00 to 19:00. Lightning finds the ridge around 10:18 and where it lands is the hand you are dealt. You have **520 m of crew for the shift** and it is not topped up: a cell of grass line costs 15 m, heath 28.5 m, forest 51 m — which is also what the key under the map says, because it is printed from the same price list `cutAt` charges. Cutting is therefore a question of where, not whether — and in forest the torch is usually cheaper than the saw.
 
-Whatever you do with a tool, the valley answers where you did it: a line sits over the bottom-left of the map for a few seconds — `mopping up: 3 cells of edge cooled`, `cutting: 1 cell was alight, and a crew does not fell into a fire` — because a tool that spends a third of the shift and changes thirty-odd cells out of thirty-three thousand is otherwise indistinguishable from a broken one. The same sentence goes into the log under the map with the hour it was said, newest first, and the helper under the buttons is the one for the tool you are holding (on a phone held upright that helper is one of the things that gives way to keep the controls above the fold; the words are in the explainer at the bottom of the page).
+Whatever you do with a tool, the valley answers where you did it: a line sits over the bottom-left of the map for a few seconds, at every screen size, pinned to the picture rather than to the page so it cannot shove the buttons out from under a thumb that is already moving to the next one — `mopping up: 3 cells of edge cooled`, `cutting: 1 cell was alight, and a crew does not fell into a fire` — because a tool that spends a third of the shift and changes thirty-odd cells out of thirty-three thousand is otherwise indistinguishable from a broken one. The same sentence goes into the log under the map with the hour it was said, newest first, and the helper under the buttons is the one for the tool you are holding (on a phone held upright that helper is one of the things that gives way to keep the controls above the fold; the words are in the explainer at the bottom of the page).
 
 ![One cell of saw dragged through the front at 13:30, and the answer over the map: cutting — 1 cell was alight, and a crew does not fell into a fire](docs/answer.jpg)
 
@@ -65,6 +65,7 @@ Whatever you do with a tool, the valley answers where you did it: a line sits ov
 - **A cooled cell is an ended burn, not a wet one.** The mop does not add water to the model: it brings forward the transition a cell would reach on its own, so the cell stops giving flame, its stock is spent, and the ground left behind is the ground a burn leaves — black to a front and to tomorrow's lightning. That is a deliberate simplification of beating a smouldering edge with a swatter, and it is why the cooled edge holds on day 2 rather than needing doing again.
 - **A flame length is a mean.** Byram's `L` is a mean over the flame's life and depth, drawn here as a height. The raggedness on the front is decoration; the number behind it is not.
 - **The valley is the same for everyone** and the day is deterministic to the step: the same seeds give the same 424 ha. The season carries a country from one day to the next, but it lives in the page and nowhere else — nothing is written to storage, nothing is read from it, and a reload is day 1 of a season nobody has started.
+- **A 640 px-tall phone does not show everything at once.** At 390x844 the first screen holds the valley, the hour, the pace strip, the three verbs and the whole of the hour's sentence; at 360x640 the sentence starts below the fold. The controls are on the first screen at both sizes and the legend, the day and the explainer are below it at every size, which is the ranking this layout chose.
 - **Not a forecasting tool.** Nothing here is initialised from your weather or your country; the fuel loads, the crown threshold and the ember rule are set to the ranges the published accounts give rather than to a site.
 
 ## Running it
