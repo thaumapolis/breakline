@@ -99,6 +99,7 @@ for (const viewport of VIEWPORTS) {
       exact: [r.width, r.height],
       bitmap: [p.canvas.width, p.canvas.height],
       dpr: p.dpr,
+      cells: [window.breakline.world.cols, window.breakline.world.rows],
       overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
       title: document.querySelector('h1').textContent.trim(),
       instruct: document.querySelector('.lede').textContent.includes('Drag on the map'),
@@ -115,6 +116,16 @@ for (const viewport of VIEWPORTS) {
       && layout.bitmap[1] === Math.round(layout.exact[1] * layout.dpr),
     `dpr ${layout.dpr}, bitmap ${layout.bitmap.join('x')} for a ${layout.exact[0].toFixed(1)}x${layout.exact[1].toFixed(1)} css box`);
   check(`${viewport.name}: nothing hangs off the side`, layout.overflow <= 0, `${layout.overflow} px overflow`);
+  // The painter fits the whole valley inside the element, so a canvas box that is wider than
+  // the valley does not overflow -- it letterboxes, one axis is always flush, and every other
+  // check here stays green while two black bars appear beside the map. That is how a phone
+  // held on its side shipped: a 528x246 box, `ox` 54 css px, `oy` 0. The frame has to be the
+  // shape of the subject, so this compares the box's own aspect with the valley's.
+  const aspect = layout.exact[0] / layout.exact[1];
+  const wanted = layout.cells[0] / layout.cells[1];
+  check(`${viewport.name}: the map frame is the shape of the valley`,
+    Math.abs(aspect / wanted - 1) < 0.02,
+    `frame ${aspect.toFixed(2)} against valley ${wanted.toFixed(2)}, ${(100 * (aspect / wanted - 1)).toFixed(0)}% off`);
   check(`${viewport.name}: says what it is and what to do`,
     layout.title.includes('BREAK') && layout.instruct, layout.title);
   check(`${viewport.name}: the three places are listed`, layout.names === 3, `${layout.names} rows`);
