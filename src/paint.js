@@ -37,10 +37,19 @@ const ASH_TONE = (() => {
  *  ground the grey of ash. */
 const FUEL_COLOUR = [
   [126, 118, 106], // barren: pale rock and scree
-  [188, 162, 88], // grass: cured gold
-  [114, 120, 84], // heath: grey-green
-  [42, 68, 47], // forest: dark, and dense enough to look it
+  [196, 172, 100], // grass: cured gold
+  [124, 130, 92], // heath: grey-green
+  [58, 84, 62], // forest: dark, and dense enough to look it
 ];
+
+// The three vegetated tints were lifted together on 2026-12-06. Forest is 47 per cent of
+// the valley by cell count -- measured out of `makeWorld`, not guessed -- and at the old
+// [42 68 47] a 12:30 frame of the whole map measured mean luminance 71.0 with its darkest
+// quarter below 45: half the country was near-black whatever the sun was doing, and at the
+// front page's card size the map read as a dark field with a small bright mark in it. The
+// same frame with these four measures mean 80.8, median 72 where it was 58 and p25 at 55,
+// with the bright end untouched (p95 145 to 159). The fire is now bright because it is a
+// fire, not because everything around it is night.
 
 // Water reads as a dark ribbon at this scale, not as a blue line: a bright blue one over
 // gold grass is the loudest thing on the map and it is one cell wide.
@@ -57,7 +66,14 @@ const CUT_COLOUR = [154, 126, 92];
 // (100 101 98) against (59 81 62) for the fuel underneath, which is the same luminance --
 // 72 against 72 -- so a burnt forest was no brighter than the forest it replaced and the
 // aftermath stopped reading as aftermath. This key puts it about 40 per cent above.
-const BURNT_COLOUR = [126, 116, 104];
+//
+// It was lifted again the same day the fuel tints were lifted, which is the same failure
+// arriving from the other end: the browser layer holds ash to at least 1.25x the mean luma
+// of the very cells it burnt, and with the standing country at 83 the ash measured 97 -- a
+// ratio of 1.17, which is the aftermath quietly stopping read as aftermath again. Here it
+// measures 108 against the same 83, or 1.30. Ash follows the ground up or the cost of a
+// lighter map is paid in legibility.
+const BURNT_COLOUR = [140, 130, 116];
 // How much of the consumed fuel stays visible in the ash. See `buildBase`.
 const ASH_FUEL_MEMORY = 0.2;
 // A green flush where the creek keeps the grass alive into February.
@@ -198,13 +214,58 @@ const INDEX_INK = 0.4;
 /** Per-pixel brightness variation, as a fraction. Dry grass is not one colour at 5 m, and
  *  an interpolated field without any grain looks like a photograph out of focus rather
  *  than a map of a hillside. */
-const GRAIN = 0.055;
+const GRAIN = 0.095;
 // Ash is a surface with something standing in it, not a colour laid over the ground: the
 // speckle is the charred litter and the black stems left after a crown fire, and it is the
 // reason the burnt country reads as ground at all. Measured on the 19:00 desktop frame -- at
 // the fuel layer's own grain the burnt half of the valley has the statistics of weather
 // (smooth, desaturated, low contrast, bright) and looks like cloud lying on the hills.
 const ASH_GRAIN = 0.15;
+
+/**
+ * The look of the ground, gathered into one object.
+ *
+ * Every field here was a literal buried in the code below, which meant that choosing a
+ * look meant editing the source once per candidate and rebuilding between each. They are
+ * fields now so that a sweep can paint several valleys in one browser session and the
+ * judgement can be made on the pictures side by side -- the method `knowledge/method.md`
+ * asks for when a quantity has area. The shipped page never writes to this; it is the
+ * painter's defaults and the seam the sweep uses.
+ */
+const MAP_STYLE = {
+  /** Cells across which a fuel boundary is painted as a blend rather than a line.
+   *
+   *  A class changes at a cell edge because the grid is 15 m and the spread law needs one
+   *  load per cell; vegetation does not change on a 15 m line. Painting the model's
+   *  boundary exactly where the model puts it claims a precision the model does not have,
+   *  and it is what made the valley read as a quilt of hard-edged patches. The blend is
+   *  colour only: the load, the labour price and the heat exchange all still change on the
+   *  cell, and the key under the map still prices the class a cell belongs to.
+   *
+   *  One cell of radius -- a step painted across three cells, 45 m -- was picked against
+   *  zero and two, at the full map and at the card. At zero the class edge is a staircase
+   *  of hard 15 m steps and the valley reads as a quilt; at two it reads as a photograph
+   *  out of focus. Contours, fire, smoke and labels are drawn above the blend and stay
+   *  crisp at device resolution, which is why a soft ground and a sharp map are not a
+   *  contradiction. */
+  ecotone: 1,
+  /** The two terms of the hillshade: `floor + gain * (normal . sun)`.
+   *
+   *  Deeper than the 0.62/0.82 this shipped with, to go with the lighter tints: a lighter
+   *  ground with the old shading lost the ridge and the spur, which is the one thing this
+   *  map has to say about itself. The floor is still high enough that a south face is a
+   *  hillside rather than a hole. */
+  shadeFloor: 0.58,
+  shadeGain: 0.95,
+  /** Scales the height and dryness tint, which is the map's large-scale warm-to-cool ramp. */
+  altTint: 1,
+  /** Standing-fuel grain, as a fraction. A blend takes the crispness out of the surface
+   *  along with the hard class edge, and this is what puts the surface back. */
+  grain: GRAIN,
+  contourInk: CONTOUR_INK,
+  indexInk: INDEX_INK,
+  fuelColour: FUEL_COLOUR,
+};
 
 /** One radial flame sprite per decade of size, so a frame of 400 flames is 400
  *  `drawImage` calls of three cached bitmaps rather than 400 gradients. */
@@ -240,6 +301,48 @@ function smokeSprite(radius) {
   g.fillStyle = grad;
   g.fillRect(0, 0, radius * 2, radius * 2);
   return c;
+}
+
+/**
+ * Blend a per-cell colour field with its own neighbourhood, over `radius` cells.
+ *
+ * Two passes of a box kernel, edges clamped rather than wrapped so nothing from the far
+ * side of the valley arrives at the near one. Deterministic, and it runs when the ground
+ * is built -- once per cut, not once per frame.
+ */
+function blendCells(colour, cols, rows, radius) {
+  const r = Math.round(radius);
+  if (r < 1) return colour;
+  const n = cols * rows;
+  const across = new Float32Array(n * 3);
+  const out = new Float32Array(n * 3);
+  for (let y = 0; y < rows; y += 1) {
+    for (let x = 0; x < cols; x += 1) {
+      let sum = [0, 0, 0];
+      for (let dx = -r; dx <= r; dx += 1) {
+        const i = (y * cols + Math.min(cols - 1, Math.max(0, x + dx))) * 3;
+        sum[0] += colour[i]; sum[1] += colour[i + 1]; sum[2] += colour[i + 2];
+      }
+      const o = (y * cols + x) * 3;
+      across[o] = sum[0] / (2 * r + 1);
+      across[o + 1] = sum[1] / (2 * r + 1);
+      across[o + 2] = sum[2] / (2 * r + 1);
+    }
+  }
+  for (let y = 0; y < rows; y += 1) {
+    for (let x = 0; x < cols; x += 1) {
+      let sum = [0, 0, 0];
+      for (let dy = -r; dy <= r; dy += 1) {
+        const i = ((Math.min(rows - 1, Math.max(0, y + dy)) * cols + x)) * 3;
+        sum[0] += across[i]; sum[1] += across[i + 1]; sum[2] += across[i + 2];
+      }
+      const o = (y * cols + x) * 3;
+      out[o] = sum[0] / (2 * r + 1);
+      out[o + 1] = sum[1] / (2 * r + 1);
+      out[o + 2] = sum[2] / (2 * r + 1);
+    }
+  }
+  return out;
 }
 
 export class Painter {
@@ -301,6 +404,7 @@ export class Painter {
     this.linePixels = this.lineCtx.createImageData(world.cols, world.rows);
     this.base = null;
     this.gradient = null;
+    this.style = MAP_STYLE;
     // The page's own face, read once from CSS rather than restated here, so map labels
     // and panel text cannot drift onto different fonts.
     this.uiFont = getComputedStyle(document.body).fontFamily;
@@ -356,7 +460,7 @@ export class Painter {
         // Half a cell either side: a creek in a 15 m lattice is one cell of water, and a
         // wider band turned the valley floor into a canal.
         const near = Math.abs(y - this.world.creek[x]) < 0.5;
-        let base = near ? WATER : FUEL_COLOUR[fuel[i]];
+        let base = near ? WATER : this.style.fuelColour[fuel[i]];
         if (!near && wet[i] > 0.25 && fuel[i] !== FUEL.BARREN) {
           const t = Math.min(1, (wet[i] - 0.25) / 0.6);
           base = [
@@ -365,13 +469,9 @@ export class Painter {
             base[2] + (GREEN_FLUSH[2] - base[2]) * t,
           ];
         }
-        // Height cools the valley floor's gold and warms the ridges, which is what the
-        // country does and what makes the ridge lines legible without contour lines.
-        const alt = Math.max(-0.35, Math.min(0.35, (elev[i] - 260) / 700));
-        const dry = (this.world.site[i] - 16) / 26;
-        colour[i * 3] = base[0] * (1 + alt * 0.24 + dry * 0.12);
-        colour[i * 3 + 1] = base[1] * (1 + alt * 0.07);
-        colour[i * 3 + 2] = base[2] * (1 - alt * 0.18);
+        colour[i * 3] = base[0];
+        colour[i * 3 + 1] = base[1];
+        colour[i * 3 + 2] = base[2];
         const l = elev[x > 0 ? i - 1 : i];
         const r = elev[x < cols - 1 ? i + 1 : i];
         const u = elev[y > 0 ? i - cols : i];
@@ -380,7 +480,20 @@ export class Painter {
         gradient[i * 2 + 1] = (u - d) / (2 * CELL) * RELIEF_EXAGGERATION;
       }
     }
-    this.base = colour;
+    // The ecotone blend goes across the fuel colours before the height tint is applied, so
+    // a blended cell keeps its own light: the valley floor stays gold into the heath rather
+    // than taking the heath's shading with it.
+    const tinted = blendCells(colour, cols, rows, this.style.ecotone);
+    for (let i = 0; i < n; i += 1) {
+      // Height cools the valley floor's gold and warms the ridges, which is what the
+      // country does and what makes the ridge lines legible without contour lines.
+      const alt = Math.max(-0.35, Math.min(0.35, (elev[i] - 260) / 700)) * this.style.altTint;
+      const dry = ((this.world.site[i] - 16) / 26) * this.style.altTint;
+      tinted[i * 3] *= 1 + alt * 0.24 + dry * 0.12;
+      tinted[i * 3 + 1] *= 1 + alt * 0.07;
+      tinted[i * 3 + 2] *= 1 - alt * 0.18;
+    }
+    this.base = tinted;
     this.gradient = gradient;
     // What each cell becomes when its fuel is gone. The tone is the ash the cell's fuel
     // leaves (see ASH_TONE) plus the small elevation term that keeps a burnt bank from
@@ -409,7 +522,9 @@ export class Painter {
           + remnant[c] * charred;
       }
     }
-    this.ashBase = ash;
+    // Ash blends with the same radius as the standing country: the edge of a burn follows
+    // the ecotone the fire actually ran through, not a harder line than the vegetation had.
+    this.ashBase = blendCells(ash, cols, rows, this.style.ecotone);
   }
 
   /**
@@ -429,7 +544,7 @@ export class Painter {
 
   paintField() {
     const contour = this.contourInterval();
-    this.paintLayer(this.base, contour, GRAIN, this.fieldPixels, this.fieldCtx);
+    this.paintLayer(this.base, contour, this.style.grain, this.fieldPixels, this.fieldCtx);
     this.paintLayer(this.ashBase, contour, ASH_GRAIN, this.ashPixels, this.ashCtx);
     this.terrainDirty = false;
   }
@@ -476,7 +591,7 @@ export class Painter {
         // The floor is high enough that a south face is still a hillside rather than a hole:
         // the valley's own relief is only 340 m, and a shade range tuned for mountains turns
         // it into silhouette.
-        const shade = 0.62 + 0.82 * lightness;
+        const shade = this.style.shadeFloor + this.style.shadeGain * lightness;
         const cool = (1 - lightness) * 16;
         let cr = source[a * 3] * wa + source[b * 3] * wb + source[c * 3] * wc + source[d * 3] * wd;
         let cg = source[a * 3 + 1] * wa + source[b * 3 + 1] * wb + source[c * 3 + 1] * wc + source[d * 3 + 1] * wd;
@@ -497,7 +612,8 @@ export class Painter {
         const index = floorLevel % CONTOUR_EVERY === 0 || floorLevel % CONTOUR_EVERY === CONTOUR_EVERY - 1;
         const width = rate * (index ? 1.9 : 1);
         if (distance < width) {
-          const ink = (1 - distance / width) * (index ? INDEX_INK : CONTOUR_INK);
+          const ink = (1 - distance / width)
+            * (index ? this.style.indexInk : this.style.contourInk);
           cr *= 1 - ink;
           cg *= 1 - ink * 0.97;
           cb *= 1 - ink * 0.9;

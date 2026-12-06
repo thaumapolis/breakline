@@ -55,11 +55,18 @@ const LIT_CELL = [150, 75];
 /** The two figures of that fire, in seconds from 09:00.
  *
  *  `CARD_MINUTE` -- 12:30, 23 ha -- is the card, and it is not the most dramatic minute
- *  available: the front page embeds its cards and caps one at 44,000 B, and what the encoder
- *  charges for is ash. The same framing priced at 41.0 KB here, 47.1 KB at 13:30 on the strike
- *  fire, and 53.5 KB with this fire an hour later. Under the cap, and still the fullest picture
- *  the cap allows: a burnt block, a crown fire running, its column lying down the valley, and
- *  all three named places on the map.
+ *  available. The front page embeds its cards and caps one at 44,000 B, and the cap is what
+ *  picks the minute. Priced with the wall's own cutter (1162x581 WebP, q80, method 6) on the
+ *  daylight key this page now ships: 12:30 is 42,414 B, the same framing at 13:00 is 53,526 B.
+ *  Under the cap by 1.6 KB and the fullest picture that allows -- a burnt block, a crown fire
+ *  running, its column lying down the valley, all three named places on the map.
+ *
+ *  A tighter card was tried on 2026-12-06 and measured out. Cropping the map to the wall's 2:1
+ *  panel -- full width, 73 per cent of the height, so the country is drawn 1.37x larger -- reads
+ *  better at the 581 CSS px a reader gets, but it is the *ground* that costs at that zoom, before
+ *  a hectare burns: 42,300 B with the torch only just lit at 11:00, 49,238 B at 12:30, 64,744 B
+ *  at 13:00. The cap would afford a card with nothing burning in it, so the whole valley stays
+ *  and the letterbox stays with it.
  *
  *  `PLUME_MINUTE` -- 13:00, 57 ha -- is an hour later, because that is when the fire has a
  *  column worth a figure: it lies along the north flank of the burn, still inside the map, and
