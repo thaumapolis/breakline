@@ -16,13 +16,24 @@
  * of the line they cut, not a blur where a cell used to be.
  */
 
-import { CELL, FUEL, SUN, normalOf } from './world.js';
+import { CELL, FUEL, FUEL_CONSUMED, FUEL_LOAD, SUN, normalOf } from './world.js';
 import { BURNING, BURNT } from './fire.js';
+
+/** How black the ash left behind is, per fuel: the load, times the fraction a front
+ *  actually burns off. Grass gives up 95 per cent of a light load and leaves a pale ash;
+ *  forest burns down 3.9 kg/m2 and leaves the ground blackened with the charcoal that
+ *  survived. Both tables belong to the spread law, so the scar is drawn from what the fire
+ *  ate rather than from a paint choice. */
+const ASH_TONE = (() => {
+  const eaten = FUEL_LOAD.map((load, fuel) => load * FUEL_CONSUMED[fuel]);
+  const max = Math.max(...eaten);
+  return eaten.map((kg) => 1 - kg / max);
+})();
 
 /** Per-fuel colour, and the tints that make the same fuel read differently on a cold
  *  south face and a hot north one. These are the colours of the country in February, not
  *  of a palette: cured grass gold, heath grey-green, dry forest dark, rock pale, and burnt
- *  ground the near-black of ash. */
+ *  ground the grey of ash. */
 const FUEL_COLOUR = [
   [126, 118, 106], // barren: pale rock and scree
   [188, 162, 88], // grass: cured gold
@@ -34,9 +45,12 @@ const FUEL_COLOUR = [
 // gold grass is the loudest thing on the map and it is one cell wide.
 const WATER = [30, 50, 62];
 const CUT_COLOUR = [154, 126, 92];
-// Ash, not charcoal. Ground that has burnt is pale grey with a dark crust in places, and
-// painting it near-black turns the map into a silhouette of where the fire has been.
-const BURNT_COLOUR = [52, 45, 40];
+// Ash, not charcoal. Ground that has burnt is a pale grey-brown, and painting it near-black
+// turned the aftermath into a silhouette: at the old [52 45 40] the whole burnt bank sat
+// within 20 of 255 of the page's own background, so the country the fire had spared -- the
+// thing a player is looking at when they read what the day cost -- was the least legible
+// part of the map.
+const BURNT_COLOUR = [88, 80, 72];
 // A green flush where the creek keeps the grass alive into February.
 const GREEN_FLUSH = [146, 168, 98];
 
@@ -355,27 +369,38 @@ export class Painter {
   }
 
   paintState(fire) {
-    const { cols, rows, cut, elev } = this.world;
+    const { cols, rows, cut, elev, fuel } = this.world;
     const scar = this.scarPixels.data;
     const line = this.linePixels.data;
     let o = 0;
     for (let i = 0; i < cols * rows; i += 1, o += 4) {
       if (fire && fire.state[i] === BURNT) {
-        // Ash is not one colour, and the tone has to come from the ground rather than from a
-        // noise field. Two attempts at variation both failed on the same thing: a per-cell
-        // hash at plus or minus a quarter is a checkerboard at four pixels, and a hash on a
-        // four-cell block is a coarser checkerboard with soft edges. The elevation the fire
-        // itself is reading is already smooth and already means something -- pale ash where
-        // the ridge dried out and the grass went up fast, dark ash where the duff in the
-        // gully cooked -- so it carries the tone, with a per-cell jitter of six per cent
-        // left so the burn is not a contour map in greyscale. Both terms are deterministic,
-        // so a cell is the same ash in every frame and every baseline.
+        // Ash is not one colour, and the tone comes from what the fire ate (ASH_TONE), with
+        // a per-cell jitter of six per cent so the burn is not a contour map in greyscale.
+        // Both terms are deterministic, so a cell is the same ash in every baseline.
+        //
+        // Elevation carried this tone until it was measured rather than reasoned about. It
+        // did two things at once and one of them was wrong: fuel bands are themselves keyed
+        // to height (grass below 175 m, forest above 265 m), so an elevation ramp redraws
+        // the fuel boundaries *inside* the scar, and on a phone -- where the whole burnt
+        // area is 23 ha and 24 cells across -- that read as ground the fire had missed. Four
+        // tone laws were compared on the 13:30 phone frame and the 17:00 desktop frame; this
+        // is the one that reads as a single burnt area at both.
+        //
+        // The small elevation term is legibility, not physics: with none of it the burnt
+        // bank flattens into a haze on the desktop. The two terms are anti-correlated on
+        // this map, because the grass that leaves pale ash is by construction in the low
+        // country -- so the reader sees the sum, and the sum is what was looked at.
+        //
+        // The scar is nearly opaque (244 of 255) because the field under it still shows the
+        // fuel that was consumed, and a translucent ash draws that fuel back as a ghost: the
+        // two candidates below 214 were exactly the two where it was unclear what had burnt.
         const e = (elev[i] - this.elevLow) / this.elevSpan;
-        const v = 0.78 + e * 0.46 + hash2(i + 1)[0] * 0.06;
+        const v = 0.62 + ASH_TONE[fuel[i]] * 0.75 + e * 0.35 + hash2(i + 1)[0] * 0.06;
         scar[o] = clamp255(BURNT_COLOUR[0] * v);
         scar[o + 1] = clamp255(BURNT_COLOUR[1] * v * 0.98);
         scar[o + 2] = clamp255(BURNT_COLOUR[2] * v * 0.94);
-        scar[o + 3] = 236;
+        scar[o + 3] = 244;
       } else {
         scar[o + 3] = 0;
       }
