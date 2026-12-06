@@ -12,10 +12,10 @@
  * the fire is told how fast it was going as it goes.
  */
 
-import { CELL, makeWorld } from './world.js';
+import { CELL, FUEL, makeWorld } from './world.js';
 import { Fire } from './fire.js';
-import { Day, LABOUR_START, SMOTHERING_FLAME, TOOLS } from './day.js';
-import { Painter } from './paint.js';
+import { Day, LABOUR_START, SMOTHERING_FLAME, TOOLS, cutCostMetres } from './day.js';
+import { MAP_COLOURS, Painter } from './paint.js';
 import { clock, forecast } from './weather.js';
 
 const WORLD_SEED = 20261205;
@@ -134,6 +134,62 @@ export function boot() {
       box.append(row);
       houseRows.set(house, { row, status });
     }
+  }
+
+  /**
+   * The key under the map: which colour is which fuel, and what clearing one of it costs.
+   *
+   * Both halves come out of the model -- the swatch from the array the painter paints with,
+   * the price from the function `cutAt` charges -- because what a visitor is checking is
+   * whether the map and the crew bar agree about the same cell. A key with the numbers
+   * typed into the markup can only ever assert that they do.
+   */
+  function buildKey() {
+    const box = el('key');
+    box.textContent = '';
+    const chip = (colour, name, cost = null, note = null, id = null) => {
+      const span = document.createElement('span');
+      // `data-fuel` is here for the check that reads the printed price back against the
+      // metres `cutAt` actually charges; it names what the swatch is a swatch of.
+      if (id !== null) span.dataset.fuel = id;
+      const swatch = document.createElement('i');
+      swatch.style.background = colour;
+      span.append(swatch, document.createTextNode(name));
+      if (cost !== null) {
+        const value = document.createElement('b');
+        value.textContent = cost;
+        span.append(document.createTextNode(' '), value);
+      }
+      if (note !== null) {
+        // Plain, not bold: the price is the number you plan with, and a note in the same
+        // weight as a price is six more numbers to compare.
+        const aside = document.createElement('em');
+        aside.textContent = note;
+        span.append(document.createTextNode(' '), aside);
+      }
+      box.append(span);
+    };
+    const lead = document.createElement('span');
+    lead.className = 'lead';
+    lead.textContent = 'Colour is fuel; the number is the crew a cell costs.';
+    box.append(lead);
+    // The charge as it is actually levied, which for heath is 28.5 m and not the 29 a
+    // `Math.round` would print: a key that overstates a price by half a metre of crew is
+    // still a lie, and 28 would be the other kind.
+    const price = (fuel) => {
+      const tenths = Math.round(cutCostMetres(fuel) * 10) / 10;
+      return `${tenths % 1 === 0 ? tenths : tenths.toFixed(1)} m`;
+    };
+    chip(MAP_COLOURS.grass, 'grass', price(FUEL.GRASS), null, 'grass');
+    chip(MAP_COLOURS.heath, 'heath', price(FUEL.HEATH), null, 'heath');
+    chip(MAP_COLOURS.forest, 'forest', price(FUEL.FOREST), null, 'forest');
+    chip(MAP_COLOURS.barren, 'bare rock', null, 'burns nothing');
+    chip(MAP_COLOURS.creek, 'creek', null, 'already a line');
+    chip(MAP_COLOURS.cut, 'your line');
+    const tail = document.createElement('span');
+    tail.className = 'tail';
+    tail.textContent = 'Shading is the ground itself, lit from the north-west; thin lines are contours every 20 m.';
+    box.append(tail);
   }
 
   function hud() {
@@ -318,6 +374,7 @@ export function boot() {
   window.addEventListener('resize', resize);
   resize();
   buildHouses();
+  buildKey();
   hud();
   requestAnimationFrame((t) => {
     last = t;

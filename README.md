@@ -39,7 +39,7 @@ Rate of spread comes from a Rothermel-shaped wind and slope factor applied to pe
 | **`‖` 1× 4× 12×**, `Space` | How fast the afternoon runs. `Space` pauses and resumes. |
 | **New day** | The same valley, the same forecast, the same lightning, from 09:00. |
 
-The day is 09:00 to 19:00. Lightning finds the ridge around 10:18 and where it lands is the hand you are dealt. You have **520 m of crew for the shift** and it is not topped up: a cell of grass line costs 15 m, heath 28 m, forest 51 m. Cutting is therefore a question of where, not whether — and in forest the torch is usually cheaper than the saw.
+The day is 09:00 to 19:00. Lightning finds the ridge around 10:18 and where it lands is the hand you are dealt. You have **520 m of crew for the shift** and it is not topped up: a cell of grass line costs 15 m, heath 28.5 m, forest 51 m — which is also what the key under the map says, because it is printed from the same price list `cutAt` charges. Cutting is therefore a question of where, not whether — and in forest the torch is usually cheaper than the saw.
 
 ## What to look for
 

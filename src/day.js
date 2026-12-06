@@ -19,6 +19,16 @@ export const TOOLS = { CUT: 'cut', LIGHT: 'light' };
  *  of the work: grass is a swathe, heath is a machete, forest is a chain and a day. */
 const CUT_COST = { 0: 0.35, 1: 1, 2: 1.9, 3: 3.4 };
 
+/** What one 15 m cell of this fuel costs the crew, in metres of line.
+ *
+ * Exported because the key under the map prints the same list, and a price the player is
+ * charged must not be restated somewhere else -- `MAP_COLOURS` in `paint.js` exists for
+ * the same reason about colours.
+ */
+export function cutCostMetres(fuelType) {
+  return CUT_COST[fuelType] * CELL;
+}
+
 /** How far ahead of the reach a ring appears, as a multiple of that reach. Twenty is the
  *  distance the front can cross in the time it takes a crew to finish a line: at the top
  *  of the range the fire moves 24 m a minute and the reach is about 18 m, so the ring
@@ -183,7 +193,7 @@ export class Day {
    */
   cutAt(index, fire) {
     const w = this.world;
-    const cost = CUT_COST[w.fuel[index]] * CELL;
+    const cost = cutCostMetres(w.fuel[index]);
     // An index that is not a cell, or a fuel the price list has no entry for, prices out
     // as NaN -- and every comparison with NaN is false, so the affordability test below
     // would pass and then subtract NaN from the crew, which is the one number the whole

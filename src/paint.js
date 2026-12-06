@@ -40,6 +40,22 @@ const BURNT_COLOUR = [52, 45, 40];
 // A green flush where the creek keeps the grass alive into February.
 const GREEN_FLUSH = [146, 168, 98];
 
+/** The ground colours as CSS strings, for the key under the map.
+ *
+ * The key shows the colour a fuel is actually painted in and the price `cutCostMetres`
+ * charges for it, so a visitor who cannot remember which green is which has one place to
+ * look -- and neither number is typed out a second time. A key written from memory drifts
+ * from the map the first time a colour is nudged, and then it is worse than no key.
+ */
+export const MAP_COLOURS = {
+  grass: `rgb(${FUEL_COLOUR[FUEL.GRASS].join(' ')})`,
+  heath: `rgb(${FUEL_COLOUR[FUEL.HEATH].join(' ')})`,
+  forest: `rgb(${FUEL_COLOUR[FUEL.FOREST].join(' ')})`,
+  barren: `rgb(${FUEL_COLOUR[FUEL.BARREN].join(' ')})`,
+  cut: `rgb(${CUT_COLOUR.join(' ')})`,
+  creek: `rgb(${WATER.join(' ')})`,
+};
+
 const SMOKE_LIMIT = 340;
 /** Burning cells per puff of smoke, and the size of one at birth.
  *
@@ -575,6 +591,12 @@ export class Painter {
         const ty = cy + size * 1.05;
         ctx.lineWidth = 3.5 * this.dpr;
         ctx.strokeStyle = 'rgba(16,13,11,0.9)';
+        // Round joins, or the halo gets points: a miter join on the outline of a letter --
+        // the corner of an `r`, the vertex of a `w` -- throws a spike outwards three and a
+        // half device pixels, which at this size reads as a black burr under the word
+        // rather than as an outline. Seen on the lower farm's `w` in a desktop frame.
+        ctx.lineJoin = 'round';
+        ctx.miterLimit = 2;
         ctx.strokeText(house.name, cx, ty);
         ctx.fillStyle = house.lost ? 'rgba(206,196,184,0.72)' : 'rgba(241,231,214,0.96)';
         ctx.fillText(house.name, cx, ty);

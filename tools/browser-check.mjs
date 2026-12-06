@@ -190,6 +190,38 @@ for (const viewport of VIEWPORTS) {
     budget.cut > 0 && budget.after < 20 && budget.refused === 0,
     `20 m of labour bought ${budget.cut} m of line; with none left it bought ${budget.refused}`);
 
+  // The key under the map is where the price of a line is while you are playing, so it is
+  // measured against the charge rather than against the markup: a chip that says 28 m over
+  // a cell the crew pays 28.5 m for is a promise the game breaks in the next drag.
+  const pricing = await page.evaluate((fuelIds) => {
+    const b = window.breakline;
+    const rows = [];
+    for (const [name, fuel] of Object.entries(fuelIds)) {
+      const chip = document.querySelector(`#key span[data-fuel="${name}"]`);
+      const match = chip === null ? null : chip.textContent.match(/([\d.]+)\s*m/);
+      let index = -1;
+      for (let i = 0; i < b.world.fuel.length; i += 1) {
+        if (b.world.fuel[i] === fuel && b.world.cut[i] === 0) { index = i; break; }
+      }
+      // What comes back from `cutAt` is metres of *line*; what leaves the crew is the
+      // labour price the key quotes. They are only equal in grass, which is exactly how a
+      // check written against the return value would pass on grass and lie about the rest.
+      let charged = null;
+      if (index >= 0) {
+        b.day.labour = 1e6;
+        const before = b.day.labour;
+        b.day.cutAt(index, b.fire);
+        charged = before - b.day.labour;
+      }
+      rows.push({ name, shown: match === null ? null : Number(match[1]), charged });
+    }
+    return rows;
+  }, { grass: FUEL.GRASS, heath: FUEL.HEATH, forest: FUEL.FOREST });
+  check(`${viewport.name}: the key prints what the crew is charged`,
+    pricing.length === 3 && pricing.every((row) => row.charged !== null && row.charged > 0
+      && row.shown !== null && Math.abs(row.charged - row.shown) < 0.05),
+    pricing.map((row) => `${row.name}: key ${row.shown} m, crew ${row.charged} m`).join('; '));
+
   // The readout has to be the model, restated rather than re-invented -- and it has to be
   // the model for a fire that is actually burning, so this lights a patch of the valley
   // before it reads the board back off the DOM.

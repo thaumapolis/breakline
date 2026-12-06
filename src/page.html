@@ -59,10 +59,29 @@ canvas#map { display: block; width: 100%; height: auto; aspect-ratio: 22 / 15; t
    * underneath, and a portrait screen that opens with six lines of prose is a screen where
    * the valley has not yet had a chance to say anything. */
   .lede .long { display: none; }
+  /* On a portrait screen the valley, the prices and the hour's verdict come first; what the
+   * shading means is a sentence about the picture rather than a number to plan with, and it
+   * is still in the explainer below. */
+  .key .tail { display: none; }
 }
 
 .verdict { border: 1px solid var(--hair); border-left: 3px solid var(--ember); border-radius: 8px; background: var(--panel);
   padding: 10px 13px; font-size: 14.5px; line-height: 1.45; }
+
+/* The map's colour language, where the map is. It was a sentence inside a closed
+ * `<details>` under the page, which is a place nobody reaches before they have already
+ * had to guess. */
+.key { display: flex; flex-wrap: wrap; gap: 2px 14px; align-items: baseline; font-size: 13px;
+  line-height: 1.6; color: var(--ink-dimmer); }
+.key span { white-space: nowrap; }
+.key .lead { color: var(--ink-dim); white-space: normal; }
+.key i { display: inline-block; width: 11px; height: 11px; border-radius: 3px; margin-right: 5px;
+  border: 1px solid rgba(0, 0, 0, .45); vertical-align: -1px;
+  /* The creek is a dark ribbon by design, and a dark chip on a dark page is no chip at
+   * all; one hairline of light inside the border is what makes it a swatch. */
+  box-shadow: inset 0 0 0 1px rgba(255, 231, 200, .16); }
+.key b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+.key em { font-style: normal; color: var(--ink-dimmer); }
 .verdict.warn { border-left-color: var(--flame); }
 .verdict.bad { border-left-color: var(--bad); }
 .verdict p { margin: 0 0 3px; }
@@ -121,10 +140,16 @@ footer a { color: var(--ember); }
    * gestures -- and gives the rest of the viewport to the valley. The full sentence is
    * still there above the fold in every other shape, and under the map in this one. */
   .lede .about, .lede .long { display: none; }
-  main { grid-template-columns: minmax(0, 1fr) minmax(280px, 320px); }
   header { padding-bottom: 0; }
   h1 { font-size: 22px; }
-  canvas#map { aspect-ratio: auto; height: calc(100vh - 144px); }
+  /* The valley is 22:15 and a screen on its side is far wider than that, so the frame is
+   * sized from the height it is allowed and the rail takes the rest of the width. Sizing
+   * the canvas by the column instead left it wider than the map it holds: the painter fits
+   * the whole valley inside the element, so the surplus became two dead bars -- black
+   * columns where a visitor was looking for the fire. `dvh` because a phone's browser
+   * hides its own chrome, and 100vh on Android is the height with the bar still out. */
+  main { grid-template-columns: calc((100vh - 150px) * 22 / 15) minmax(280px, 1fr);
+    grid-template-columns: calc((100dvh - 150px) * 22 / 15) minmax(280px, 1fr); }
   .panel { padding: 9px; gap: 9px; }
   .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   canvas#strip { height: 56px; }
@@ -148,6 +173,7 @@ footer a { color: var(--ember); }
           <span class="pill" id="pill-labour">crew 520 m</span>
         </div>
       </div>
+      <div class="key" id="key" aria-label="How to read the map"></div>
       <div class="verdict" id="verdict" role="status" aria-live="polite">
         <p class="hour">09:00</p>
         <p>Setting up the valley&hellip;</p>
@@ -209,7 +235,7 @@ footer a { color: var(--ember); }
       <summary>How this works, and what is invented</summary>
       <h3>How the day goes</h3>
       <p>The day runs from 09:00 to 19:00 and starts with nothing alight: lightning finds the ridge around 10:18, and where it lands is the hand you are dealt. The clock is under the map, <code>space</code> pauses, and <b>New day</b> starts the same valley over.</p>
-      <p>You have <b>one crew and one shift</b>: 520 metres of line, spent as you cut, and not regained today. Cutting is not the same price everywhere &mdash; a 15 m cell of grass costs 15 m of crew, heath costs 28, and forest costs 51, because felling a eucalypt by hand is what it is. So 520 m buys about 34 cells of grass line or 10 cells of forest line, and <i>where</i> you cut is a decision as much as <i>that</i> you cut. The green bar under the tools is what is left. Where forest is the problem, the torch is usually cheaper than the saw: burn the fuel off before the fire gets to it, and the fire that arrives has nothing to eat.</p>
+      <p>You have <b>one crew and one shift</b>: 520 metres of line, spent as you cut, and not regained today. Cutting is not the same price everywhere &mdash; a 15 m cell of grass costs 15 m of crew, heath costs 28.5, and forest costs 51, because felling a eucalypt by hand is what it is. So 520 m buys about 34 cells of grass line or 10 cells of forest line, and <i>where</i> you cut is a decision as much as <i>that</i> you cut. The green bar under the tools is what is left. Where forest is the problem, the torch is usually cheaper than the saw: burn the fuel off before the fire gets to it, and the fire that arrives has nothing to eat.</p>
       <p>You are scored on two numbers, and the board says both at the end of the day: how many of the three buildings are still standing, and how much of the valley has burnt. They do not always agree, and the interesting days are the ones where you have to choose.</p>
       <p><b>Reading the map.</b> The shading is the ground itself, lit from the north-west, drawn from the same elevation field the fire uses to decide how fast it climbs. The thin lines are contours every 20 m with a heavier line every fifth one, so a slope you can see is a slope the fire can use. Colour is fuel: gold is grass, mid-green heath, dark green forest, grey is bare rock, and the blue thread is the creek, which is the one line already cut for you. A line you have cut is drawn pale and crisp; burnt ground goes to ash.</p>
       <h3>The three numbers that move the fire</h3>
