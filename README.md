@@ -14,6 +14,8 @@ A valley, a hot afternoon forecast, and the firebreaks you cut before the wind t
 
 ![The same minute on a phone in portrait: the map, then the clock and crew under it, then what the fire is doing](docs/shot-phone.jpg)
 
+![The same minute on a phone on its side, where the map is sized from the height the screen has and the tools take the rest](docs/shot-landscape.jpg)
+
 **The one claim worth checking:** at 13:30 the board says a line has to be **19 m** wide. Cut one cell (15 m) across a forest front and the fire walks through it -- 2,160 cells alight on the far side of a gap the same model says needs 18.5 m. Cut the same line two cells (30 m) wide and nothing crosses: 0 cells beyond, 29.7 ha burnt up to it. Across the valley itself the difference the line makes by the end of the day is 424 ha left alone against 206 ha held. Those are not three animations; they are one radiant-heat term discounted by the width of the gap, and the first two are printed by `tests/fire.test.mjs` on every commit.
 
 ## What the model is
@@ -82,6 +84,8 @@ The browser layer asserts what a visitor would notice, through the bundle rather
 UPDATE_GOLDEN=1 bash tools/check.sh --browser   # record new baselines -- then look at every one
 BROWSER=firefox bash tools/check.sh --browser   # Firefox; frames are named by engine in failures
 ```
+
+The three figures above are painted by `node tools/capture-docs.mjs` through the same state seam the goldens use -- 13:30 on the shipped seeds, in a desktop frame and in both phone orientations. Run it after anything a reader would see changes, or the README ends up describing a page that no longer exists.
 
 ## Source
 
