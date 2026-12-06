@@ -31,9 +31,17 @@ echo "== the model, measured =="
 # Every suite in tests/ runs. Not a list this file keeps by hand: a suite that exists and
 # is never executed is exactly the failure this script exists to prevent, and an unmatched
 # glob is left to fail as a missing suite rather than silently running nothing.
+# Each suite runs under a ceiling. Seen twice on this machine -- node 24.21.0 parked in a
+# futex with the summary line already printed, once for two and a half hours -- and a suite
+# that never returns hangs CI until the runner cancels at six hours, with a log that reads
+# like a pass. Killed loudly is the honest outcome for a suite that will not exit.
+SUITE_TIMEOUT="${SUITE_TIMEOUT:-600}"
 for suite in tests/*.test.mjs; do
   printf '  -- %s\n' "$suite"
-  if ! "$NODE_BIN" "$suite"; then status=1; fi
+  timeout --signal=KILL "$SUITE_TIMEOUT" "$NODE_BIN" "$suite" || {
+    # 137 is the ceiling: 128 + 9. Anything else is the suite's own verdict.
+    echo "FAIL $suite (exit $?; ceiling ${SUITE_TIMEOUT}s)"; status=1
+  }
 done
 
 echo "== generated page is fresh =="
