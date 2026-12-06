@@ -57,6 +57,8 @@ const CUT_COLOUR = [154, 126, 92];
 // 72 against 72 -- so a burnt forest was no brighter than the forest it replaced and the
 // aftermath stopped reading as aftermath. This key puts it about 40 per cent above.
 const BURNT_COLOUR = [126, 116, 104];
+// How much of the consumed fuel stays visible in the ash. See `buildBase`.
+const ASH_FUEL_MEMORY = 0.2;
 // A green flush where the creek keeps the grass alive into February.
 const GREEN_FLUSH = [146, 168, 98];
 
@@ -122,6 +124,12 @@ const INDEX_INK = 0.4;
  *  an interpolated field without any grain looks like a photograph out of focus rather
  *  than a map of a hillside. */
 const GRAIN = 0.055;
+// Ash is a surface with something standing in it, not a colour laid over the ground: the
+// speckle is the charred litter and the black stems left after a crown fire, and it is the
+// reason the burnt country reads as ground at all. Measured on the 19:00 desktop frame -- at
+// the fuel layer's own grain the burnt half of the valley has the statistics of weather
+// (smooth, desaturated, low contrast, bright) and looks like cloud lying on the hills.
+const ASH_GRAIN = 0.15;
 
 /** One radial flame sprite per decade of size, so a frame of 400 flames is 400
  *  `drawImage` calls of three cached bitmaps rather than 400 gradients. */
@@ -300,21 +308,30 @@ export class Painter {
     this.gradient = gradient;
     // What each cell becomes when its fuel is gone. The tone is the ash the cell's fuel
     // leaves (see ASH_TONE) plus the small elevation term that keeps a burnt bank from
-    // flattening into a haze on a desktop, and it is mottled by a fifth either way, cell by
-    // cell: a fire does not eat evenly, and without the mottle the burnt uplands came out
-    // smoother than the country around them, which read as cloud lying on the ground rather
-    // than ground with its surface gone. Both terms are deterministic, so a cell is the same
-    // ash in every baseline -- and neither depends on the fire, which is why this is built
-    // with the ground rather than on the frame the cell burns. `hash2` returns [-0.5, 0.5),
-    // so the mottle is centred as written; the centred form costs a fifth of the layer's
-    // brightness and still looks plausible, which is why it is stated rather than assumed.
+    // flattening into a haze on a desktop. Both terms are deterministic, so a cell is the
+    // same ash in every baseline -- and neither depends on the fire, which is why this is
+    // built with the ground rather than on the frame the cell burns. `hash2` returns
+    // [-0.5, 0.5), so the mottle is centred as written.
+    //
+    // The mottle is a tenth either way and the rest of the variation has moved to the
+    // speckle (see ASH_GRAIN), because cell-sized blobs of a desaturated tone are exactly
+    // the statistics of cloud: at a fifth either way the burnt uplands read as weather on
+    // the ground. A tenth keeps the burn uneven without drawing that weather in.
+    //
+    // A fifth of the fuel's own colour survives. A real burn leaves the pattern of what it
+    // ate -- a blacked heath is not the pale ash of a grass flat -- and this is the only
+    // term that gives the burnt country structure at the scale of the features the reader
+    // has just learned to see. Rock is excluded because it charred nothing.
     const ash = new Float32Array(n * 3);
     for (let i = 0; i < n; i += 1) {
       const e = (elev[i] - this.elevLow) / this.elevSpan;
-      const v = (0.62 + ASH_TONE[fuel[i]] * 0.75 + e * 0.35) * (1 + hash2(i + 1)[0] * 0.4);
-      ash[i * 3] = BURNT_COLOUR[0] * v;
-      ash[i * 3 + 1] = BURNT_COLOUR[1] * v * 0.98;
-      ash[i * 3 + 2] = BURNT_COLOUR[2] * v * 0.94;
+      const v = (0.62 + ASH_TONE[fuel[i]] * 0.75 + e * 0.35) * (1 + hash2(i + 1)[0] * 0.2);
+      const charred = fuel[i] === FUEL.BARREN ? 0 : ASH_FUEL_MEMORY;
+      const remnant = FUEL_COLOUR[fuel[i]];
+      for (let c = 0; c < 3; c += 1) {
+        ash[i * 3 + c] = (BURNT_COLOUR[c] * [1, 0.98, 0.94][c]) * v * (1 - charred)
+          + remnant[c] * charred;
+      }
     }
     this.ashBase = ash;
   }
@@ -336,8 +353,8 @@ export class Painter {
 
   paintField() {
     const contour = this.contourInterval();
-    this.paintLayer(this.base, contour, this.fieldPixels, this.fieldCtx);
-    this.paintLayer(this.ashBase, contour, this.ashPixels, this.ashCtx);
+    this.paintLayer(this.base, contour, GRAIN, this.fieldPixels, this.fieldCtx);
+    this.paintLayer(this.ashBase, contour, ASH_GRAIN, this.ashPixels, this.ashCtx);
     this.terrainDirty = false;
   }
 
@@ -350,7 +367,7 @@ export class Painter {
    * survive the burn, so both layers are drawn by this law and differ only in which colour
    * array is interpolated and which ink the contours are struck in.
    */
-  paintLayer(source, contour, pixels, ctx) {
+  paintLayer(source, contour, grainAmplitude, pixels, ctx) {
     const { cols, rows } = this.world;
     const f = this.fieldScale;
     const data = pixels.data;
@@ -410,8 +427,10 @@ export class Painter {
           cb *= 1 - ink * 0.9;
         }
 
-        // Grain, hashed from the pixel offset so it is the same grain every rebuild.
-        const grain = 1 + hash2(o)[1] * GRAIN;
+        // Grain, hashed from the pixel offset so it is the same grain every rebuild. The
+        // amplitude belongs to the caller: standing fuel and ash are lit by the same sun and
+        // speckled by different surfaces.
+        const grain = 1 + hash2(o)[1] * grainAmplitude;
         data[o] = clamp255(cr * grain * shade - cool);
         data[o + 1] = clamp255(cg * grain * shade);
         data[o + 2] = clamp255(cb * grain * shade + cool);
