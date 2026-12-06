@@ -25,6 +25,17 @@ import { CUT, Day, HAND_FLAME_MAX, LABOUR_START, MOP, MOP_COST_METRES, SEASON_DA
 let failures = 0;
 let checks = 0;
 
+// Does the prose agree with the number it just printed? "1 cells are still alight" is what this
+// site said for a fire with one cell burning out, and the same trap sits in the dusk line, the
+// morning line and the hectare count, so it is checked rather than read.
+function disagrees(text) {
+  for (const [, number, noun] of text.matchAll(/(\d+) (cells?|hectares?)/g)) {
+    // Singular only for exactly one; zero and everything above it take the plural.
+    if ((number === '1') === noun.endsWith('s')) return `${number} ${noun}`;
+  }
+  return null;
+}
+
 function check(name, ok, detail) {
   checks += 1;
   if (ok) console.log(`  ok   ${name}${detail === undefined ? '' : ` -- ${detail}`}`);
@@ -189,9 +200,12 @@ console.log('the day says when the morning stops holding the fire back');
     const { day, fire } = at(hour);
     for (const line of day.advisory(fire).lines) {
       if (/Infinity|NaN|undefined/.test(line)) absurd.push(`${hour.toFixed(2)}: ${line}`);
+      const off = disagrees(line);
+      if (off !== null) absurd.push(`${hour.toFixed(2)}: "${off}" in ${line}`);
     }
   }
-  check('no sentence the page can print contains a number that does not exist',
+  check('no sentence the page can print holds a number that does not exist, or one that does '
+    + 'not agree with its noun',
     absurd.length === 0, absurd.slice(0, 2).join(' | '));
 
   check('the fire is really slower in the morning than in the afternoon',
@@ -418,6 +432,12 @@ console.log('the mop cools an edge, and refuses four other things by name');
   check('and the same ground is workable as soon as the flame is down',
     fire.state[cell] === BURNING && fire.flame[cell] <= HAND_FLAME_MAX,
     `${fire.flame[cell].toFixed(2)} m of flame on a cell that is still alight`);
+  // One cell alight and no flame standing is the branch that says so, and the sentence has to
+  // count in the same words as the number in it.
+  const burningOut = day.advisory(fire).lines.join(' ');
+  check('a fire of one cell is described as one cell',
+    fire.tally().alight === 1 && /\b1 cell is still alight\b/.test(burningOut) && disagrees(burningOut) === null,
+    burningOut);
   check('ground with standing fuel all round it has no edge to work from',
     day.mopAt(cell, fire).reason === MOP.NO_EDGE && day.labour === LABOUR_START,
     day.mopAt(cell, fire).reason);

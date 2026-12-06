@@ -147,9 +147,15 @@ export function standingSentence(saved, of) {
  * fire and it is not this morning's: it came through the night with them. Said about the hour
  * rather than the count, because both cards already give the count.
  */
+/** Ground rounded to whole hectares, with the verb that agrees: "1 hectare has", not "have". */
+function phrase(hectares) {
+  const ha = hectares.toFixed(0);
+  return ha === '1' ? '1 hectare has' : `${ha} hectares have`;
+}
+
 function woke(day) {
   return day.inherited > 0 && day.stuck
-    ? [`You woke to ${day.inherited} cells already alight from yesterday.`]
+    ? [`You woke to ${day.inherited} ${day.inherited === 1 ? 'cell' : 'cells'} already alight from yesterday.`]
     : [];
 }
 
@@ -412,7 +418,7 @@ export class Day {
     if (this.seasonOver()) return `The season is over. Press ${this.nextLabel()} to start the valley again.`;
     const alight = fire.tally().alight;
     return alight > 0
-      ? `Still alight on ${alight} cells at dusk. Press ${this.nextLabel()} and it will be burning at 09:00.`
+      ? `Still alight on ${alight} ${alight === 1 ? 'cell' : 'cells'} at dusk. Press ${this.nextLabel()} and it will be burning at 09:00.`
       : `The fire is done for today. Press ${this.nextLabel()} for another forecast over the same valley.`;
   }
 
@@ -639,8 +645,9 @@ export class Day {
           // the cell keeps its BURNING state and goes on spreading at the rate its fuel gives for
           // the rest of it. Saying only "no flame" tells the player the fire is finished with that
           // ground, which is the opposite of what the board is about to do.
-          `The fire is burning out: ${t.alight} cells are still alight with no flame standing. Ground like that still lights the ground next to it, and it is cool enough to work with the mop.`,
-          `${t.hectares.toFixed(0)} hectares have burnt, and ${standingSentence(this.houses.filter((h) => !h.lost).length, this.houses.length)}.`,
+          // One cell is still a fire, out there on the map, more often than this sentence thinks.
+          `The fire is burning out: ${t.alight} ${t.alight === 1 ? 'cell is' : 'cells are'} still alight with no flame standing. Ground like that still lights the ground next to it, and it is cool enough to work with the mop.`,
+          `${phrase(t.hectares)} burnt, and ${standingSentence(this.houses.filter((h) => !h.lost).length, this.houses.length)}.`,
           ...(this.outcome !== null ? [this.duskLine(fire)] : []),
         ],
       };
