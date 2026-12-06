@@ -231,6 +231,9 @@ export class Day {
       || cost > this.labour) return 0;
     w.cut[index] = 1;
     w.fuel[index] = FUEL.BARREN;
+    // The crop goes with it: a line is ground with nothing on it to carry a fire, which is
+    // the same reason a burn scar stops one, and the model says so in one place (`load`).
+    w.load[index] = 0;
     this.labour -= cost;
     this.cutMetres += CELL;
     if (fire && fire.state[index] === BURNING) {
@@ -401,7 +404,10 @@ function pickStrike(world) {
   for (let y = 4; y < world.rows - 4; y += 1) {
     for (let x = 4; x < world.cols - 4; x += 1) {
       const i = y * world.cols + x;
-      if (world.fuel[i] === FUEL.BARREN) continue;
+      // A strike onto last week's burn usually goes out: there is nothing down there to
+      // catch, and the model refuses the ignition for the same reason. Choosing it anyway
+      // would hand the player a day with no fire as if it were luck.
+      if (world.fuel[i] === FUEL.BARREN || world.load[i] <= 0) continue;
       let nearest = Infinity;
       for (const h of world.homesteads) {
         // Only ground the wind blows *from* counts: the projection of the house off the

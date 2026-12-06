@@ -27,7 +27,7 @@
  * readout is decoration is the failure this project is built to avoid.
  */
 
-import { CELL, FUEL, FUEL_BURN_SECONDS, FUEL_FLAME_SECONDS, FUEL_CANOPY, FUEL_CONSUMED, FUEL_LOAD, FUEL_ROS0, SITE_BUCKETS, fmcAt } from './world.js';
+import { CELL, CONSUMABLE_LOAD, FUEL, FUEL_BURN_SECONDS, FUEL_FLAME_SECONDS, FUEL_CANOPY, FUEL_ROS0, SITE_BUCKETS, fmcAt } from './world.js';
 
 export const UNBURNT = 0;
 export const BURNING = 1;
@@ -136,11 +136,12 @@ export function slopeFactor(tan) {
  * A second copy would be a second thing to keep true, and on the day it drifted the page
  * would be describing a fire nobody was simulating.
  */
-export function spreadLaw(fuelType, fmc, windSpeed) {
-  const base = FUEL_ROS0[fuelType] * windFactor(windSpeed) * moistureFactor(fmc);
-  if (base <= 0) return { ros: 0, crowned: false, flame: 0 };
-  const surfaceLoad = FUEL_LOAD[fuelType] * FUEL_CONSUMED[fuelType];
-  const surfaceFlame = flameLengthOf(HEAT_KJ * surfaceLoad * base);
+/** The law once the rate the fuel, moisture and wind allow is known: what that rate
+ *  carries, and whether it lifts into the crowns. Takes the load standing on the cell, so
+ *  the ground the front is on says how much fire it has to give -- see `spreadLawWith`. */
+function lawFromBase(fuelType, base, windSpeed, load) {
+  if (base <= 0 || load <= 0) return { ros: 0, crowned: false, flame: 0 };
+  const surfaceFlame = flameLengthOf(HEAT_KJ * load * base);
   const crowns = FUEL_CANOPY[fuelType] > 1
     && windSpeed > CROWN_MIN_WIND
     && surfaceFlame >= FUEL_CANOPY[fuelType] * 0.5;
@@ -148,8 +149,28 @@ export function spreadLaw(fuelType, fmc, windSpeed) {
   return {
     ros,
     crowned: crowns,
-    flame: flameLengthOf(HEAT_KJ * (surfaceLoad + (crowns ? CROWN_LOAD : 0)) * ros),
+    flame: flameLengthOf(HEAT_KJ * (load + (crowns ? CROWN_LOAD : 0)) * ros),
   };
+}
+
+/**
+ * The law for a cell carrying `load` kg/m2 of consumable fuel.
+ *
+ * Fuel is a stock, not a type: a grass flat burnt ten days ago is still grass, and the
+ * green flush on it carries no fire because there is no dead fine fuel to carry it. That
+ * is what `world.load` holds, and this is where it enters the physics. A front crossing
+ * last week's burn slows to its uncrowned rate and loses its flame length with it, which
+ * is why a burn scar is a firebreak -- the cheapest line there is, and not one the crew
+ * has to cut.
+ */
+export function spreadLawWith(fuelType, fmc, windSpeed, load) {
+  const base = FUEL_ROS0[fuelType] * windFactor(windSpeed) * moistureFactor(fmc);
+  return lawFromBase(fuelType, base, windSpeed, load);
+}
+
+/** The same law on ground with its fuel standing at the type's full load. */
+export function spreadLaw(fuelType, fmc, windSpeed) {
+  return spreadLawWith(fuelType, fmc, windSpeed, CONSUMABLE_LOAD[fuelType]);
 }
 
 /** Rate of spread of a head fire on this fuel, in m/s. */
@@ -164,7 +185,7 @@ export function isCrowning(fuelType, fmc, windSpeed) {
 
 /** Fireline intensity in kW per metre of front: Byram's H w R. */
 export function intensity(fuelType, ros, crowned) {
-  const load = FUEL_LOAD[fuelType] * FUEL_CONSUMED[fuelType] + (crowned ? CROWN_LOAD : 0);
+  const load = CONSUMABLE_LOAD[fuelType] + (crowned ? CROWN_LOAD : 0);
   return HEAT_KJ * load * ros;
 }
 
@@ -224,9 +245,18 @@ export function buildTable(dayFmc, wind) {
   const head = new Float32Array(4 * SITE_BUCKETS);
   const flame = new Float32Array(4 * SITE_BUCKETS);
   const crown = new Uint8Array(4 * SITE_BUCKETS);
+  // The rate before the crown factor and before the cap, kept because a cell with less
+  // than its full load has to be asked the law again and the moisture and wind halves of
+  // it are the expensive ones. Same arithmetic as `spreadLawWith`, by construction: it is
+  // the same two factors, and `tests/fire.test.mjs` holds the two paths together over a
+  // sweep of loads.
+  const raw = new Float32Array(4 * SITE_BUCKETS);
+  const wf = windFactor(wind.speed);
   for (let f = 0; f < 4; f += 1) {
     for (let b = 0; b < SITE_BUCKETS; b += 1) {
-      const law = spreadLaw(f, fmcAt(dayFmc, b), wind.speed);
+      const base = FUEL_ROS0[f] * wf * moistureFactor(fmcAt(dayFmc, b));
+      raw[f * SITE_BUCKETS + b] = base;
+      const law = lawFromBase(f, base, wind.speed, CONSUMABLE_LOAD[f]);
       head[f * SITE_BUCKETS + b] = law.ros;
       flame[f * SITE_BUCKETS + b] = law.flame;
       crown[f * SITE_BUCKETS + b] = law.crowned ? 1 : 0;
@@ -239,14 +269,28 @@ export function buildTable(dayFmc, wind) {
   });
   return {
     dayFmc, wind, align, head, flame, crown,
-    /** The law for one cell. `bucket` is `world.site`, already bucketed at world build. */
-    at(fuelType, bucket) {
+    /**
+     * The law for one cell. `bucket` is `world.site`, already bucketed at world build,
+     * and `load` is `world.load` for that cell -- the fuel standing on it now, which is
+     * the type's full load until a front or a line takes it.
+     */
+    at(fuelType, bucket, load) {
       const b = bucket;
-      return {
-        ros: head[fuelType * SITE_BUCKETS + b],
-        flame: flame[fuelType * SITE_BUCKETS + b],
-        crowned: crown[fuelType * SITE_BUCKETS + b] === 1,
-      };
+      if (load >= CONSUMABLE_LOAD[fuelType]) {
+        return {
+          ros: head[fuelType * SITE_BUCKETS + b],
+          flame: flame[fuelType * SITE_BUCKETS + b],
+          crowned: crown[fuelType * SITE_BUCKETS + b] === 1,
+        };
+      }
+      return lawFromBase(fuelType, raw[fuelType * SITE_BUCKETS + b], wind.speed, load);
+    },
+    /** Rate of spread onto a cell carrying `load`, with none of the rest of the law built.
+     *  The contact loop asks this for every cell the front could reach, once a step. */
+    headAt(fuelType, bucket, load) {
+      const b = bucket;
+      if (load >= CONSUMABLE_LOAD[fuelType]) return head[fuelType * SITE_BUCKETS + b];
+      return lawFromBase(fuelType, raw[fuelType * SITE_BUCKETS + b], wind.speed, load).ros;
     },
   };
 }
@@ -291,14 +335,18 @@ export class Fire {
     this.rng = makeRng(seed);
   }
 
-  /** Light a cell. False on ground with no fuel, which is the point of cutting it. */
+  /**
+   * Light a cell. False on ground with nothing to carry, which is the point of cutting it
+   * and of last week's burn: bare rock, a line, and a scar with its litter gone are all
+   * refused here, by the same test rather than by three.
+   */
   ignite(i, table) {
     const w = this.world;
-    if (w.fuel[i] === FUEL.BARREN || this.state[i] !== UNBURNT) return false;
+    if (w.fuel[i] === FUEL.BARREN || w.load[i] <= 0 || this.state[i] !== UNBURNT) return false;
     this.state[i] = BURNING;
     this.age[i] = 0;
     this.pre[i] = 0;
-    const law = table.at(w.fuel[i], w.site[i]);
+    const law = table.at(w.fuel[i], w.site[i], w.load[i]);
     this.crown[i] = law.crowned ? 1 : 0;
     this.flame[i] = law.flame;
     this.justLit.push(i);
@@ -340,10 +388,15 @@ export class Fire {
       if (age[i] >= FUEL_BURN_SECONDS[fuel[i]]) {
         state[i] = BURNT;
         flame[i] = 0;
+        // The stock is spent. It is spent here rather than on ignition so a cell that is
+        // alight keeps giving its flame for the whole of its burn time, and so the ground
+        // left behind is the ground the next day meets: the same forest, with nothing on
+        // the floor to carry a fire across it.
+        w.load[i] = 0;
         this.burntArea += CELL * CELL;
         continue;
       }
-      const law = table.at(fuel[i], site[i]);
+      const law = table.at(fuel[i], site[i], w.load[i]);
       if (law.ros > maxRos) maxRos = law.ros;
       this.crown[i] = law.crowned ? 1 : 0;
       const lit = age[i] / FUEL_FLAME_SECONDS[fuel[i]];
@@ -363,7 +416,7 @@ export class Fire {
       if (fj === FUEL.BARREN || state[j] !== UNBURNT) continue;
       const x = j % cols;
       const y = (j / cols) | 0;
-      const head = table.head[fj * SITE_BUCKETS + site[j]];
+      const head = table.headAt(fj, site[j], w.load[j]);
       if (head === 0) continue;
       let best = 0;
       let bestDist = 0;
@@ -403,7 +456,7 @@ export class Fire {
       // makes width the decision: a grass head (4.5 m flame) cannot reach across even one
       // cell at any wind, and a crowning forest head (12.3 m) reaches across one cell and
       // not two, because its own flame is 18.5 m and the gap between is 15 m or 30 m.
-      const reach = BREAK_FLAME_LENGTHS * table.flame[fuel[i] * SITE_BUCKETS + site[i]];
+      const reach = BREAK_FLAME_LENGTHS * table.at(fuel[i], site[i], w.load[i]).flame;
       if (reach <= CELL) continue;
       const x = i % cols;
       const y = (i / cols) | 0;
@@ -430,7 +483,7 @@ export class Fire {
         if (state[j] !== UNBURNT) continue;
         const inside = gapPenalty((k - 1) * CELL, reach);
         if (inside <= 0) continue;
-        const head = table.head[fuel[j] * SITE_BUCKETS + site[j]];
+        const head = table.headAt(fuel[j], site[j], w.load[j]);
         if (head === 0) continue;
         const dist = DIAG[n] * k * CELL;
         const tan = (elev[j] - elev[i]) / dist;

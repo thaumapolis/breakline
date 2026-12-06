@@ -16,7 +16,7 @@
  * of the line they cut, not a blur where a cell used to be.
  */
 
-import { CELL, FUEL, FUEL_CONSUMED, FUEL_LOAD, SUN, normalOf } from './world.js';
+import { CELL, CONSUMABLE_LOAD, FUEL, SUN, normalOf } from './world.js';
 import { BURNING, BURNT } from './fire.js';
 
 /** How black the ash left behind is, per fuel: the load, times the fraction a front
@@ -25,9 +25,8 @@ import { BURNING, BURNT } from './fire.js';
  *  survived. Both tables belong to the spread law, so the scar is drawn from what the fire
  *  ate rather than from a paint choice. */
 const ASH_TONE = (() => {
-  const eaten = FUEL_LOAD.map((load, fuel) => load * FUEL_CONSUMED[fuel]);
-  const max = Math.max(...eaten);
-  return eaten.map((kg) => 1 - kg / max);
+  const max = Math.max(...CONSUMABLE_LOAD);
+  return CONSUMABLE_LOAD.map((kg) => 1 - kg / max);
 })();
 
 /** Per-fuel colour, and the tints that make the same fuel read differently on a cold

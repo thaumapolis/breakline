@@ -36,6 +36,13 @@ export const FUEL_LOAD = [0, 0.9, 2.2, 7.0];
  *  ignite and a larger share of it survives as charcoal. */
 export const FUEL_CONSUMED = [0, 0.95, 0.8, 0.55];
 
+/**
+ * What a front can actually carry on each fuel, kg/m2: the load, times the share of it
+ * that burns. This is the number the spread law and the map's fuel stock both use, and
+ * one cell's `world.load` is this value until something takes it -- a front, or a line.
+ */
+export const CONSUMABLE_LOAD = FUEL_LOAD.map((load, fuel) => load * FUEL_CONSUMED[fuel]);
+
 /** Rate of spread of a head fire at nil wind in dry fuel, m/s. */
 export const FUEL_ROS0 = [0, 0.025, 0.016, 0.010];
 
@@ -258,9 +265,19 @@ export function makeWorld(seed, cols, rows) {
 
   const homesteads = pickHomesteads({ elev, fuel, cols, rows, creek });
 
+  // The standing crop, per cell. It starts at each fuel's full consumable load and only
+  // ever goes down inside a season: a front takes it, and so does a line. `fuel` keeps
+  // saying what grows there -- the ash tone and the labour price both need that -- while
+  // `load` says what is left to burn, which is the difference between "a forest" and "a
+  // forest that came down in the storm last week and has no litter to carry a fire".
+  // Fuel comes back when grass cures next year, not next Tuesday, so there is no growth
+  // term here and the absence is the model, not an omission.
+  const load = new Float32Array(count);
+  for (let i = 0; i < count; i += 1) load[i] = CONSUMABLE_LOAD[fuel[i]];
+
   return {
     seed, cols, rows, count,
-    elev, fuel, cut, wet, site,
+    elev, fuel, cut, wet, site, load,
     creek,
     homesteads,
     metres: { east: cols * CELL, north: rows * CELL },

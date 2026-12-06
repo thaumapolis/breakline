@@ -15,8 +15,8 @@
  *
  *   node tests/fire.test.mjs
  */
-import { CELL, FUEL, siteBucket } from '../src/world.js';
-import { Fire, UNBURNT, buildTable, spreadLaw, breakWidthFor, BREAK_FLAME_LENGTHS } from '../src/fire.js';
+import { CELL, CONSUMABLE_LOAD, FUEL, fmcAt, siteBucket } from '../src/world.js';
+import { Fire, BURNING, UNBURNT, BURNT, buildTable, spreadLaw, spreadLawWith, breakWidthFor, BREAK_FLAME_LENGTHS } from '../src/fire.js';
 
 let failures = 0;
 let checks = 0;
@@ -52,8 +52,12 @@ function plane({ cols = 200, rows = 40, fuel = FUEL.GRASS, tan = 0, site = 1.0 }
     elev,
     fuel: new Uint8Array(count).fill(fuel),
     site: new Uint8Array(count).fill(siteBucket(site)),
+    // The fuel stock, at the type's full consumable load. Every test in this file measures
+    // a plane with its crop standing, which is what makes a measured front comparable with
+    // the published band; the tests that burn the stock down say so on their own cells.
+    load: new Float32Array(count).fill(CONSUMABLE_LOAD[fuel]),
   };
-  const missing = ['cols', 'rows', 'count', 'elev', 'fuel', 'site'].filter((k) => world[k] === undefined);
+  const missing = ['cols', 'rows', 'count', 'elev', 'fuel', 'site', 'load'].filter((k) => world[k] === undefined);
   if (missing.length > 0) throw new Error(`fixture is missing ${missing.join(', ')}`);
   return world;
 }
@@ -190,11 +194,18 @@ console.log('== brands carry fire across a break that would otherwise hold ==');
   // A front the length of the valley the game ships, because embers are counted per
   // metre of it: a 40-cell channel lifts about one brand an hour and the test would be
   // measuring its own seed rather than the mechanism.
-  const cut = plane({ fuel: FUEL.FOREST, cols: 200, rows: 150 });
-  for (const c of [40, 41]) for (let y = 0; y < cut.rows; y += 1) cut.fuel[y * cut.cols + c] = FUEL.BARREN;
+  // Two runs over the same country have to be two countries: the front spends the fuel,
+  // so a second run through the first one's ground is a different experiment. That is what
+  // the stock model says a valley does, and it is why this fixture is built twice rather
+  // than reset -- the model has no reset, and neither does a season.
+  const cut = () => {
+    const w = plane({ fuel: FUEL.FOREST, cols: 200, rows: 150 });
+    for (const c of [40, 41]) for (let y = 0; y < w.rows; y += 1) w.fuel[y * w.cols + c] = FUEL.BARREN;
+    return w;
+  };
   const run = { kmh: 40, from: 270, fmc: 0.06, beyond: 41, seconds: 7200, dt: 2 };
-  const stopped = spreadAcross(cut, { ...run, spotting: false });
-  const spotted = spreadAcross(cut, { ...run, spotting: true });
+  const stopped = spreadAcross(cut(), { ...run, spotting: false });
+  const spotted = spreadAcross(cut(), { ...run, spotting: true });
   check('a storm throws brands past a line that stops the front, and some of them hold',
     stopped.past === 0 && stopped.spots === 0 && spotted.spots > 0 && spotted.past > 0,
     `${stopped.past} cells and ${stopped.spots} brands without spotting; ${spotted.spots} brands lifted with it, ${(spotted.past * 0.0225).toFixed(0)} ha beyond the line`);
@@ -286,6 +297,125 @@ console.log('== nothing goes numeric sideways ==');
   let threw = false;
   try { buildTable(0.06, { x: 1, y: 0 }); } catch { threw = true; }
   check('a wind with no speed is refused rather than turned into NaN', threw);
+}
+
+
+console.log('== fuel is a stock: the front spends it, and the ground it leaves stops a front ==');
+{
+  // The season's whole mechanism, measured on a plane. A fire does not consume the valley,
+  // it consumes the crop: what is left is the same grass with no dead fine fuel to carry a
+  // fire across it. Everything in this block is about the difference between "this cell has
+  // already burnt" (a fact about one Fire's state array) and "this cell has nothing to burn"
+  // (a fact about the ground, which outlives the Fire that made it).
+  const world = plane({ cols: 200, rows: 40 });
+  const wind = breeze(22, 270);
+  const table = buildTable(0.06, wind);
+  const full = CONSUMABLE_LOAD[FUEL.GRASS];
+
+  check('a valley starts with each fuel carrying its full consumable load',
+    // 1e-6, not exact: `load` is a Float32Array, and 0.855 is not representable in it.
+    world.load.every((kg) => Math.abs(kg - full) < 1e-6),
+    `${world.count} cells at ${full.toFixed(2)} kg/m2`);
+
+  const fire = new Fire(world, { seed: 5 });
+  for (let y = 0; y < world.rows; y += 1) fire.ignite(y * world.cols + 2, table);
+  for (let t = 0; t < 1800; t += 1) fire.step(1, table);
+
+  let burntCells = 0;
+  let burntWithStock = 0;
+  let alightWithoutStock = 0;
+  let ahead = 0;
+  let aheadEmpty = 0;
+  for (let i = 0; i < world.count; i += 1) {
+    if (fire.state[i] === BURNT) {
+      burntCells += 1;
+      if (world.load[i] > 0) burntWithStock += 1;
+    } else if (fire.state[i] === BURNING) {
+      // A cell still alight is still burning its fuel, and the flame it throws is the flame
+      // of the load standing on it. Spending the stock at ignition instead would cut a
+      // grass cell's flame to nothing in the minute it is supposed to be at its tallest.
+      if (world.load[i] <= 0) alightWithoutStock += 1;
+    } else if (i % world.cols > 60) {
+      ahead += 1;
+      if (world.load[i] <= 0) aheadEmpty += 1;
+    }
+  }
+  check('ground the fire has been through gives up its stock',
+    burntCells > 200 && burntWithStock === 0,
+    `${burntCells} cells burnt out, ${burntWithStock} of them still carrying fuel`);
+  check('a cell still alight has not finished spending it',
+    alightWithoutStock === 0, `${alightWithoutStock} burning cells with no load left to burn`);
+  check('ground the fire never reaches keeps it',
+    ahead > 200 && aheadEmpty === 0, `${ahead} cells ahead of the front, ${aheadEmpty} of them empty`);
+
+  // The claim that matters for a season: a fresh fire -- a clean state array, no memory of
+  // the first one -- cannot be lit on the scar, and is lit the moment it stands on ground
+  // the first fire missed.
+  const next = new Fire(world, { seed: 6 });
+  const scar = world.load.findIndex((kg) => kg <= 0);
+  const standing = world.load.findIndex((kg) => kg > 0);
+  const onScar = next.ignite(scar, table);
+  const onStanding = next.ignite(standing, table);
+  check('a new fire cannot be lit on the scar, and can be lit beside it',
+    onScar === false && onStanding === true,
+    `ignite on the scar returned ${onScar}, on standing grass ${onStanding}`);
+
+  // And the scar is a line the fire is stopped by, not merely ground that will not start:
+  // light the country on both sides of the band the first run made and the second front has
+  // to die at its edges rather than walk across it.
+  const edge = (i) => `${i % world.cols},${(i / world.cols) | 0}`;
+  void edge;
+  const third = new Fire(world, { seed: 7 });
+  const farEdge = world.count - 3;
+  third.ignite(farEdge, table);
+  for (let t = 0; t < 900; t += 1) third.step(1, table);
+  let crossed = 0;
+  for (let i = 0; i < world.count; i += 1) {
+    if (third.state[i] === UNBURNT) continue;
+    if (world.load[i] <= 0 && third.state[i] !== BURNT) crossed += 1;
+  }
+  check('a front starting on standing ground does not advance across the scar',
+    crossed === 0, `${crossed} cells alight on ground with no stock to carry them`);
+}
+
+console.log('== the table is the law, at every load ==');
+{
+  // `buildTable` caches the fuel/moisture/wind half of the law and `table.at` re-derives
+  // the flame and the crown decision from the cell's own load. That is two paths to one
+  // number, which is exactly the drift this file exists to catch: the day they disagree the
+  // page would be quoting a fire nobody is simulating. Swept rather than sampled at one
+  // point, because the fast path is taken at full load and the slow path everywhere below
+  // it, and the crown threshold sits in between.
+  const speeds = [0, 8, 22, 40];
+  let worstRos = 0;
+  let worstFlame = 0;
+  let cases = 0;
+  let crownChanges = 0;
+  // Relative, with a floor: the caches are Float32Array and the function is float64, so
+  // agreement is float32 agreement (about 6e-8 of the value). A rate is O(0.01) and a flame
+  // O(20) metres, so one absolute bound would be either meaningless or unreachable -- and
+  // anything tighter than this measures the storage, not the law.
+  const rel = (a, b) => (Math.abs(a - b) < 1e-9 ? 0 : Math.abs(a - b) / Math.max(Math.abs(a), Math.abs(b)));
+  for (const kmh of speeds) {
+    const table = buildTable(0.08, breeze(kmh, 270));
+    for (let f = 0; f < 4; f += 1) {
+      for (let b = 0; b < 32; b += 4) {
+        for (const share of [1, 0.75, 0.5, 0.25, 0.05]) {
+          const load = CONSUMABLE_LOAD[f] * share;
+          const cached = table.at(f, b, load);
+          const direct = spreadLawWith(f, fmcAt(0.08, b), kmh / 3.6, load);
+          worstRos = Math.max(worstRos, rel(cached.ros, direct.ros));
+          worstFlame = Math.max(worstFlame, rel(cached.flame, direct.flame));
+          if (cached.crowned !== direct.crowned) crownChanges += 1;
+          cases += 1;
+        }
+      }
+    }
+  }
+  check('every load reads the same law through the table as through the function',
+    Math.max(worstRos, worstFlame) < 1e-6 && crownChanges === 0 && cases > 100,
+    `${cases} cases, worst relative difference ${worstRos.toExponential(1)} in rate and `
+    + `${worstFlame.toExponential(1)} in flame, ${crownChanges} disagreements about the crowns`);
 }
 
 console.log('');
