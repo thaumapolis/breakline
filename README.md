@@ -85,7 +85,7 @@ UPDATE_GOLDEN=1 bash tools/check.sh --browser   # record new baselines -- then l
 BROWSER=firefox bash tools/check.sh --browser   # Firefox; frames are named by engine in failures
 ```
 
-The three figures above are painted by `node tools/capture-docs.mjs` through the same state seam the goldens use -- 13:30 on the shipped seeds, in a desktop frame and in both phone orientations. Run it after anything a reader would see changes, or the README ends up describing a page that no longer exists.
+The three figures above, and `docs/thumb.png` -- the map alone, which is the picture this repository nominates for the organisation's front page -- are painted by `node tools/capture-docs.mjs` through the same state seam the goldens use -- 13:30 on the shipped seeds, in a desktop frame and in both phone orientations. Run it after anything a reader would see changes, or the README ends up describing a page that no longer exists.
 
 ## Source
 

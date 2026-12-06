@@ -3,6 +3,12 @@
  *
  *   node tools/capture-docs.mjs        # docs/page.jpg, shot-phone.jpg, shot-landscape.jpg
  *
+ * The fourth figure is the map alone -- `docs/thumb.png`, the picture this repository
+ * nominates for the organisation's front page. It is captured by asking for the canvas
+ * element rather than the page, so the card is the map and nothing else, at two device
+ * pixels apiece because the card is cut to 1162 px wide and a thumbnail that had to be
+ * upscaled is the blur a visitor notices first.
+ *
  * Three framings of one minute: a desktop, a phone held up, and a phone held on its side,
  * because the sideways one is where a layout like this one fails quietly.
  *
@@ -37,6 +43,7 @@ const FIGURES = [
   { file: 'docs/page.jpg', width: 1600, height: 800, dpr: 1, touch: false },
   { file: 'docs/shot-phone.jpg', width: 390, height: 844, dpr: 2.75, touch: true },
   { file: 'docs/shot-landscape.jpg', width: 844, height: 390, dpr: 2.75, touch: true },
+  { file: 'docs/thumb.png', width: 1520, height: 900, dpr: 2, touch: false, element: '#map' },
 ];
 
 const browser = await engine.launch({
@@ -57,7 +64,11 @@ for (const figure of FIGURES) {
     window.breakline.step(seconds);
   }, MINUTE);
   const shot = path.resolve(root, figure.file);
-  await page.screenshot({ path: shot, type: 'jpeg', quality: 80 });
+  if (figure.element === undefined) {
+    await page.screenshot({ path: shot, type: 'jpeg', quality: 80 });
+  } else {
+    await page.locator(figure.element).screenshot({ path: shot, type: 'png' });
+  }
   console.log(`  wrote ${figure.file} at ${figure.width}x${figure.height} dpr ${figure.dpr}`);
   await context.close();
 }
