@@ -14,7 +14,7 @@
 
 import { CELL, FUEL, makeWorld } from './world.js';
 import { Fire, moistureFactor } from './fire.js';
-import { Day, LABOUR_START, SMOTHERING_FLAME, TOOLS, cutCostMetres, standingSentence } from './day.js';
+import { Day, LABOUR_START, SEASON_DAYS, SMOTHERING_FLAME, TOOLS, cutCostMetres, standingSentence } from './day.js';
 import { MAP_COLOURS, Painter } from './paint.js';
 import { clock, dayMoisture, forecast } from './weather.js';
 
@@ -31,7 +31,11 @@ const el = (id) => document.getElementById(id);
 
 export function boot() {
   const world = makeWorld(WORLD_SEED, COLS, ROWS);
-  let day = new Day(world, { seed: DAY_SEED });
+  // The season: seven hot days over one valley. A day is `Day` plus `Fire`; the season is
+  // the world they leave behind -- the fuel the front did not burn, the lines that are
+  // still on the ground, and the buildings that are not.
+  let seasonDay = 1;
+  let day = new Day(world, { seed: DAY_SEED, number: seasonDay });
   let fire = new Fire(world, { seed: FIRE_SEED });
   const painter = new Painter(el('map'), world);
   const strip = el('strip');
@@ -173,7 +177,11 @@ export function boot() {
       name.textContent = house.name;
       const status = document.createElement('span');
       status.className = 's';
-      status.textContent = 'standing';
+      // Honest on the first paint: on day 3 the row for a building lost on day 1 is built
+      // here, and a list that said "standing" for one frame before the readout corrected it
+      // would be the board disagreeing with itself about a fact the valley already knows.
+      status.textContent = house.lost ? 'lost' : 'standing';
+      if (house.lost) row.className = 'house lost';
       row.append(name, status);
       box.append(row);
       houseRows.set(house, { row, status });
@@ -236,6 +244,44 @@ export function boot() {
     box.append(tail);
   }
 
+  /**
+   * The morning of day `number`: a fresh crew, a fresh forecast, and the same country.
+   *
+   * Nothing here touches `world`, because what the valley remembers is the whole point of
+   * day 2. The seeds move with the day so the gusts differ, and the strike is chosen again
+   * from what is left to burn.
+   */
+  function morning(number) {
+    day = new Day(world, { seed: DAY_SEED + number - 1, number });
+    fire = new Fire(world, { seed: FIRE_SEED + number - 1 });
+    painter.puffs.length = 0;
+    painter.terrainDirty = true;
+    painter.stateDirty = true;
+    buildHouses();
+    hud();
+    drawStrip();
+    forecastNotes();
+  }
+
+  /**
+   * On to the next day, or back to day 1 when the season is over.
+   *
+   * The button is pressed mid-day as often as not -- the forecast is bad and the day is
+   * lost -- so this abandons rather than waits, and a burned-down building is not restored
+   * by impatience. Only the end of the season puts the valley back as it was made, and the
+   * day, not the calendar, decides when that is: `seasonOver` also fires the morning after
+   * the last building goes up.
+   */
+  function nextDay() {
+    if (day.seasonOver()) {
+      world.reset();
+      seasonDay = 1;
+    } else {
+      seasonDay += 1;
+    }
+    morning(seasonDay);
+  }
+
   function hud() {
     const advice = day.advisory(fire);
     const verdict = el('verdict');
@@ -253,10 +299,17 @@ export function boot() {
     if (day.outcome !== null) {
       const p = document.createElement('p');
       // The card above has just said the fire is done; this line is only the price, and it
-      // says it in the same words the burning-out card uses.
-      p.textContent = `${standingSentence(day.outcome.saved, day.outcome.of)}, and ${day.outcome.hectares.toFixed(0)} hectares have burnt.`;
+      // says it in the same words the burning-out card uses. "Today" is load-bearing once a
+      // season exists: the card above it quotes a cumulative figure for the country, and two
+      // hectare numbers on one card that mean different periods read as a disagreement.
+      p.textContent = `${standingSentence(day.outcome.saved, day.outcome.of)}, and ${day.outcome.hectares.toFixed(0)} hectares burnt today.`;
       verdict.append(p);
     }
+
+    el('day-count').textContent = `day ${seasonDay} of ${SEASON_DAYS}`;
+    // The card under the map tells the player to press this button by name, so the name is
+    // the day's answer rather than a string in two places.
+    el('reset').textContent = day.nextLabel();
 
     const clockPill = el('pill-clock');
     clockPill.textContent = advice.hour;
@@ -406,7 +459,7 @@ export function boot() {
       for (const o of [0, 1, 4, 12]) press(`speed-${o}`, o === s);
     });
   }
-  el('reset').addEventListener('click', () => window.location.reload());
+  el('reset').addEventListener('click', nextDay);
 
   window.addEventListener('keydown', (e) => {
     if (e.key === ' ') {
@@ -439,11 +492,18 @@ export function boot() {
    */
   window.breakline = {
     world, painter,
+    SEASON_DAYS,
+    get seasonDay() { return seasonDay; },
+    nextDay,
     get day() { return day; },
     get fire() { return fire; },
     speed: (s) => { speed = s; },
     /**
-     * Back to 09:00 on the same ground, from the same seeds.
+     * Back to 09:00 on day 1, on the valley as it was made.
+     *
+     * The ground goes back with the clock, because a season has to be able to hand the
+     * country back: `world.reset()` restores fuel, lines and buildings. A baseline belongs to
+     * the day the seeds made, and the season checks below depend on there being a door to it.
      *
      * The animation clock starts the moment the page boots, so a screenshot taken a beat
      * later is a beat of simulated time further in. Everything visual here is reproducible
@@ -451,17 +511,11 @@ export function boot() {
      * lets a pixel baseline be pinned to those instead of to how fast the machine was.
      */
     reset() {
-      day = new Day(world, { seed: DAY_SEED });
-      fire = new Fire(world, { seed: FIRE_SEED });
-      painter.puffs.length = 0;
-      painter.terrainDirty = true;
-      painter.stateDirty = true;
+      world.reset();
+      seasonDay = 1;
+      morning(1);
       speed = 0;
       painter.render(fire, day, 0);
-      buildHouses();
-      hud();
-      drawStrip();
-      forecastNotes();
     },
     step(seconds) {
       // The rule the animation loop follows, applied as it goes rather than once at the

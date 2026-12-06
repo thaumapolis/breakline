@@ -42,6 +42,9 @@ const THREAT_LOOKAHEAD = 20;
  *  or to hold one of them for a long time with a wide line, and it is not enough to wall a
  *  3 km valley. A crew that spends it on the wrong hillside has nothing left at four
  *  o'clock, which is what a real crew has. */
+/** Days of fire weather a season gets before it is tallied and starts again. */
+export const SEASON_DAYS = 7;
+
 export const LABOUR_START = 520;
 
 /** How close a brand has to come down to a building for the building to take fire.
@@ -71,6 +74,12 @@ export function standingSentence(saved, of) {
   return `${saved} of ${of} buildings ${saved === 1 ? 'is' : 'are'} standing`;
 }
 
+/** Names in English: two take an "and", three take a comma and one. */
+function named(list) {
+  if (list.length <= 2) return list.join(' and ');
+  return `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}`;
+}
+
 /**
  * The hour the day first gets dry enough for moisture to stop slowing the law at all.
  *
@@ -95,17 +104,25 @@ export function dryHour(startHour, endHour) {
 const DAMP_IS_NEWS = 0.75;
 
 export class Day {
-  constructor(world, { seed = 4, startHour = 9, endHour = 19, strike = { at: 10.3, cell: null } } = {}) {
+  constructor(world, { seed = 4, number = 1, seasonDays = SEASON_DAYS, startHour = 9, endHour = 19, strike = { at: 10.3, cell: null } } = {}) {
     this.world = world;
     this.seed = seed;
+    // Which day of the season this is. 1 is the day the page opens on, and every
+    // sentence and seed in the game is chosen so that day 1 is the same day for everyone.
+    this.number = number;
+    this.seasonDays = seasonDays;
     this.startHour = startHour;
     this.endHour = endHour;
     this.hour = startHour;
     this.weather = weatherAt(startHour, seed);
     this.dryAt = dryHour(startHour, endHour);
     this.table = buildTable(this.weather.fmc, this.weather);
+    // A place that burned down yesterday is still down. The building belongs to the
+    // valley (`world.homesteads`) and the day only borrows it: `lost` is read from the
+    // record and written back to it, while `threat` and `flameMetres` are today's weather
+    // about today's fire and start again every morning.
     this.houses = world.homesteads.map((h) => ({
-      ...h, lost: false, threat: false, flameMetres: null,
+      ...h, lost: h.lost, record: h, threat: false, flameMetres: null,
     }));
     this.labour = LABOUR_START;
     this.cutMetres = 0;
@@ -146,6 +163,11 @@ export class Day {
       this.strike.cell = cell;
       if (fire.ignite(cell, this.table)) {
         this.say(this.hour, `lightning ${metresFrom(cell, this.world)} -- the day starts`);
+      } else {
+        // The only honest thing a strike can do on ground with nothing left to burn: go
+        // out. It is worth saying, because on a later day of the season it is the reward
+        // for having burnt the country out in front of the fire yesterday.
+        this.say(this.hour, `lightning ${metresFrom(cell, this.world)} -- and went out, with nothing on the ground to catch it`);
       }
     }
 
@@ -202,15 +224,116 @@ export class Day {
         && (nearest <= reach * THREAT_LOOKAHEAD || embers < EMBER_RADIUS_METRES * THREAT_LOOKAHEAD);
       if (house.lost) continue;
       if (nearest <= reach) {
-        house.lost = true;
-        house.threat = false;
-        this.say(this.hour, `${house.name} is alight -- the flame reached it across ${Math.round(nearest)} m of ground`);
+        this.#loseHouse(house, `the flame reached it across ${Math.round(nearest)} m of ground`);
       } else if (embers <= EMBER_RADIUS_METRES) {
-        house.lost = true;
-        house.threat = false;
-        this.say(this.hour, `${house.name} is alight -- a brand came down ${Math.round(embers)} m away, over the top of your line`);
+        this.#loseHouse(house, `a brand came down ${Math.round(embers)} m away, over the top of your line`);
       }
     }
+  }
+
+  /**
+   * Buildings the valley still has.
+   *
+   * Read off today's copy of the record, which carries yesterday's losses: `houses` is the
+   * valley's buildings for the whole season, and only `threat` and `flameMetres` are fresh
+   * each morning.
+   */
+  standing() {
+    let count = 0;
+    for (const h of this.houses) {
+      if (!h.lost) count += 1;
+    }
+    return count;
+  }
+
+  /**
+   * Whether the only move left is to start the country again.
+   *
+   * Two ways: the season has run its days, or nothing is left that a crew could defend. The
+   * second ends it early because four more mornings with every building down is not a losing
+   * position, it is an empty one, and the page would go on explaining the drag to nobody.
+   */
+  seasonOver() {
+    return this.number >= this.seasonDays || this.standing() === 0;
+  }
+
+  /**
+   * What the button that moves the season on has to be called, in the day's own words.
+   *
+   * The card under the map tells the player to press it, so the two cannot disagree about
+   * its name -- which is also why the label lives here rather than in the click handler.
+   *
+   * One label whether or not the clock is still running, because one press does one thing: it
+   * moves on. Pressing mid-day abandons a day that is going badly, which is what a bad
+   * forecast is for, so the button must not claim that only finished days count.
+   */
+  nextLabel() {
+    return this.seasonOver() ? 'New season' : 'Next day';
+  }
+
+  /**
+   * Hectares the valley has already been through this season.
+   *
+   * Ground with no stock left that nobody cut. It is a count rather than a tally, because
+   * the tally belongs to one fire and this belongs to the country: the front that made the
+   * scar may have been yesterday's, and the line that stops the next one may be its edge.
+   */
+  burntOutHa() {
+    const { fuel, load, cut } = this.world;
+    let cells = 0;
+    for (let i = 0; i < load.length; i += 1) {
+      // Bare rock has no stock either, and never had any: the sentence this feeds is about
+      // ground that *used to carry a fire*, so the valley's rock has to be asked separately.
+      // Measured on the shipped day: including it, a one-day season reported 743 ha -- the
+      // whole map, to the hectare -- against the 694 the fire actually took.
+      if (fuel[i] !== FUEL.BARREN && load[i] <= 0 && cut[i] !== 1) cells += 1;
+    }
+    return (cells * CELL * CELL) / 10000;
+  }
+
+  /**
+   * The morning sentence on day 2 and later: what the country remembers.
+   *
+   * Both halves come out of the valley rather than out of today's fire -- hectares of ground
+   * with no stock left that nobody cut, and the buildings the record says are down -- so the
+   * page cannot promise a fresh start the model has not given. Day 1 has nothing to remember
+   * and the caller does not ask.
+   */
+  memoryLine() {
+    const gone = this.houses.filter((h) => h.lost).map((h) => h.name);
+    const loss = gone.length === 0
+      ? 'every building is still standing'
+      : `${named(gone)} ${gone.length === 1 ? 'is' : 'are'} still down`;
+    return `Day ${this.number} of the season: ${this.burntOutHa().toFixed(0)} ha has burnt already, and ${loss}.`;
+  }
+
+  /**
+   * What a finished season is worth, in the two numbers the country keeps.
+   *
+   * The days counted are the days played, not `seasonDays`: a season that ended with the last
+   * building down on day 4 was four days long, and saying seven would round away the
+   * player's own defeat.
+   */
+  seasonSentence() {
+    // The building count belongs to the line under this one, which the readout writes from
+    // the day's own outcome; repeating it here would be the same number in two voices.
+    const why = this.standing() === 0
+      ? 'Nothing in the valley is left to defend.'
+      : `Day ${this.number} is the last of the season.`;
+    // On a one-day season the season total and the day total are the same measurement, and
+    // saying it twice reads as two facts. It is worth its own clause from day 2 onward.
+    const total = this.number > 1
+      ? ` ${this.burntOutHa().toFixed(0)} ha has burnt in ${this.number} ${this.number === 1 ? 'day' : 'days'}.`
+      : '';
+    return `${why}${total} Press ${this.nextLabel()} to start the valley again.`;
+  }
+
+  /** Burn a building down, in the valley as well as in the day. */
+  #loseHouse(house, how) {
+    house.lost = true;
+    house.record.lost = true;
+    house.threat = false;
+    this.say(this.hour, `${house.name} is alight -- ${how}`);
   }
 
   /**
@@ -269,6 +392,10 @@ export class Day {
         hour: clock(this.hour),
         tone: 'calm',
         lines: [
+          // Day 1 is the same day for everyone, so only later mornings have anything to
+          // report about the season: what the last fire left, and the fact that the crew
+          // arrives again regardless.
+          ...(this.number > 1 ? [this.memoryLine()] : []),
           // The hour before the strike is the only one the crew can spend without a fire
           // running, and the page used to mark it with a time and nothing else. The damp is
           // why it is cheap, and the number is the law's own.
@@ -277,7 +404,9 @@ export class Day {
           // card: what it cost, which the card under this one says in numbers, and that the
           // button is still live, which is the only move left.
           this.outcome !== null
-            ? 'The fire is done for today. Press New day for another forecast over the same valley.'
+            ? (this.seasonOver()
+              ? this.seasonSentence()
+              : `The fire is done for today. Press ${this.nextLabel()} for another forecast over the same valley.`)
             : this.hour < this.strike.at
               ? `Lightning is expected on the high ground around ${clock(this.strike.at)}. Cut your lines before it.`
               : 'Cut a line by dragging on the map. Light a backburn by tapping with the torch.',

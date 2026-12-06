@@ -17,7 +17,7 @@
  */
 
 import { CELL, CONSUMABLE_LOAD, FUEL, SUN, normalOf } from './world.js';
-import { BURNING, BURNT } from './fire.js';
+import { BURNING } from './fire.js';
 
 /** How black the ash left behind is, per fuel: the load, times the fraction a front
  *  actually burns off. Grass gives up 95 per cent of a light load and leaves a pale ash;
@@ -441,16 +441,21 @@ export class Painter {
   }
 
   paintState(fire) {
-    const { cols, rows, cut } = this.world;
+    const { cols, rows, cut, fuel, load } = this.world;
     const scar = this.scarPixels.data;
     const line = this.linePixels.data;
     let o = 0;
     let burnt = 0;
     for (let i = 0; i < cols * rows; i += 1, o += 4) {
-      if (fire && fire.state[i] === BURNT) {
-        // Only *where*, not what colour: the shade of ash is a property of the ground and is
-        // built with it (see `buildBase`), and the shading, contours and grain are applied to
-        // it at the field's resolution (see `paintLayer`).
+      // Ash is ground with no stock left, which is a fact about the valley rather than about
+      // the front that took it. `fire.state` says what burnt *today*, and a new day gets a new
+      // Fire, so a mask built from it repaints yesterday's scar as standing fuel: the model
+      // still refuses to burn that cell again, and the picture promises the opposite. `cut` is
+      // excluded because a line belongs to the line layer, and rock because it never had a
+      // stock to lose. Only *where*, not what colour: the shade of ash is a property of the
+      // ground and is built with it (see `buildBase`), and it is shaded at the field's own
+      // resolution (see `paintLayer`).
+      if (load[i] <= 0 && fuel[i] !== FUEL.BARREN && cut[i] !== 1) {
         burnt += 1;
         scar[o] = 255;
         scar[o + 1] = 255;

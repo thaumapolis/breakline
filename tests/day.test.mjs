@@ -20,7 +20,7 @@
 import { CELL, FUEL, makeWorld } from '../src/world.js';
 import { clock, dayMoisture } from '../src/weather.js';
 import { Fire, moistureFactor } from '../src/fire.js';
-import { Day, LABOUR_START } from '../src/day.js';
+import { Day, LABOUR_START, SEASON_DAYS, standingSentence } from '../src/day.js';
 
 let failures = 0;
 let checks = 0;
@@ -185,6 +185,93 @@ console.log('the day says when the morning stops holding the fire back');
   check('the fire is really slower in the morning than in the afternoon',
     moistureFactor(morning.day.weather.fmc) < 0.5 && moistureFactor(afternoon.day.weather.fmc) > 0.99,
     `morning ${moistureFactor(morning.day.weather.fmc).toFixed(2)} against afternoon ${moistureFactor(afternoon.day.weather.fmc).toFixed(2)}`);
+}
+
+console.log('');
+console.log('a season: the valley keeps what the day spent');
+{
+  // The shipped valley and the shipped day, played to 19:00 with nobody touching it, because
+  // the claim is about the morning after. Stepping a real day rather than writing
+  // `lost = true` by hand is the point: the loss reaches the country through one write in
+  // `#loseHouse`, and a fixture that poked the flag would pass with that write missing.
+  const world = makeWorld(20261205, 220, 150);
+  const first = new Day(world, { seed: 7 });
+  const fire = new Fire(world, { seed: 13 });
+  while (first.outcome === null) {
+    first.step(60, fire);
+    fire.step(60, first.table);
+  }
+  const burntToday = first.outcome.hectares;
+  const gone = first.houses.filter((h) => h.lost).map((h) => h.name);
+  check('an unattended day takes buildings, and not all of them',
+    first.outcome.saved >= 1 && gone.length === first.outcome.of - first.outcome.saved,
+    `${standingSentence(first.outcome.saved, first.outcome.of)}, ${burntToday.toFixed(0)} ha burnt`);
+  check('the loss is written into the country, not just into the day',
+    world.homesteads.filter((h) => h.lost).map((h) => h.name).join('|') === gone.join('|'),
+    `day says ${gone.join(', ') || 'nothing'}; the valley says ${world.homesteads.filter((h) => h.lost).map((h) => h.name).join(', ') || 'nothing'}`);
+  check('the season total on the first day is the day\'s own tally',
+    first.burntOutHa().toFixed(0) === burntToday.toFixed(0),
+    `season ${first.burntOutHa().toFixed(1)} ha against the fire's ${burntToday.toFixed(1)} ha -- bare rock carries no stock either, so a season that counts it reports the whole map`);
+
+  const second = new Day(world, { seed: 8, number: 2 });
+  check('the next morning is the same country',
+    second.houses.filter((h) => h.lost).map((h) => h.name).join('|') === gone.join('|')
+      && second.standing() === first.outcome.saved,
+    `day 2 starts with ${second.standing()} standing and ${gone.length} down`);
+  check('but today\'s forecast starts again every morning',
+    second.houses.every((h) => h.threat === false && h.flameMetres === null),
+    'no building inherits a threat that belongs to yesterday\'s wind');
+  check('and the morning says what the valley remembers, in the numbers the model has',
+    second.memoryLine().includes(`Day 2 of the season`)
+      && second.memoryLine().includes(`${first.burntOutHa().toFixed(0)} ha`)
+      && gone.every((name) => second.memoryLine().includes(name)),
+    second.memoryLine());
+  // The two ways a season ends, and the name the button has to carry.
+  check('a season has days, and the label only changes when they run out',
+    first.nextLabel() === 'Next day' && first.seasonOver() === false
+      && new Day(world, { seed: 7, number: SEASON_DAYS }).nextLabel() === 'New season',
+    `day 1 says "${first.nextLabel()}", day ${SEASON_DAYS} says "New season"`);
+  for (const h of world.homesteads) h.lost = true;
+  const cleared = new Day(world, { seed: 7, number: 2 });
+  check('a valley with nothing left to defend ends the season early',
+    cleared.standing() === 0 && cleared.seasonOver() && cleared.nextLabel() === 'New season',
+    `${cleared.nextLabel()} on day 2 of ${SEASON_DAYS}, because every building is down`);
+  check('and the season card says why rather than counting what is left',
+    cleared.seasonSentence().includes('Nothing in the valley is left to defend')
+      && !/of 3 buildings/.test(cleared.seasonSentence()),
+    cleared.seasonSentence());
+
+  // The other half of the promise: "New season" has to give the country back, ground as well
+  // as buildings, or the season is a one-way door with a friendly name.
+  world.reset();
+  const third = new Day(world, { seed: 7 });
+  check('a new season leaves no ground that has burnt',
+    third.burntOutHa() === 0 && world.load.every((l, i) => (l > 0) === (world.fuel[i] !== FUEL.BARREN)),
+    `${third.burntOutHa().toFixed(1)} ha burnt on the morning of the new season`);
+  check('and no building is still down',
+    third.standing() === 3 && world.homesteads.every((h) => !h.lost),
+    `${third.standing()} standing`);
+}
+
+console.log('');
+console.log('lightning on ground with nothing to catch goes out, and says so');
+{
+  // A burnt-out country is the reward for a good day, and the only honest thing a strike can
+  // do there is fail. `pickStrike` refuses dead ground and falls back to an arbitrary cell
+  // when there is none left, which is the branch that has to be able to say "it went out" --
+  // otherwise the page reports a day that starts with a fire the model refused to light.
+  const world = makeWorld(20261205, 60, 40);
+  world.load.fill(0);
+  const day = new Day(world, { seed: 7 });
+  const fire = new Fire(world, { seed: 13 });
+  while (day.hour < 11) {
+    day.step(60, fire);
+    fire.step(60, day.table);
+  }
+  const said = day.notes.map((n) => n.text).join(' ');
+  check('nothing lights, and the day says why',
+    fire.tally().alight === 0 && /went out, with nothing on the ground to catch it/.test(said),
+    said.slice(0, 110));
 }
 
 console.log('');

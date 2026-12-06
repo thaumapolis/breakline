@@ -98,6 +98,9 @@ canvas#map { display: block; width: 100%; height: auto; aspect-ratio: 22 / 15; t
 .panel { background: var(--panel); border: 1px solid var(--hair); border-radius: var(--r); padding: 12px; display: grid; gap: 12px; }
 .panel h2, .stage h2 { margin: 0; font-size: 11.5px; letter-spacing: .14em; text-transform: uppercase; color: var(--ember); font-weight: 700; }
 .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+/* The day of the season, sitting on the heading it belongs to. Same size as the heading,
+   deliberately un-emphasised: it is a fact about where you are, not another control. */
+.panel h2 .of { color: var(--ink-dimmer); letter-spacing: .06em; text-transform: none; font-weight: 600; }
 button { font: inherit; color: var(--ink); background: var(--panel-2); border: 1px solid var(--hair); border-radius: 8px;
   min-height: 44px; padding: 0 14px; cursor: pointer; }
 button[aria-pressed="true"] { border-color: #8a6a2c; background: #3a2c17; color: var(--ember); }
@@ -212,13 +215,13 @@ footer a { color: var(--ember); }
       </div>
 
       <div>
-        <h2>The day</h2>
+        <h2>The day <span class="of" id="day-count"></span></h2>
         <div class="row speeds" style="margin-top:7px">
           <button id="speed-0" aria-pressed="false">&#10073;&#10073;</button>
           <button id="speed-1" aria-pressed="true">1&times;</button>
           <button id="speed-4" aria-pressed="false">4&times;</button>
           <button id="speed-12" aria-pressed="false">12&times;</button>
-          <button id="reset" style="margin-left:auto">New day</button>
+          <button id="reset" style="margin-left:auto">Next day</button>
         </div>
         <canvas id="strip" aria-label="Forecast for the day: wind speed, wind direction and fuel moisture"></canvas>
         <p style="margin:5px 0 0;font-size:12.5px;color:var(--ink-dimmer)">The strip is the forecast the fire is actually given: wind speed (amber), wind direction (cream, higher means veering), moisture in the dead grass (blue, lower means drier). The dashed blue line is <b id="dry-hour">&mdash;</b>, the hour the grass gets dry enough that damp stops slowing the fire; at <b id="dry-hour-from">&mdash;</b> it holds the same ground to <b id="dry-early">&mdash;</b> per cent of that speed. Lightning is expected on the ridge around <b id="strike-hour">&mdash;</b>.</p>
@@ -245,9 +248,10 @@ footer a { color: var(--ember); }
     <details>
       <summary>How this works, and what is invented</summary>
       <h3>How the day goes</h3>
-      <p>The day runs from 09:00 to 19:00 and starts with nothing alight: lightning finds the ridge around 10:18, and where it lands is the hand you are dealt. The clock is under the map, <code>space</code> pauses, and <b>New day</b> starts the same valley over.</p>
+      <p>The day runs from 09:00 to 19:00 and starts with nothing alight: lightning finds the ridge around 10:18, and where it lands is the hand you are dealt. The clock is under the map, <code>space</code> pauses, and <b>Next day</b> moves the season on &mdash; press it in the middle of a day if the forecast is bad and you would rather spend the crew on the next one.</p>
       <p>You have <b>one crew and one shift</b>: 520 metres of line, spent as you cut, and not regained today. Cutting is not the same price everywhere &mdash; a 15 m cell of grass costs 15 m of crew, heath costs 28.5, and forest costs 51, because felling a eucalypt by hand is what it is. So 520 m buys about 34 cells of grass line or 10 cells of forest line, and <i>where</i> you cut is a decision as much as <i>that</i> you cut. The green bar under the tools is what is left. Where forest is the problem, the torch is usually cheaper than the saw: burn the fuel off before the fire gets to it, and the fire that arrives has nothing to eat.</p>
       <p>You are scored on two numbers, and the board says both at the end of the day: how many of the three buildings are still standing, and how much of the valley has burnt. They do not always agree, and the interesting days are the ones where you have to choose.</p>
+      <p><b>The season.</b> Seven days, and the country keeps what it loses between them. Ground that burnt yesterday is ash this morning, so next afternoon's lightning has less to catch and yesterday's scar is a firebreak you got for nothing; a building that came down on day two is still down on day five. Only <b>New season</b> &mdash; the name the button takes on day seven, and on the first morning after the last building goes up &mdash; puts the valley back the way it was made.</p>
       <p><b>Reading the map.</b> The shading is the ground itself, lit from the north-west, drawn from the same elevation field the fire uses to decide how fast it climbs. The thin lines are contours every 20 m with a heavier line every fifth one, so a slope you can see is a slope the fire can use. Colour is fuel: gold is grass, mid-green heath, dark green forest, grey is bare rock, and the blue thread is the creek, which is the one line already cut for you. A line you have cut is drawn pale and crisp; burnt ground goes to ash.</p>
       <h3>The three numbers that move the fire</h3>
       <p><b>Wind.</b> Rate of spread is multiplied by <code>exp(0.33 U)</code> for a wind of U metres a second. Measured out of the model, a head fire in dry grass runs 1.5 m/min at nil wind, 3.5 at 10 km/h, 14.5 at 25 and 24 at 40 &mdash; inside the 2 to 25 m/min band the CSIRO <a href="https://research.csiro.au/vestamk2/wp-content/uploads/sites/443/2021/12/Vesta-Mk-2-users-guide-2021_a.pdf" rel="noopener">Vesta Mk 2 guide</a> gives for a free-burning Australian fire. A fire running <i>against</i> the wind measures a fifth of the head.</p>
@@ -265,7 +269,7 @@ footer a { color: var(--ember); }
   </section>
 
   <footer>
-    <p>One file, no network, nothing stored. Source and golden screenshots: <a href="https://github.com/thaumapolis/breakline">thaumapolis/breakline</a>. The valley is the same for everyone; <b>New day</b> restarts it.</p>
+    <p>One file, no network, nothing stored. Source and golden screenshots: <a href="https://github.com/thaumapolis/breakline">thaumapolis/breakline</a>. The valley is the same for everyone, and the same for seven days at a stretch.</p>
   </footer>
 </div>
 <script type="module" src="src/app.js"></script>

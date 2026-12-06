@@ -112,10 +112,11 @@ for (const viewport of VIEWPORTS) {
   page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
   console.log(`\n== ${viewport.name} ${viewport.width}x${viewport.height} ==`);
 
-  // A fixture that changes the ground reloads rather than resetting. `reset()` rewinds the
-  // weather and the fire, but the ground is the ground: a cell already marked cut stays cut,
-  // and `cutAt` refuses it -- so a fixture that lays fresh fuel over an old line would go on
-  // measuring a line it never cut. Reloading is the only honest zero.
+  // Every fixture starts from a reload rather than from `reset()`, which is now also a
+  // rewind of the country (see the season checks below, which would go red if it were not).
+  // The reload is still the zero, because a fixture touches page state as well as model
+  // state -- one of them overwrites the fuel array, several set `day.labour` -- and only a
+  // fresh document promises that nothing the previous check wrote is still there.
   const fresh = async () => {
     await page.goto(pageUrl);
     await page.waitForFunction(() => window.breakline !== undefined, { timeout: 20000 });
@@ -560,15 +561,121 @@ for (const viewport of VIEWPORTS) {
       outcome: b.day.outcome,
       saved,
       verdict: document.getElementById('verdict').textContent,
+      // The card names the control, so the contract is that the two agree -- not that the
+      // answer is any particular word. A season that ends on day 1, because the last
+      // building went up, tells you to start a season; a day that ends says tomorrow.
+      button: document.getElementById('reset').textContent,
     };
   });
   const sentence = over === null || over.outcome === null
     ? ''
     : `${over.saved} of ${over.outcome.of} buildings ${over.saved === 1 ? 'is' : 'are'} standing`;
-  check(`${viewport.name}: the day's last card says the price and the move left`,
+  check(`${viewport.name}: the day's last card says the price and names the button`,
     over.outcome !== null && over.verdict.includes(sentence)
-      && over.verdict.includes('New day') && !/dragging/i.test(over.verdict),
-    over.outcome === null ? 'the day never ended, so there is no last card' : over.verdict.replace(/\s+/g, ' ').slice(0, 118));
+      && over.verdict.includes(over.button) && !/dragging/i.test(over.verdict),
+    over.outcome === null ? 'the day never ended, so there is no last card' : `${over.verdict.replace(/\s+/g, ' ').slice(0, 96)} [${over.button}]`);
+
+  // == The season ==
+  //
+  // Day 2 claims to be the same valley, and that claim is the reason a season exists rather
+  // than a new game over. Both directions are checked through the button a player presses:
+  // what the country remembers overnight, and what "New season" is allowed to forget.
+  await fresh();
+  const remember = await page.evaluate((fuel) => {
+    const b = window.breakline;
+    // The same predicate `Day.burntOutHa` uses, rock included in the exclusion: a cell of
+    // bare stone has no stock and no cut flag, so counting it as burnt would put ~35 ha of
+    // the valley's geology down as fire damage and fail the reset check for the wrong reason.
+    const burnt = () => {
+      let cells = 0;
+      for (let i = 0; i < b.world.load.length; i += 1) {
+        if (b.world.fuel[i] !== fuel.BARREN && b.world.load[i] <= 0 && b.world.cut[i] !== 1) cells += 1;
+      }
+      return cells;
+    };
+    // Ash cells on the canvas, read from the mask the painter blits with. `morning()` builds a
+    // new Fire, so a mask keyed to what burnt *today* comes back empty every morning and the
+    // valley looks untouched at 09:00 on day 2 while the model refuses to burn it again. That
+    // was the state of the shipped page: found in a screenshot, by no assertion that existed.
+    const ash = () => b.painter.scarPixels.data.reduce((n, a, k) => (k % 4 === 3 && a === 255 ? n + 1 : n), 0);
+    b.step(10.5 * 3600);
+    const before = {
+      number: b.day.number,
+      burnt: burnt(),
+      ash: ash(),
+      lost: b.day.houses.filter((h) => h.lost).map((h) => h.name),
+      rows: [...document.querySelectorAll('#houses .house')].map((r) => r.className),
+    };
+    document.getElementById('reset').click();
+    const after = {
+      number: b.day.number,
+      hour: b.day.hour,
+      burnt: burnt(),
+      lost: b.day.houses.filter((h) => h.lost).map((h) => h.name),
+      rows: [...document.querySelectorAll('#houses .house')].filter((r) => r.classList.contains('lost')).length,
+      count: document.getElementById('day-count').textContent,
+      verdict: document.getElementById('verdict').textContent,
+      alight: b.fire.tally().alight,
+      ash: ash(),
+    };
+    return { before, after };
+  }, FUEL);
+  check(`${viewport.name}: the next morning is the same country, at 09:00, with nothing alight`,
+    remember.after.number === 2 && remember.after.hour === 9 && remember.after.alight === 0
+      && remember.after.burnt === remember.before.burnt && remember.before.burnt > 0,
+    `day ${remember.before.number} -> ${remember.after.number}: ${remember.before.burnt} burnt cells carried over to ${remember.after.burnt}, clock ${remember.after.hour}, ${remember.after.alight} alight`);
+  check(`${viewport.name}: a lost building is lost the next morning, on the map and on the board`,
+    remember.before.lost.length >= 1 && remember.after.lost.length === remember.before.lost.length
+      && remember.after.rows === remember.before.lost.length,
+    `day 1 lost ${remember.before.lost.join(', ') || 'nothing'}; day 2 lists ${remember.after.lost.length} lost, board shows ${remember.after.rows}`);
+  check(`${viewport.name}: yesterday's scar is still on the map this morning`,
+    remember.before.ash === remember.before.burnt && remember.before.burnt > 1000
+      && remember.after.ash >= remember.before.ash,
+    `${remember.before.ash} cells masked as ash on the day the fire ran, ${remember.after.ash} the next morning, against ${remember.before.burnt} cells with no stock left`);
+  check(`${viewport.name}: the morning card says which day it is and what the valley remembers`,
+    /^day 2 of \d+$/.test(remember.after.count)
+      && remember.after.verdict.includes('Day 2 of the season')
+      && remember.after.verdict.includes('has burnt already'),
+    `${remember.after.count}: ${remember.after.verdict.replace(/\s+/g, ' ').slice(0, 100)}`);
+
+  // The other half: a season that runs out has to give the valley back. Played by clicking
+  // through the calendar with the clock stopped, so that the only thing that can make it fail
+  // is the season itself and not where a fire happened to get to.
+  await fresh();
+  const cycle = await page.evaluate((fuel) => {
+    const b = window.breakline;
+    const burnt = () => {
+      let cells = 0;
+      for (let i = 0; i < b.world.load.length; i += 1) {
+        if (b.world.fuel[i] !== fuel.BARREN && b.world.load[i] <= 0 && b.world.cut[i] !== 1) cells += 1;
+      }
+      return cells;
+    };
+    // Spend part of a day first, so that a reset which only rewinds the clock is caught.
+    b.step(6 * 3600);
+    const spent = { burnt: burnt(), cut: b.day.cutAt(b.world.homesteads[0].y * b.world.cols + b.world.homesteads[0].x, b.fire) };
+    const labels = [];
+    for (let i = 0; i < b.SEASON_DAYS; i += 1) {
+      labels.push(document.getElementById('reset').textContent);
+      document.getElementById('reset').click();
+    }
+    return {
+      labels,
+      days: b.SEASON_DAYS,
+      spent,
+      number: b.day.number,
+      burnt: burnt(),
+      lostRows: [...document.querySelectorAll('#houses .house')].filter((r) => r.classList.contains('lost')).length,
+      count: document.getElementById('day-count').textContent,
+    };
+  }, FUEL);
+  check(`${viewport.name}: the season runs out and hands the valley back`,
+    cycle.labels.length === cycle.days
+      && cycle.labels.slice(0, -1).every((l) => l === 'Next day')
+      && cycle.labels[cycle.labels.length - 1] === 'New season'
+      && cycle.number === 1 && cycle.burnt === 0 && cycle.lostRows === 0
+      && /^day 1 of \d+$/.test(cycle.count),
+    `labels ${cycle.labels.join('/')} for a ${cycle.days}-day season; back at day ${cycle.number} with ${cycle.burnt} burnt cells (the day had spent ${cycle.spent.burnt}) and ${cycle.lostRows} lost rows`);
   check(`${viewport.name}: no console errors`, errors.length === 0, errors.slice(0, 3).join(' | '));
   await ctx.close();
 }

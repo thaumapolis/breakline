@@ -275,13 +275,29 @@ export function makeWorld(seed, cols, rows) {
   const load = new Float32Array(count);
   for (let i = 0; i < count; i += 1) load[i] = CONSUMABLE_LOAD[fuel[i]];
 
-  return {
+  // Everything a season changes, taken before any of it has been. A front takes the load,
+  // a line takes the load and the fuel, and a burning building takes itself out of the
+  // list; nothing else about the valley moves. The page needs this to start a new season,
+  // and the screenshot harness needs it more: a frame pinned to a baseline has to be the
+  // same valley as the frame the baseline was painted from, however much fire there was
+  // in between.
+  const pristine = { load: load.slice(), cut: cut.slice(), fuel: fuel.slice() };
+
+  const world = {
     seed, cols, rows, count,
     elev, fuel, cut, wet, site, load,
     creek,
     homesteads,
     metres: { east: cols * CELL, north: rows * CELL },
+    /** Put the country back the way it was made, and every building back on its legs. */
+    reset() {
+      load.set(pristine.load);
+      cut.set(pristine.cut);
+      fuel.set(pristine.fuel);
+      for (const h of homesteads) h.lost = false;
+    },
   };
+  return world;
 }
 
 /** Rise over run from the four neighbours, ignoring the edges. */
