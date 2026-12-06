@@ -39,7 +39,7 @@ Rate of spread comes from a Rothermel-shaped wind and slope factor applied to pe
 
 | Control | What it does |
 | --- | --- |
-| **Drag on the map** | Cut line with the crew. 15 m or 45 m wide, chosen under **Line width**. Ground that is alight is refused — a crew does not fell into a fire. |
+| **Drag on the map** | Cut line with the crew. 15 m or 45 m wide, chosen under **Line width**, which also prints what the flame in front of you asks for and dims a width short of it. Ground that is alight is refused — a crew does not fell into a fire. |
 | **Light a backburn** | Switch the gesture to the torch: tap or drag to set fuel alight where you want it. |
 | **Cool the edge** | Switch the gesture to the mop: tap or drag where the front is leaning on ground with nothing left on it — your line, yesterday's scar, bare rock. One cell of edge for 15 m of crew, and only while the flame stands under **1.2 m**. |
 | **`‖` 1× 4× 12×**, `Space` | How fast the afternoon runs -- the day is 6.7 minutes of wall clock at 1× and 33 s at 12×. `Space` pauses and resumes. On a phone held upright the strip sits under the clock, inside the frame: it is the control you reach for while watching, and the rail is a screen away there. |

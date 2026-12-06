@@ -200,6 +200,12 @@ canvas#map { display: block; width: 100%; height: auto; aspect-ratio: 22 / 15; t
 button { font: inherit; color: var(--ink); background: var(--panel-2); border: 1px solid var(--hair); border-radius: 8px;
   min-height: 44px; padding: 0 14px; cursor: pointer; }
 button[aria-pressed="true"] { border-color: #8a6a2c; background: #3a2c17; color: var(--ember); }
+/* The width row, judged against the fire. The number is the same one the board prints, which
+   is why it is a figure and not a sentence; the dimming is the comparison made for you, and
+   it stays a *dim* rather than a lock, because a narrow line is still worth cutting when the
+   crew cannot afford anything else and half a line beats none. */
+#line-need { font-size: 12.5px; color: var(--ember); font-variant-numeric: tabular-nums; }
+#brush-row button.dimmed { color: var(--ink-dimmer); border-color: #4a3c2a; }
 button.big { min-height: 50px; font-weight: 600; }
 button:disabled { opacity: .55; cursor: default; }
 .speeds { display: flex; gap: 6px; }
@@ -333,8 +339,14 @@ footer a { color: var(--ember); }
         </div>
         <div class="row" id="brush-row" style="margin-top:7px">
           <span style="font-size:13px;color:var(--ink-dim)">Line width</span>
-          <button id="brush-1" aria-pressed="true">15 m</button>
-          <button id="brush-2" aria-pressed="false">45 m</button>
+          <button id="brush-1" aria-pressed="true" aria-describedby="line-need">15 m</button>
+          <button id="brush-2" aria-pressed="false" aria-describedby="line-need">45 m</button>
+          <!-- What the fire in front of you asks for, said where the width is chosen: on a
+               phone held upright the board that prints "Line needed" is a screen below the
+               buttons, and a number you have to remember across a scroll is a number the
+               decision does not get. Hidden while nothing is alight, because then no width is
+               wrong. -->
+          <span id="line-need" class="need" hidden></span>
         </div>
         <!-- One helper for the tool that is actually pressed. The mop's paragraph used to sit
              under all three buttons, which told a first-timer that the saw works from a fire
@@ -342,7 +354,7 @@ footer a { color: var(--ember); }
              the forest stood, dark char on the flats -- so "black ground" matches part of it and
              contradicts the rest: the sentence has to match the picture, so it names the thing
              the three have in common instead. -->
-        <p class="toolhelp" data-tool="cut">Drag across the country to open line. What a cell costs is what grows on it &mdash; <b>15 m</b> of crew through grass, <b>28.5 m</b> through heath, <b>51 m</b> through forest &mdash; and how wide the line has to be comes from the flame in front of it, at <b>1.5 flame lengths</b>.</p>
+        <p class="toolhelp" data-tool="cut">Drag across the country to open line. What a cell costs is what grows on it &mdash; <b>15 m</b> of crew through grass, <b>28.5 m</b> through heath, <b>51 m</b> through forest &mdash; and how wide the line has to be comes from the flame in front of it, at <b>1.5 flame lengths</b>: the amber figure beside <b>Line width</b> is that number now, and a button dimmed under it will not hold.</p>
         <p class="toolhelp" data-tool="light" hidden>Tap to put fire on the ground yourself, so that when the wind turns there is nothing left for it to eat. It runs with the wind you have rather than the one you are waiting for, and it spends only fuel &mdash; the crew does not work it.</p>
         <p class="toolhelp" data-tool="mop" hidden>Work the edge where it leans on ground with nothing left on it &mdash; your line, yesterday&rsquo;s scar, bare rock &mdash; and only where the flame stands under <b>1.2 m</b>, which is as close as a person with hand tools can stand. A cell of edge costs <b>15 m</b> of crew whatever it grows, so every cell cooled is a cell of line not cut.</p>
         <div class="meter" style="margin-top:8px" aria-hidden="true"><i id="labour-bar" style="width:100%"></i></div>

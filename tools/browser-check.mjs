@@ -630,10 +630,18 @@ for (const viewport of VIEWPORTS) {
   await fresh();
   const calm = await page.evaluate(() => {
     window.breakline.step(30 * 60);
-    return document.getElementById('verdict').textContent;
+    return {
+      verdict: document.getElementById('verdict').textContent,
+      needHidden: document.getElementById('line-need').hidden,
+      dimmed: ['brush-1', 'brush-2'].filter((id) => document.getElementById(id).classList.contains('dimmed')).length,
+    };
   });
   check(`${viewport.name}: the calm morning says what the damp is worth`,
-    /per cent of its afternoon speed/.test(calm), calm.replace(/\s+/g, ' ').slice(0, 130));
+    /per cent of its afternoon speed/.test(calm.verdict), calm.verdict.replace(/\s+/g, ' ').slice(0, 130));
+  // While nothing is alight no width is wrong, and a row that judged the player's choice
+  // against a fire that does not exist would teach the wrong lesson about the rule.
+  check(`${viewport.name}: with nothing alight the width row does not rule on a width`,
+    calm.needHidden && calm.dimmed === 0, `amber figure hidden: ${calm.needHidden}; dimmed buttons: ${calm.dimmed}`);
 
   // The readout has to be the model, restated rather than re-invented -- and it has to be
   // the model for a fire that is actually burning, so this lights a patch of the valley
@@ -659,6 +667,12 @@ for (const viewport of VIEWPORTS) {
       need: num('st-need'), modelNeed: 1.5 * t.flame,
       clock: document.getElementById('pill-clock').textContent.trim(),
       verdict: document.getElementById('verdict').textContent.trim(),
+      needNote: document.getElementById('line-need').textContent.trim(),
+      needHidden: document.getElementById('line-need').hidden,
+      buttons: ['brush-1', 'brush-2'].map((id) => ({
+        metres: Number(document.getElementById(id).textContent.replace(/\D+/g, '')),
+        dimmed: document.getElementById(id).classList.contains('dimmed'),
+      })),
     };
   });
   check(`${viewport.name}: a lit patch is a burning fire`, readout.lit > 0 && readout.alight > 0,
@@ -673,6 +687,38 @@ for (const viewport of VIEWPORTS) {
     `${readout.need} m against ${readout.modelNeed.toFixed(1)} m for a ${readout.flame} m flame`);
   check(`${viewport.name}: the page has something true to say about the hour`,
     readout.verdict.length > 40 && /\d/.test(readout.verdict), readout.verdict.slice(0, 72));
+
+  // The width row repeats the board's number beside the buttons that spend it, because held
+  // upright on a phone the board is a screen below the tools. Asserted against the labels the
+  // player reads and the figure the board prints -- a check that restated either would pass
+  // while the row lay about one of them.
+  check(`${viewport.name}: the width row carries the board's figure and judges each label by it`,
+    !readout.needHidden && readout.needNote.includes(String(readout.need))
+      && readout.buttons.every((b) => b.dimmed === (b.metres < readout.need)),
+    `${readout.needNote} -- ${readout.buttons.map((b) => `${b.metres} m ${b.dimmed ? 'under' : 'enough'}`).join(', ')}`
+      + ` against ${readout.need} m on the board`);
+
+  // And the comparison has to bite on the day as shipped, not only on a fire the check lit by
+  // hand: at 13:30 the strike has the ridge in crowns and the narrow width stops being enough.
+  // This is the hour the README's figures are painted at, so the number below is quotable.
+  await fresh();
+  const crown = await page.evaluate(() => {
+    window.breakline.step(4.5 * 3600);
+    return {
+      need: Number(document.getElementById('st-need').textContent),
+      note: document.getElementById('line-need').textContent.trim(),
+      hidden: document.getElementById('line-need').hidden,
+      buttons: ['brush-1', 'brush-2'].map((id) => ({
+        metres: Number(document.getElementById(id).textContent.replace(/\D+/g, '')),
+        dimmed: document.getElementById(id).classList.contains('dimmed'),
+      })),
+    };
+  });
+  check(`${viewport.name}: on the crown afternoon the narrow width is marked as one that will not hold`,
+    !crown.hidden && crown.need > 15 && crown.note.includes(String(crown.need))
+      && crown.buttons.every((b) => b.dimmed === (b.metres < crown.need))
+      && crown.buttons[0].dimmed && !crown.buttons[1].dimmed,
+    `${crown.note} -- ${crown.buttons.map((b) => `${b.metres} m ${b.dimmed ? 'under' : 'enough'}`).join(', ')}`);
 
   // The width rule, end to end through the bundle. The two runs differ in one thing -- how
   // many cells wide the line is -- so the ground is set to one fuel along the band and labour

@@ -33,6 +33,16 @@ const el = (id) => document.getElementById(id);
  *  one sentence while the fire keeps moving, short enough that it is not a second HUD. */
 const NOTE_ON_SCREEN_SECONDS = 5;
 
+/** The two widths the saw offers, in metres, keyed by the button that chooses them.
+ *
+ *  A brush of radius r opens (2r - 1) cells across, because `applyAt` keeps the cells whose
+ *  centre lies under the disc. The button labels are these numbers and nothing else derives
+ *  them, so `tools/browser-check.mjs` holds label and geometry together -- a width row whose
+ *  printed metres had drifted from the line it cuts would be the one place this page lies
+ *  about width, which is the whole subject.
+ */
+const BRUSH_WIDTHS = new Map([['brush-1', CELL], ['brush-2', 3 * CELL]]);
+
 // Which note the map has already spoken. A wall-clock expiry needs a timer of its own because
 // the day is pauseable: a refusal that vanished when the clock stopped is no answer at all.
 let surfacedSeq = 0;
@@ -363,7 +373,18 @@ export function boot() {
     const flaming = t.alight > 0 && t.flame >= SMOTHERING_FLAME;
     el('st-ros').textContent = flaming ? (fire.lastMaxROS * 60).toFixed(1) : '\u2014';
     el('st-flame').textContent = flaming ? t.flame.toFixed(1) : '\u2014';
-    el('st-need').textContent = flaming ? (1.5 * t.flame).toFixed(0) : '\u2014';
+    const need = 1.5 * t.flame;
+    el('st-need').textContent = flaming ? need.toFixed(0) : '\u2014';
+    // The same figure at the point of choice. Held upright on a phone the board is a screen
+    // below the tools, and a number the player has to carry across a scroll is a number the
+    // decision never gets. A width short of the flame is dimmed, not locked, because a line
+    // the crew can only half afford is still worth more than the line it cannot afford at all.
+    const needNote = el('line-need');
+    needNote.hidden = !flaming;
+    if (flaming) needNote.textContent = `this flame needs ${need.toFixed(0)} m`;
+    for (const [id, metres] of BRUSH_WIDTHS) {
+      el(id).classList.toggle('dimmed', flaming && metres < need);
+    }
     el('st-ha').textContent = t.hectares.toFixed(0);
 
     for (const house of day.houses) {
