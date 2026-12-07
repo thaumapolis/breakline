@@ -2,7 +2,7 @@
  * The figures the README publishes, painted from the page's own state seam.
  *
  *   node tools/capture-docs.mjs        # docs/page.jpg, shot-phone.jpg, shot-landscape.jpg,
-                                      # docs/answer.jpg, thumb.png
+                                      # docs/answer.jpg, docs/try.jpg, thumb.png
  *
  * Two figures are the map alone, captured by asking for the canvas element rather than the
  * page, so they are the map and nothing else: `docs/thumb.png`, the picture this repository
@@ -78,6 +78,12 @@ const LIT_CELL = [150, 75];
 const CARD_MINUTE = 3.5 * 3600;
 const PLUME_MINUTE = 4.0 * 3600;
 
+/** The chalk figure's drag: 34 cells of grass along row 96, the run the pencil's own check
+ *  measures. Hard numbers rather than a search, so the figure cannot quietly become a
+ *  different experiment every time it is repainted. */
+const CHALK_ROW = 96;
+const CHALK_CELLS = 34;
+
 // `note` is what each figure does with the answer line over the map.
 //
 // The documentary three and the thumbnail are `quiet`: that line is a five-second answer to a
@@ -85,6 +91,8 @@ const PLUME_MINUTE = 4.0 * 3600;
 // long the run had taken since the day last spoke. `refusal` is the opposite -- the answer is
 // the subject -- and it is the one gesture the page refuses in front of you, because the
 // refusal is the sentence a newcomer most needs to see.
+// `chalk` leaves the answer up too, for the same reason: the pencil is worth nothing without
+// the sentence it earns, and the honest sentence here is the flat one.
 const FIGURES = [
   { file: 'docs/page.jpg', width: 1600, height: 800, dpr: 1, touch: false, note: 'quiet' },
   { file: 'docs/shot-phone.jpg', width: 390, height: 844, dpr: 2.75, touch: true, note: 'quiet' },
@@ -92,6 +100,15 @@ const FIGURES = [
   { file: 'docs/thumb.png', width: 1520, height: 900, dpr: 2, touch: false, element: '#map',
     note: 'quiet', seconds: CARD_MINUTE, lit: true },
   { file: 'docs/answer.jpg', width: 1600, height: 800, dpr: 1, touch: false, note: 'refusal' },
+  // A chalk line across the grass belt -- 34 cells, 510 m of the 520 m shift -- and the look
+  // run over it. The front never reaches the line, so the model says so and says the half hour
+  // comes out the same either way. That is the pencil's best argument, not a flattering one:
+  // it is the answer that would have cost a shift to learn the other way round.
+  //
+  // Two device pixels where the documentary three get one, because the subject here is a mark
+  // 15 m across: at dpr 1 on this framing a chalked cell is three pixels and the line reads as
+  // a smudge, which is the difference between a picture of the feature and a picture of a bug.
+  { file: 'docs/try.jpg', width: 1600, height: 800, dpr: 2, touch: false, note: 'chalk' },
   // The map alone, because what it shows is a column of smoke and the page around it would
   // only say "a browser window". Same fire as the card, an hour later, for the reason on
   // `PLUME_MINUTE`; the two of them are the only figures that are not 13:30.
@@ -112,7 +129,7 @@ for (const figure of FIGURES) {
   const page = await context.newPage();
   await page.goto(pageUrl);
   await page.waitForFunction(() => window.breakline !== undefined, { timeout: 20000 });
-  await page.evaluate(({ seconds, note, lit }) => {
+  await page.evaluate(({ seconds, note, lit, chalk }) => {
     const b = window.breakline;
     b.reset();
     if (lit !== null) {
@@ -128,11 +145,27 @@ for (const figure of FIGURES) {
       const i = lit[Math.floor(lit.length / 2)];
       b.cut(i % b.world.cols, Math.floor(i / b.world.cols));
     }
+    if (note === 'chalk') {
+      // The pencil across the belt, then the look over it: the mark, the price, the answer.
+      const w = b.world;
+      b.tryLine(true);
+      let marked = 0;
+      for (let x = Math.round(w.cols * 0.18); x < w.cols * 0.85 && marked < chalk.cells; x += 1) {
+        const i = chalk.row * w.cols + x;
+        if (w.cut[i] !== 0 || w.load[i] <= 0 || b.fire.state[i] !== 0) continue;
+        b.chalk(x, chalk.row);
+        marked += 1;
+      }
+      b.lookAhead();
+    }
     if (note === 'quiet') document.getElementById('note-card').hidden = true;
   // `LIT_AT` and `LIT_CELL` are this file's constants; the page has never heard of them, so
-  // the whole instruction travels in the argument rather than being read off the scope.
+  // the whole instruction travels in the argument rather than being read off the scope. The
+  // chalk figure learned this the hard way: an evaluate that names a module constant throws
+  // `ReferenceError` inside the page, where no stack reaches the file that wrote it.
   }, { seconds: figure.seconds ?? MINUTE, note: figure.note,
-    lit: figure.lit === true ? { at: LIT_AT, cell: LIT_CELL } : null });
+    lit: figure.lit === true ? { at: LIT_AT, cell: LIT_CELL } : null,
+    chalk: { row: CHALK_ROW, cells: CHALK_CELLS } });
   const readout = await page.evaluate(() => {
     const text = (id) => document.getElementById(id).textContent.trim();
     return ['pill-clock', 'pill-wind', 'pill-labour', 'st-ros', 'st-flame', 'st-need', 'st-ha']
