@@ -17,7 +17,7 @@
  */
 
 import { CELL, CONSUMABLE_LOAD, FUEL, SUN, normalOf } from './world.js';
-import { BURNING, BURNT } from './fire.js';
+import { BURNING, BURNT, buildTable, windAssist } from './fire.js';
 import { stateAt } from './readback.js';
 import { HAND_FLAME_MAX } from './day.js';
 import { airTravel } from './weather.js';
@@ -98,6 +98,20 @@ const TRY_COLOUR = [240, 238, 226];
 // whichever of them it is standing on. So a chalked cell alternates bright and dark, and the
 // boundary of the whole proposal is stroked at screen resolution on top.
 const TRY_SHADE = [22, 20, 17];
+/** The two answers the ground gives the wind, and the two reasons the picture has both.
+ *
+ *  A face the wind is driving a fire up runs up to ten times the flat rate and gets lit; a face
+ *  it is driving a fire down runs at a third and gets shaded. Drawn that way -- light and dark,
+ *  composited with `overlay` -- rather than as two coloured tints, because the layer has to sit
+ *  on gold grass and near-black forest in the same view and a *tint* only shows on one of them:
+ *  an amber wash at the strength that reads on grass was measured to leave the forest untouched,
+ *  and a pale one that reads on both lay over the valley like weather, which is the failure mode
+ *  the key under the map exists to prevent. Light and dark keep the ground's own hue, so the
+ *  key's claim that colour is fuel survives the layer, and the eye gets the one thing it can
+ *  actually read off a shaded relief map: which way the light -- here, the wind -- is coming from.
+ */
+const ASSIST_FAST = [244, 228, 200];
+const ASSIST_SLOW = [36, 46, 58];
 // Ash, not charcoal. Ground that has burnt is a pale grey-brown, and painting it near-black
 // turned the aftermath into a silhouette: at the old [52 45 40] the whole burnt bank sat
 // within 20 of 255 of the page's own background, so the country the fire had spared -- the
@@ -172,6 +186,8 @@ export const MAP_COLOURS = {
   // In this table rather than inline in the key so the swatch is the colour the map draws.
   forecast: `rgb(${FORECAST.join(' ')})`,
   tried: `rgb(${TRY_COLOUR.join(' ')})`,
+  assist: `rgb(${ASSIST_FAST.join(' ')})`,
+  assistSlow: `rgb(${ASSIST_SLOW.join(' ')})`,
 };
 
 /** Where a read-back puts the front: the page's own amber, `--ember`, laid on as a wash.
@@ -577,6 +593,24 @@ export class Painter {
     this.foreCtx = this.fore.getContext('2d');
     this.forePixels = this.foreCtx.createImageData(world.cols, world.rows);
     this.projection = null;
+    // The wind read off the ground: `windAssist` per cell, painted into its own canvas the way
+    // the forecast has one. Null is the question not being asked; the array is scratch either
+    // way, so the first press costs no allocation.
+    this.assist = null;
+    this.assistField = new Float32Array(world.count);
+    this.assistCanvas = document.createElement('canvas');
+    this.assistCanvas.width = world.cols;
+    this.assistCanvas.height = world.rows;
+    this.assistCtx = this.assistCanvas.getContext('2d');
+    this.assistPixels = this.assistCtx.createImageData(world.cols, world.rows);
+    // Public like `firelight`, so a check can put the layer up, take it away, and compare the
+    // two frames pixel for pixel instead of trusting the button.
+    this.assistStyle = { fast: ASSIST_FAST, slow: ASSIST_SLOW, fastAlpha: 0.5, slowAlpha: 0.45,
+      /** How the layer is laid on the ground. `soft-light` and `overlay` shade it; see render. */
+      blend: 'overlay',
+      /** The assist at which a face is fully toned. The scale is symmetric in the log, so this
+       *  is also the assist at which a face is fully in shadow: its reciprocal. */
+      full: 3 };
     // The pencil layer: ground a crew has not touched, marked because somebody is thinking
     // about it. Its own canvas for the same reason the forecast has one -- it is not part of
     // the state the terrain or the state layers are painted from, and it has to survive a
@@ -621,6 +655,17 @@ export class Painter {
     this.projection = { wash, front };
     this.paintProjection();
     this.stateDirty = true;
+  }
+
+  /** Show which ground this wind is pushing a fire over, and which ground it is holding back.
+   *  Nothing is computed here: the frame that follows asks the model for the field, because a
+   *  field cached against a press is a field that outlives the hour it was measured at. */
+  showAssist() {
+    this.assist = this.assistField;
+  }
+
+  hideAssist() {
+    this.assist = null;
   }
 
   hideProjection() {
@@ -889,6 +934,46 @@ export class Painter {
     this.foreCtx.putImageData(this.forePixels, 0, 0);
   }
 
+  /** Paint the assist field into its own layer: warm where the ground cooperates with the
+   *  wind, cold where it resists, nothing at all where there is nothing to carry.
+   *
+   *  The scale is symmetric in the log of the ratio because the ratio is a multiplier: three
+   *  times and a third are the same distance from level ground, and drawing them at the same
+   *  strength is what lets the picture be read as "this face helps, that one hinders" instead
+   *  of as a heat map whose pale half means nothing.
+   *
+   *  `authority` is the wind's own, and it is measured rather than assumed: at 09:00 the day
+   *  blows at 1.8 m/s, where the front's head is 1.8 times its back, and by 14:30 it is 9.6 m/s
+   *  with the head 7.2 times the back. A bearing with that little authority in the morning gets
+   *  a faint picture and strengthens as the afternoon gives it one, which is the day's story
+   *  rather than a fade in. */
+  paintAssist(authority) {
+    const { count } = this.world;
+    const assist = this.assist;
+    const style = this.assistStyle;
+    const data = this.assistPixels.data;
+    const limit = Math.log2(style.full);
+    let o = 0;
+    for (let i = 0; i < count; i += 1, o += 4) {
+      const ratio = assist[i];
+      if (ratio === 0) {
+        data[o + 3] = 0;
+        continue;
+      }
+      const t = Math.min(1, Math.abs(Math.log2(ratio)) / limit);
+      const fast = ratio > 1;
+      const rgb = fast ? style.fast : style.slow;
+      data[o] = rgb[0];
+      data[o + 1] = rgb[1];
+      data[o + 2] = rgb[2];
+      // Squared, so a face has to be genuinely cooperating or genuinely in the way before it is
+      // worth a colour: at the linear strength the whole valley is faintly tinted by 14:30 and
+      // the layer reads as weather lying over the map rather than as the map's own relief.
+      data[o + 3] = Math.round(255 * t * t * (fast ? style.fastAlpha : style.slowAlpha) * authority);
+    }
+    this.assistCtx.putImageData(this.assistPixels, 0, 0);
+  }
+
   /**
    * One shaded map layer: interpolate a per-cell colour up to the field, light it from the
    * sun, strike the contours, add the grain.
@@ -1108,6 +1193,31 @@ export class Painter {
     ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(this.field, this.ox * this.dpr, this.oy * this.dpr, w, h);
     ctx.drawImage(this.ash, this.ox * this.dpr, this.oy * this.dpr, w, h);
+    // The wind, read off the ground: under the lines somebody cut and under the fire, because
+    // it is a property of the country and the hour rather than of where the front has got to.
+    // It is measured at whatever hour the picture is showing, including a reviewed one, which
+    // is what lets a player scrub back to the morning and see why the line cut at ten was
+    // standing on the wrong face by two.
+    //
+    // Re-measured every frame it is on. That costs well under a millisecond and retires a class
+    // of bug: the field is nil wherever ground cannot carry, so a cut, a backburn and a scar all
+    // change it, and a layer with an invalidation rule for three events is a layer that goes
+    // stale on the fourth. The grid it is nil about is the one this frame is drawn from -- live
+    // `fire.state`, or `shown`, which is where `stateAt` leaves the reviewed hour's own state.
+    // (`review` itself is the list of cells alight then, which the firelight pass wants and this
+    // does not; the first draft of this line passed it and blanked the whole layer, which is what
+    // the browser layer's read-back hash is there to catch.)
+    if (this.assist !== null && game !== undefined && game !== null) {
+      const table = this.reviewAt === null ? game.table : tableAt(game, this.reviewAt);
+      windAssist(this.world, table, review === null ? fire.state : this.shown, this.assist);
+      this.paintAssist(table.authority);
+      // The layer's own blend: `source-over` lays a tint over the country, while `soft-light`
+      // and `overlay` push the ground's own shading the same way and keep its hue. Which one
+      // this is is a picture decision, so it is a knob rather than a constant.
+      ctx.globalCompositeOperation = this.assistStyle.blend;
+      ctx.drawImage(this.assistCanvas, this.ox * this.dpr, this.oy * this.dpr, w, h);
+      ctx.globalCompositeOperation = 'source-over';
+    }
     ctx.imageSmoothingEnabled = false;
     ctx.drawImage(this.line, this.ox * this.dpr, this.oy * this.dpr, w, h);
     ctx.imageSmoothingEnabled = true;
@@ -1610,6 +1720,14 @@ function light(elev, cols, rows, i, out) {
 
 /** Three deterministic numbers in [-0.5, 0.5] from one counter. Not `Math.random`: a
  *  pixel baseline of a page with drifting smoke is only reproducible if the smoke is. */
+/** The spread law as it stood at `seconds` into the afternoon, for a map that is showing an
+ *  hour the day has already gone past. One table build per frame, which is what the front itself
+ *  pays per step. */
+function tableAt(day, seconds) {
+  const read = day.reading(seconds);
+  return buildTable(read.weather.fmc, read.weather);
+}
+
 function hash2(n) {
   let h = (n * 2654435761) >>> 0;
   h ^= h >>> 13;

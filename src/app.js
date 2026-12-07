@@ -18,7 +18,7 @@ import { Day, LABOUR_START, MOP, SEASON_DAYS, SMOTHERING_FLAME, TOOLS, TONES, cu
 import { Foresight, LOOK_AHEAD_MINUTES } from './foresight.js';
 import { readBack } from './readback.js';
 import { MAP_COLOURS, Painter } from './paint.js';
-import { clock, dayMoisture, forecast } from './weather.js';
+import { clock, dayMoisture, forecast, windName } from './weather.js';
 
 const WORLD_SEED = 20261205;
 const DAY_SEED = 7;
@@ -333,6 +333,13 @@ export function boot() {
     // means exactly when it means something -- and does not cost a seventh row on a phone.
     if (preview !== null) {
       chip(MAP_COLOURS.forecast, 'looked ahead', null, 'where a copy of this afternoon gets to');
+    }
+    // Both halves of the wind layer, and only while it is up: two colours that trade places at
+    // the change are the one claim on this map that a reader cannot recover from the picture
+    // alone, because a warm face at ten o'clock is a cold face at three.
+    if (groundWind) {
+      chip(MAP_COLOURS.assist, 'wind helps', null, 'driving a fire up this face');
+      chip(MAP_COLOURS.assistSlow, 'wind hinders', null, 'driving a fire down it');
     }
     const tail = document.createElement('span');
     tail.className = 'tail';
@@ -828,6 +835,12 @@ export function boot() {
   const chalkMask = new Uint8Array(world.count);
   let chalkCells = [];
   let trying = false;
+  // Whether the map is currently reading the wind off the ground, and whether that has been
+  // explained over the map yet. The explanation is once a session: the card is the answer to a
+  // question somebody just asked, and a layer they have already been told about does not ask
+  // again on every press.
+  let groundWind = false;
+  let groundWindSaid = false;
   let strokeMarked = 0;
   const chalkAsk = () => chalkCells.reduce((m, i) => m + cutCostMetres(world.fuel[i]), 0);
   const showAsk = () => {
@@ -865,6 +878,34 @@ export function boot() {
     }
     if (!on) clearChalk();
     buildKey();
+  };
+
+  /**
+   * Read the wind off the ground.
+   *
+   * One term out of the spread law, asked of the terrain instead of the sky: the layer shows
+   * `slopeFactor` at the wind's own bearing for every cell, which is how much faster a fire
+   * driven onto that ground runs than the same fire would run over the same fuel on level
+   * ground at the same hour. It is not a second model and it cannot disagree with the first,
+   * because it is the multiplier the front itself uses -- which is also why the country's two
+   * halves trade places the moment the forecast's direction curve crosses the change.
+   *
+   * Off until asked. The key under the map says colour is fuel, and a valley-wide second field
+   * on screen all day stops reading as a second reading and starts reading as the map.
+   */
+  const showGroundWind = (on) => {
+    groundWind = on;
+    press('wind-ground', on);
+    if (on) painter.showAssist();
+    else painter.hideAssist();
+    if (on && !groundWindSaid) {
+      groundWindSaid = true;
+      const kmh = Math.round(day.wind.speed * 3.6);
+      day.say(day.hour, `the wind is ${windName(day.wind.degrees)} at ${kmh} km/h: lit faces are the ones `
+        + 'it is driving a fire up, shaded ones the ones it is driving a fire down', TONES.INFO);
+    }
+    buildKey();
+    painter.render(fire, day);
   };
 
   /**
@@ -1210,6 +1251,7 @@ export function boot() {
   el('look-ahead').addEventListener('click', () => { lookAhead(); });
   el('review-slider').addEventListener('input', (event) => { setReview(Number(event.target.value)); });
   el('try-line').addEventListener('click', () => { selectTrying(!trying); });
+  el('wind-ground').addEventListener('click', () => { showGroundWind(!groundWind); });
   el('try-cut').addEventListener('click', cutChalk);
   el('try-clear').addEventListener('click', clearChalk);
 
@@ -1217,6 +1259,13 @@ export function boot() {
     if (e.key === 'l' || e.key === 'L') {
       e.preventDefault();
       lookAhead();
+      return;
+    }
+    if (e.key === 'w' || e.key === 'W') {
+      // The wind layer's own key, for the same reason the pencil has one: it is a reading of the
+      // map, and a player comparing two hours wants it up and down without leaving the keyboard.
+      e.preventDefault();
+      showGroundWind(!groundWind);
       return;
     }
     if (e.key === 't' || e.key === 'T') {
@@ -1277,6 +1326,10 @@ export function boot() {
     lookAhead,
     /** The pencil, on or off, through the same handler its button uses. */
     tryLine(on = true) { selectTrying(on); },
+    /** The wind read off the ground, on or off, through the same handler its button uses. */
+    groundWind(on = true) { showGroundWind(on); return painter.assist !== null; },
+    /** Whether that layer is on the map right now. */
+    get groundWindOn() { return groundWind; },
     /** One chalk stroke at a cell, through the door a pointer goes through. */
     chalk(cellX, cellY) {
       day.brush = 1;

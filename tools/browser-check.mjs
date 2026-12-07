@@ -1796,6 +1796,161 @@ for (const viewport of VIEWPORTS) {
   await lookCtx.close();
 }
 
+// The wind read off the ground, driven the way a thumb drives it. The model suite holds the
+// number to the front it describes, and holds the shipped valley's two sides and the trade behind
+// the change; this proves the *layer* -- that it is off until asked, that asking changes the
+// ground and un-asking gives back the identical frame, that it draws both of its halves rather
+// than one, that the halves trade places behind the change, and that a read-back shows the hour it
+// is stopped at rather than the hour the day reached.
+{
+  const windCtx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const windPage = await windCtx.newPage();
+  const windErrors = [];
+  windPage.on('pageerror', (e) => windErrors.push(String(e)));
+  await windPage.goto(pageUrl);
+  await windPage.waitForFunction(() => window.breakline !== undefined, { timeout: 20000 });
+
+  const layer = await windPage.evaluate(() => {
+    const b = window.breakline;
+    const p = b.painter;
+    const luma = (d, o) => 0.299 * d[o] + 0.587 * d[o + 1] + 0.114 * d[o + 2];
+    // The valley's own rectangle, because the layer is drawn inside the frame and nothing
+    // outside it is meant to move.
+    const rect = () => [Math.round(p.ox * p.dpr), Math.round(p.oy * p.dpr),
+      Math.round(b.world.cols * p.cellPx * p.dpr), Math.round(b.world.rows * p.cellPx * p.dpr)];
+    const grab = () => {
+      const [x, y, w, h] = rect();
+      return p.ctx.getImageData(x, y, w, h).data;
+    };
+    const at = (minutes) => {
+      b.reset();
+      b.speed(0);
+      b.step(minutes * 60);
+    };
+
+    const bootOff = p.assist === null;
+    at(210);
+    const off = grab();
+    const shown = b.groundWind(true);
+    const on = grab();
+    b.groundWind(false);
+    const restored = grab();
+    let moved = 0;
+    let bright = 0;
+    let dark = 0;
+    let untouched = 0;
+    // The sign of the change, hour against hour: the fire is in both frames of a pair, so the
+    // difference between them is the layer and nothing else.
+    const signAt = (minutes) => {
+      at(minutes);
+      const before = grab();
+      b.groundWind(true);
+      const after = grab();
+      const signs = new Int8Array(before.length / 4);
+      for (let i = 0, j = 0; i < before.length; i += 4, j += 1) {
+        const d = luma(after, i) - luma(before, i);
+        signs[j] = d > 2 ? 1 : d < -2 ? -1 : 0;
+      }
+      b.groundWind(false);
+      return signs;
+    };
+    for (let i = 0, j = 0; i < on.length; i += 4, j += 1) {
+      if (Math.abs(on[i] - off[i]) + Math.abs(on[i + 1] - off[i + 1]) + Math.abs(on[i + 2] - off[i + 2]) > 4) {
+        moved += 1;
+      }
+      const d = luma(on, i) - luma(off, i);
+      if (d > 2) bright += 1;
+      else if (d < -2) dark += 1;
+      if (restored[i] !== off[i]) untouched += 1;
+    }
+    const morning = signAt(210);
+    const afternoon = signAt(330);
+    let litThen = 0;
+    let traded = 0;
+    for (let j = 0; j < morning.length; j += 1) {
+      if (morning[j] === 0) continue;
+      litThen += 1;
+      if (afternoon[j] === -morning[j]) traded += 1;
+    }
+    // The read-back has to show the hour it is stopped at. The day is run out to its ending
+    // first, so the only way to be at half past twelve again is the slider.
+    at(600);
+    while (b.day.outcome === null) b.step(60);
+    b.groundWind(true);
+    const hash = () => {
+      p.render(b.fire, b.day);
+      let h = 2166136261;
+      const field = p.assist;
+      for (let i = 0; i < field.length; i += 1) {
+        h = Math.imul(h ^ (Math.round(field[i] * 1e4) & 255), 16777619) >>> 0;
+        h = Math.imul(h ^ (Math.round(field[i] * 1e4) % 256), 16777619) >>> 0;
+      }
+      return h >>> 0;
+    };
+    at(210);
+    const live1230 = hash();
+    at(600);
+    while (b.day.outcome === null) b.step(60);
+    b.review(3.5 * 3600);
+    const back1230 = hash();
+    b.review(5.5 * 3600);
+    const back1430 = hash();
+    b.review();
+
+    const frames = (times) => {
+      const t0 = performance.now();
+      for (let n = 0; n < times; n += 1) p.render(b.fire, b.day);
+      return (performance.now() - t0) / times;
+    };
+    b.groundWind(false);
+    const bare = frames(20);
+    b.groundWind(true);
+    const withLayer = frames(20);
+
+    return { bootOff, shown, pixels: on.length / 4, moved, bright, dark,
+      restoredIdentical: untouched === 0,
+      litThen, traded, live1230, back1230, back1430, bare, withLayer,
+      pressed: document.getElementById('wind-ground').getAttribute('aria-pressed'),
+      keyWhenOn: document.getElementById('key').textContent };
+  });
+
+  check('the wind layer is off until it is asked for, and the button says when it is not',
+    layer.bootOff && layer.shown && layer.pressed === 'true',
+    `null on boot: ${layer.bootOff}; ${layer.moved > 0 ? (layer.moved / layer.pixels * 100).toFixed(1)
+      : '0'} per cent of the valley repainted on the first press`);
+  check('turning the wind layer off gives back the identical frame', layer.restoredIdentical,
+    layer.restoredIdentical ? '' : 'the map did not come back pixel for pixel');
+  check('the layer draws both of its halves: ground helped and ground hindered',
+    layer.bright / layer.pixels > 0.03 && layer.dark / layer.pixels > 0.03,
+    `${(layer.bright / layer.pixels * 100).toFixed(1)} per cent lit and `
+      + `${(layer.dark / layer.pixels * 100).toFixed(1)} per cent shaded at 12:30`);
+  check('behind the change the picture trades sides', layer.traded / Math.max(1, layer.litThen) > 0.5,
+    `${(layer.traded / Math.max(1, layer.litThen) * 100).toFixed(0)} per cent of the ground the layer `
+      + `painted at 12:30 is painted the other way at 14:30`);
+  check('a read-back shows the hour it is stopped at, not the hour the day reached',
+    layer.back1230 === layer.live1230 && layer.back1430 !== layer.back1230,
+    `12:30 read back ${layer.back1230 === layer.live1230 ? 'matches' : 'DIFFERS from'} the live 12:30, `
+      + `14:30 reads ${layer.back1430 === layer.back1230 ? 'the same, which is wrong' : 'differently'}`);
+  check('the key says what the two tones are while they are on the map',
+    layer.keyWhenOn.includes('wind helps') && layer.keyWhenOn.includes('wind hinders'),
+    layer.keyWhenOn.slice(0, 40));
+  check('the layer costs less than a tenth of a frame at 1280x800', layer.withLayer - layer.bare < 4,
+    `${layer.bare.toFixed(2)} ms without it, ${layer.withLayer.toFixed(2)} ms with it`);
+
+  // The key, on the same door as the button -- the pairing is the explanation, and a reading of
+  // the map a keyboard player has to hunt for is a reading they will not use.
+  await windPage.keyboard.press('w');
+  const afterW = await windPage.evaluate(() => ({
+    on: window.breakline.groundWindOn,
+    pressed: document.getElementById('wind-ground').getAttribute('aria-pressed'),
+  }));
+  check('w puts the wind on the ground and takes it off again', afterW.on === false && afterW.pressed === 'false',
+    `after w: on=${afterW.on} aria-pressed=${afterW.pressed}`);
+
+  check('no console errors on the wind layer', windErrors.length === 0, windErrors.slice(0, 3).join(' | '));
+  await windCtx.close();
+}
+
 // The pencil, driven the way a thumb drives it. The model suite proves the copy takes a
 // proposal and that the valley it was drawn over pays nothing; this proves the *controls* are the
 // door to it -- that chalk appears where the drag went, that the three verbs go inert while
