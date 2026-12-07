@@ -1899,6 +1899,56 @@ for (const viewport of VIEWPORTS) {
     air.week.every((d) => (d.regime === 'inversion') === d.noLine)
       && air.week.every((d) => d.refersToSpeed !== (d.regime === 'inversion')),
     air.week.map((d) => `${d.regime} ${d.noLine ? 'no line' : d.dry}`).join(', '));
+  // Two paths the note fell into, both of which looked like a wording problem from outside the
+  // page: `.toolhelp` is rotated against the tool the player has chosen, and the phone peek
+  // switches `.toolhelp` off altogether. The note borrows neither class now, and these fail if it
+  // ever does again.
+  const survived = await airPage.evaluate(() => {
+    const note = document.getElementById('air-note');
+    const seen = [];
+    for (const id of ['tool-light', 'tool-mop', 'tool-cut']) {
+      document.getElementById(id).click();
+      seen.push(note.hidden === false && note.innerText.trim().length > 0);
+    }
+    const box = document.getElementById('air-row').getBoundingClientRect();
+    const strip = document.getElementById('strip').getBoundingClientRect();
+    return { seen, chips: Math.round(box.bottom), strip: Math.round(strip.bottom),
+      inner: window.innerHeight };
+  });
+  check('the air note survives pressing every tool', survived.seen.every(Boolean),
+    survived.seen.join('/'));
+  // The fold is a real budget at 1280x800 and the card cannot pay for the row (96 px of two
+  // wrapped lines), its note (54 px of three) and the strip: the control and the picture take it,
+  // the prose goes below. Both numbers are asserted so a future re-order has to notice which.
+  check('the chips are above the fold on a laptop window, where they used to sit at y=799 of 800',
+    survived.chips <= survived.inner, `chips end ${survived.chips} px of ${survived.inner}`);
+  check('and the forecast strip is still wholly above that fold',
+    survived.strip <= survived.inner, `strip ends ${survived.strip} px of ${survived.inner}`);
+
+  // The phone peek is where the note went to die once: the media query that hides the per-tool
+  // sentence hid it too, because it shared the class.
+  {
+    const phoneCtx = await browser.newContext({ viewport: { width: 390, height: 844 },
+      deviceScaleFactor: 2.75, hasTouch: true, isMobile: true });
+    const phone = await phoneCtx.newPage();
+    await phone.goto(pageUrl);
+    await phone.waitForFunction(() => window.breakline !== undefined, { timeout: 20000 });
+    const peek = await phone.evaluate(() => {
+      const note = document.getElementById('air-note');
+      const chips = document.getElementById('air-row');
+      return { notePainted: getComputedStyle(note).display !== 'none' && note.innerText.includes('today is'),
+        chipCount: chips.querySelectorAll('button').length,
+        tapable: [...chips.querySelectorAll('button')].every((b) => {
+          const r = b.getBoundingClientRect();
+          return r.width >= 44 && r.height >= 40;
+        }) };
+    });
+    check('the phone peek keeps the note painted and every chip tapable',
+      peek.notePainted && peek.chipCount === 4 && peek.tapable,
+      `note ${peek.notePainted}, ${peek.chipCount} chips, all at least 44x40 ${peek.tapable}`);
+    await phoneCtx.close();
+  }
+
   check('no console errors from the season\u2019s air', airErrors.length === 0,
     airErrors.slice(0, 3).join(' | '));
   await airCtx.close();

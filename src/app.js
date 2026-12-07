@@ -253,11 +253,12 @@ export function boot() {
     const dry = day.dryAt === null;
     el('dry-some').hidden = dry;
     el('dry-none').hidden = !dry;
-    if (!dry) {
-      el('dry-hour').textContent = clock(day.dryAt);
-      el('dry-hour-from').textContent = clock(day.startHour);
-      el('dry-early').textContent = Math.round(moistureFactor(dayMoisture(day.startHour, day.regime)) * 100);
-    }
+    // Written every day, hidden or not: a value left behind by yesterday's afternoon sits in the
+    // markup where the next reader of it -- a check, a scraper, the next refactor -- finds a dry
+    // hour on a day that has none. The em dash is what the page printed before the day existed.
+    el('dry-hour').textContent = dry ? '\u2014' : clock(day.dryAt);
+    el('dry-hour-from').textContent = clock(day.startHour);
+    el('dry-early').textContent = Math.round(moistureFactor(dayMoisture(day.startHour, day.regime)) * 100);
     el('strike-hour').textContent = clock(day.strike.at);
   }
 
