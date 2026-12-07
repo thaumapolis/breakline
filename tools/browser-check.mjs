@@ -1058,7 +1058,9 @@ for (const viewport of VIEWPORTS) {
       && remember.after.ash >= remember.before.ash,
     `${remember.before.ash} cells masked as ash on the day the fire ran, ${remember.after.ash} the next morning, against ${remember.before.burnt} cells with no stock left`);
   check(`${viewport.name}: the morning card says which day it is and what the valley remembers`,
-    /^day 2 of \d+$/.test(remember.after.count)
+    // The heading used to be the calendar and nothing else; it now names the air too, so the
+    // check asks for both rather than letting the suffix slide through an anchored match.
+    /^day 2 of \d+ \u00b7 (a|an) /.test(remember.after.count)
       && remember.after.verdict.includes('Day 2 of the season')
       && remember.after.verdict.includes('has burnt already'),
     `${remember.after.count}: ${remember.after.verdict.replace(/\s+/g, ' ').slice(0, 100)}`);
@@ -1125,7 +1127,10 @@ for (const viewport of VIEWPORTS) {
       && cycle.labels.slice(0, -1).every((l) => l === 'Next day')
       && cycle.labels[cycle.labels.length - 1] === 'New season'
       && cycle.number === 1 && cycle.burnt === 0 && cycle.lostRows === 0
-      && /^day 1 of \d+$/.test(cycle.count),
+      // A new season opens on the shipped day, so the heading is pinned here as well as in the
+      // model suite: the browser is where "day 1 is always blue" could be broken by the deal
+      // being right and the panel being stale.
+      && /^day 1 of \d+ \u00b7 a blue day$/.test(cycle.count),
     `labels ${cycle.labels.join('/')} for a ${cycle.days}-day season; back at day ${cycle.number} with ${cycle.burnt} burnt cells (the day had spent ${cycle.spent.burnt}) and ${cycle.lostRows} lost rows`);
   // The season's ledger, played out rather than clicked through: every day stepped to dusk,
   // and the close card read before the press that starts a new season. The calendar walk above
@@ -1794,6 +1799,109 @@ for (const viewport of VIEWPORTS) {
     `looked ${looked}, preview after the cut ${afterCut}, ${forecastLeft} forecast pixels left`);
   check('no console errors from the look-ahead', lookErrors.length === 0, lookErrors.join(' | '));
   await lookCtx.close();
+}
+
+// The season's air, driven the way a thumb drives it. The model file owns the curves and their
+// numbers; this owns what the page does with them -- that the day panel names the air it is
+// giving you, that the deal alternates, that the strip and the dashed dry-hour marker follow the
+// regime rather than the default, and above all that choosing tomorrow's air cannot reach into
+// the afternoon already on the map.
+{
+  const airCtx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const airPage = await airCtx.newPage();
+  const airErrors = [];
+  airPage.on('pageerror', (e) => airErrors.push(String(e)));
+  await airPage.goto(pageUrl);
+  await airPage.waitForFunction(() => window.breakline !== undefined, { timeout: 20000 });
+
+  const air = await airPage.evaluate(() => {
+    const b = window.breakline;
+    const text = (id) => document.getElementById(id).textContent;
+    const pressed = () => ['air-mixed', 'air-blue', 'air-norse', 'air-inversion']
+      .filter((id) => document.getElementById(id).getAttribute('aria-pressed') === 'true');
+    // The dry hour read the way a visitor reads it: innerText follows the layout, so the branch
+    // the page has hidden is not in it. A hidden <span> still answers textContent, and a check
+    // written against that would pass on a page that showed the wrong sentence.
+    const gloss = () => document.getElementById('forecast-gloss').innerText;
+    const noDryLine = () => gloss().includes('There is no dashed line');
+    const stripPill = () => {
+      if (noDryLine()) return 'never';
+      const hour = /dashed blue line is (\d\d:\d\d)/.exec(gloss());
+      return hour === null ? `no hour in the sentence: ${gloss().slice(0, 40)}` : hour[1];
+    };
+
+    // The morning the page opens on, in the words the page says out loud.
+    const opening = { regime: b.airToday, heading: text('day-count'), note: text('air-note'),
+      pressed: pressed() };
+
+    // Seven mornings under the default deal.
+    const week = [];
+    for (let n = 1; n <= 7; n += 1) {
+      week.push({ regime: b.airToday, dry: stripPill(), noLine: noDryLine(),
+        // "per cent of that speed" is a comparison, and a comparison needs the dry hour the
+        // first branch defines. On an afternoon with no dry hour the sentence must not lean on it.
+        refersToSpeed: gloss().includes('per cent of that speed') });
+      b.nextDay();
+    }
+
+    // The invariant: a choice about tomorrow must not touch the day already running. Read the
+    // wind the fire is being driven with, choose, read it again, then cross the morning.
+    b.chooseAir('mixed');
+    b.nextDay();
+    const beforePick = { regime: b.airToday, wind: b.day.weather.speed, dry: stripPill() };
+    document.getElementById('air-inversion').click();
+    const afterPick = { regime: b.airToday, wind: b.day.weather.speed, dry: stripPill(),
+      kind: b.seasonKind, pressed: pressed() };
+    b.nextDay();
+    const nextMorning = { regime: b.airToday };
+
+    return { opening, week, beforePick, afterPick, nextMorning };
+  });
+
+  check('the day panel says which air today is made of',
+    air.opening.regime === 'blue' && air.opening.heading.includes('a blue day'),
+    air.opening.heading);
+  check('and the note says what it is and what the choice does, in one sentence',
+    air.opening.note.includes('today is a blue day') && air.opening.note.includes('tomorrow morning'),
+    air.opening.note.slice(0, 58) + '...');
+  check('the deal is on the button, and it is on it by default',
+    air.opening.pressed.length === 1 && air.opening.pressed[0] === 'air-mixed',
+    air.opening.pressed.join(', ') || 'nothing pressed');
+
+  const dealt = air.week.map((d) => d.regime);
+  check('day 1 is the shipped day whatever the season would otherwise deal',
+    dealt[0] === 'blue', `day 1 gets ${dealt[0]}`);
+  check('and the week then alternates slow after hard, with no two hard days together',
+    dealt.slice(1).every((r, i) => r === (i % 2 === 0 ? 'inversion' : 'norsequaller'))
+    && dealt.every((r) => r !== undefined),
+    dealt.join(' '));
+
+  check('the strip follows the air: an afternoon that never dries has no dashed hour',
+    air.week.some((d) => d.regime === 'inversion' && d.dry === 'never')
+    && air.week.some((d) => d.regime === 'norsequaller' && d.dry === '12:00')
+    && air.week.some((d) => d.regime === 'blue' && d.dry === '14:00'),
+    `inversion ${air.week.find((d) => d.regime === 'inversion')?.dry}, `
+    + `norsequaller ${air.week.find((d) => d.regime === 'norsequaller')?.dry}, `
+    + `blue ${air.week.find((d) => d.regime === 'blue')?.dry}`);
+
+  check('choosing tomorrow\u2019s air cannot reach into the afternoon already running',
+    air.afterPick.regime === air.beforePick.regime
+    && air.afterPick.wind === air.beforePick.wind && air.afterPick.dry === air.beforePick.dry
+    && air.afterPick.kind === 'inversion' && air.afterPick.pressed.includes('air-inversion')
+    && air.nextMorning.regime === 'inversion',
+    `today stayed ${air.afterPick.regime} at ${(air.afterPick.wind * 3.6).toFixed(1)} km/h and `
+    + `tomorrow came up ${air.nextMorning.regime}`);
+
+  // The third afternoon has no dry hour, and the sentence under the strip used to print the
+  // word "never" into a clause that goes on to say "that speed" -- a referent that stopped
+  // existing. The page now swaps the sentence instead, so both halves are asserted here.
+  check('an afternoon with no dry hour gets a sentence that does not lean on one',
+    air.week.every((d) => (d.regime === 'inversion') === d.noLine)
+      && air.week.every((d) => d.refersToSpeed !== (d.regime === 'inversion')),
+    air.week.map((d) => `${d.regime} ${d.noLine ? 'no line' : d.dry}`).join(', '));
+  check('no console errors from the season\u2019s air', airErrors.length === 0,
+    airErrors.slice(0, 3).join(' | '));
+  await airCtx.close();
 }
 
 // The wind read off the ground, driven the way a thumb drives it. The model suite holds the

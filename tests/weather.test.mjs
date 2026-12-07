@@ -208,33 +208,51 @@ check('the ledger is built from the gusty wind, not the forecast one', gustiest 
    * it fails twice over. It puts a blue afternoon at 38 m/min against a band the same repository
    * measures at 24 m/min for a windier hour, because the front is a 15 m cellular march with
    * eight weighted directions in it, while `exp(0.33 U)` is the point rate the cells are built
-   * from; and it would make this file an second, coarser owner of a number it does not own.
+   * from; and it would make this file a second, coarser owner of a number it does not own.
    */
   for (const regime of Object.values(REGIMES)) {
     let threw = false;
     let fastest = 0;
+    let fastestForecast = 0;
     for (let h = 7; h <= 19; h += 1 / 12) {
       try { weatherAt(h, regime, 7); } catch { threw = true; }
-      fastest = Math.max(fastest, dayWindSpeed(h, 0, regime) * 3.6);
+      // The felt wind, gusts and all -- the forecast curve is what the strip draws, but it is the
+      // gusts the front is multiplied by, so a cap on the smooth curve alone would let a regime
+      // spend minutes at a rate the published table has no column for.
+      fastest = Math.max(fastest, weatherAt(h, regime, 7).speed * 3.6);
+      fastestForecast = Math.max(fastestForecast, dayWindSpeed(h, 0, regime) * 3.6);
     }
     check(`${regime}: the air is defined for every hour of the day`, !threw);
-    check(`${regime}: its worst wind is one the published table has a column for`,
-      fastest <= 40.5, `fastest hour of the day is ${fastest.toFixed(1)} km/h, and the table `
-        + 'runs out at 40');
+    check(`${regime}: its worst gust is one the published table has a column for`,
+      fastest <= 40.5, `fastest minute of the day is ${fastest.toFixed(1)} km/h `
+        + `(forecast curve ${fastestForecast.toFixed(1)}), and the table runs out at 40`);
   }
 
-  const blue = peak(REGIMES.BLUE);
-  const norse = peak(REGIMES.NORSEQUALLER);
-  const calm = peak(REGIMES.INVERSION);
-  check('a norsequaller is the worst afternoon of the three and a blue day is worse than an inversion',
-    norse.speed > blue.speed && blue.speed > calm.speed * 3,
-    `peaks of ${(norse.speed * 3.6).toFixed(0)}, ${(blue.speed * 3.6).toFixed(0)} and `
-    + `${(calm.speed * 3.6).toFixed(0)} km/h`);
-
-  check('and a norsequaller is already blowing when the crew arrives',
-    dayWindSpeed(9, 0, REGIMES.NORSEQUALLER) > 2.5 * dayWindSpeed(9, 0, REGIMES.BLUE),
-    `${(dayWindSpeed(9, 0, REGIMES.NORSEQUALLER) * 3.6).toFixed(0)} km/h against `
-    + `${(dayWindSpeed(9, 0, REGIMES.BLUE) * 3.6).toFixed(0)} on a blue morning`);
+  /*
+   * What actually distinguishes the norsequaller. Its peak is *not* above a blue day's -- both
+   * are pinned near the top of the published band, one at noon and one at five -- so the claim
+   * this file is allowed to make is the one the regime is authored around: the morning. A blue
+   * morning is the hour the page tells you to cut in; a norsequaller takes it away.
+   */
+  const mean = (regime, from, to) => {
+    let sum = 0;
+    let n = 0;
+    for (let h = from; h <= to; h += 1 / 12) { sum += dayWindSpeed(h, 0, regime); n += 1; }
+    return sum / n;
+  };
+  const blueMorning = mean(REGIMES.BLUE, 9, 12);
+  const norseMorning = mean(REGIMES.NORSEQUALLER, 9, 12);
+  const calmDay = peak(REGIMES.INVERSION);
+  check('a norsequaller takes away the quiet morning a blue day is built around',
+    norseMorning > 2 * blueMorning,
+    `the first three hours average ${(norseMorning * 3.6).toFixed(0)} km/h against `
+    + `${(blueMorning * 3.6).toFixed(0)} on a blue morning`);
+  // Both sides in metres per second: the first draft of this compared a km/h figure against an
+  // m/s one and failed on a day that was in fact calmer than claimed.
+  check('and an inversion barely moves at any hour of either of them',
+    calmDay.speed < blueMorning,
+    `its windiest minute is ${(calmDay.speed * 3.6).toFixed(1)} km/h, below a blue morning's `
+    + `average of ${(blueMorning * 3.6).toFixed(1)}`);
 
   // The card says the fuel never gets below fourteen per cent. If the curve ever did, the day
   // would stop being the one the sentence describes -- and `dryHour` would stop returning null,

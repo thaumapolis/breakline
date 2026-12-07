@@ -527,7 +527,23 @@ footer a { color: var(--ember); }
           <button id="reset" style="margin-left:auto">Next day</button>
         </div></div>
         <canvas id="strip" aria-label="Forecast for the day: wind speed, wind direction and fuel moisture"></canvas>
-        <p style="margin:5px 0 0;font-size:12.5px;color:var(--ink-dimmer)">The strip is the forecast the fire is actually given: wind speed (amber), wind direction (cream, higher means veering), moisture in the dead grass (blue, lower means drier). The dashed blue line is <b id="dry-hour">&mdash;</b>, the hour the grass gets dry enough that damp stops slowing the fire; at <b id="dry-hour-from">&mdash;</b> it holds the same ground to <b id="dry-early">&mdash;</b> per cent of that speed. Lightning is expected on the ridge around <b id="strike-hour">&mdash;</b>.</p>
+        <p id="forecast-gloss" style="margin:5px 0 0;font-size:12.5px;color:var(--ink-dimmer)">The strip is the forecast the fire is actually given: wind speed (amber), wind direction (cream, higher means veering), moisture in the dead grass (blue, lower means drier). <!-- Two sentences for one clause, because an inversion has no dry hour. Kept as a branch rather than a word: "The dashed blue line is never, the hour the grass gets dry enough&hellip;" reads as a bug, and "per cent of that speed" would have no referent. The first branch is the sentence the blue day has always printed, byte for byte, so the goldens of the day the page teaches on do not move. --> <span id="dry-some">The dashed blue line is <b id="dry-hour">&mdash;</b>, the hour the grass gets dry enough that damp stops slowing the fire; at <b id="dry-hour-from">&mdash;</b> it holds the same ground to <b id="dry-early">&mdash;</b> per cent of that speed.</span><span id="dry-none" hidden>There is no dashed line on this one: the grass dries through the afternoon but never reaches the point where damp stops slowing the fire.</span> Lightning is expected on the ridge around <b id="strike-hour">&mdash;</b>.</p>
+        <!-- The season's air, and the one choice about it. It sits under the strip because the
+             strip is what the choice changes: pick a norsequaller and the curve you are looking
+             at is tomorrow's. Every day of a season used to be the same authored afternoon,
+             which meant the seven days taught the same lesson seven times. -->
+        <div class="row" id="air-row" style="margin-top:9px">
+          <span style="font-size:13px;color:var(--ink-dim)">Tomorrow&rsquo;s air</span>
+          <button id="air-mixed" aria-pressed="true"
+            title="Slow days and hard days in turn: an inversion, then a norsequaller, and so on">let the season deal</button>
+          <button id="air-blue" aria-pressed="false"
+            title="A breeze rising as the damp falls, veering behind the change">blue day</button>
+          <button id="air-norse" aria-pressed="false"
+            title="A hot northerly already blowing at nine, dry by noon, backing after five">norsequaller</button>
+          <button id="air-inversion" aria-pressed="false"
+            title="A couple of kilometres an hour, and fuel that never gets below fourteen per cent">inversion</button>
+        </div>
+        <p class="toolhelp" id="air-note"></p>
       </div>
 
       <div>

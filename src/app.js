@@ -14,11 +14,11 @@
 
 import { CELL, FUEL, cutCostMetres, makeWorld } from './world.js';
 import { Fire, advance, moistureFactor } from './fire.js';
-import { Day, LABOUR_START, MOP, SEASON_DAYS, SMOTHERING_FLAME, TOOLS, TONES, cutRefusal, lineMetresUnderFire, standingSentence } from './day.js';
+import { Day, LABOUR_START, MOP, SEASONS, SEASON_DAYS, SMOTHERING_FLAME, TOOLS, TONES, cutRefusal, lineMetresUnderFire, seasonRegime, standingSentence } from './day.js';
 import { Foresight, LOOK_AHEAD_MINUTES } from './foresight.js';
 import { readBack } from './readback.js';
 import { MAP_COLOURS, Painter } from './paint.js';
-import { clock, dayMoisture, forecast, windName } from './weather.js';
+import { clock, dayMoisture, forecast, regimeCard, regimeName, windName } from './weather.js';
 
 const WORLD_SEED = 20261205;
 const DAY_SEED = 7;
@@ -90,7 +90,13 @@ export function boot() {
   // the world they leave behind -- the fuel the front did not burn, the lines that are
   // still on the ground, and the buildings that are not.
   let seasonDay = 1;
-  let day = new Day(world, { seed: DAY_SEED, number: seasonDay });
+  // Which kind of air the season is dealing. Read when a morning starts and never while one is
+  // running: the weather is what a player is playing *against*, and a control that could change
+  // it at half past two would make the afternoon unreadable. So choosing it takes effect
+  // tomorrow, and the chips under the forecast say exactly that.
+  let seasonKind = SEASONS.MIXED;
+  let day = new Day(world, { seed: DAY_SEED, number: seasonDay,
+    regime: seasonRegime(seasonKind, seasonDay) });
   /**
    * One row per day this season has left behind, oldest first.
    *
@@ -242,9 +248,16 @@ export function boot() {
    * holds, which agreed only for as long as nobody moved it.
    */
   function forecastNotes() {
-    el('dry-hour').textContent = day.dryAt === null ? 'never' : clock(day.dryAt);
-    el('dry-hour-from').textContent = clock(day.startHour);
-    el('dry-early').textContent = Math.round(moistureFactor(dayMoisture(day.startHour, day.regime)) * 100);
+    // The afternoon either has a dry hour or it has not, and the sentence has to change with it
+    // rather than read the word "never" into the middle of a clause about an hour.
+    const dry = day.dryAt === null;
+    el('dry-some').hidden = dry;
+    el('dry-none').hidden = !dry;
+    if (!dry) {
+      el('dry-hour').textContent = clock(day.dryAt);
+      el('dry-hour-from').textContent = clock(day.startHour);
+      el('dry-early').textContent = Math.round(moistureFactor(dayMoisture(day.startHour, day.regime)) * 100);
+    }
     el('strike-hour').textContent = clock(day.strike.at);
   }
 
@@ -366,7 +379,8 @@ export function boot() {
     // Counted before anything is reset, because it is the measure of what the player is
     // bringing with them: a front left alight at dusk, or abandoned mid-afternoon.
     const inherited = fire.tally().alight;
-    day = new Day(world, { seed: DAY_SEED + number - 1, number, inherited });
+    day = new Day(world, { seed: DAY_SEED + number - 1, number, inherited,
+      regime: seasonRegime(seasonKind, number) });
     // The new day's log starts empty, so the number this app has already spoken has to start
     // again with it; left counting the old day's notes, the map would stay shut-mouthed all
     // morning and never say where the lightning landed.
@@ -617,7 +631,8 @@ export function boot() {
     }
     if (day.seasonOver()) verdict.append(seasonLedger());
 
-    el('day-count').textContent = `day ${seasonDay} of ${SEASON_DAYS}`;
+    el('day-count').textContent = `day ${seasonDay} of ${SEASON_DAYS} \u00b7 ${regimeName(day.regime)}`;
+    airChips();
     // The card under the map tells the player to press this button by name, so the name is
     // the day's answer rather than a string in two places.
     el('reset').textContent = day.nextLabel();
@@ -878,6 +893,26 @@ export function boot() {
     }
     if (!on) clearChalk();
     buildKey();
+  };
+
+  /**
+   * The season's air, and the choice of what tomorrow gets.
+   *
+   * Two facts on one row: what today *is*, in the words the regime was authored with, and what
+   * pressing one of these does -- which is nothing at all to the afternoon on the screen. A
+   * control that silently re-winds the day you are playing would be the worst kind: the whole
+   * page is built on the afternoon being the weather it was given.
+   */
+  const AIR_BUTTONS = [[SEASONS.MIXED, 'air-mixed'], [SEASONS.BLUE, 'air-blue'],
+    [SEASONS.NORSEQUALLER, 'air-norse'], [SEASONS.INVERSION, 'air-inversion']];
+  const airChips = () => {
+    for (const [kind, id] of AIR_BUTTONS) press(id, kind === seasonKind);
+    el('air-note').textContent = `today is ${regimeName(day.regime)} \u2014 ${regimeCard(day.regime)}. `
+      + 'Choosing changes tomorrow morning, not the afternoon on the map.';
+  };
+  const chooseAir = (kind) => {
+    seasonKind = kind;
+    airChips();
   };
 
   /**
@@ -1255,6 +1290,9 @@ export function boot() {
   el('review-slider').addEventListener('input', (event) => { setReview(Number(event.target.value)); });
   el('try-line').addEventListener('click', () => { selectTrying(!trying); });
   el('wind-ground').addEventListener('click', () => { showGroundWind(!groundWind); });
+  for (const [kind, id] of AIR_BUTTONS) {
+    el(id).addEventListener('click', () => { chooseAir(kind); });
+  }
   el('try-cut').addEventListener('click', cutChalk);
   el('try-clear').addEventListener('click', clearChalk);
 
@@ -1333,6 +1371,11 @@ export function boot() {
     groundWind(on = true) { showGroundWind(on); return painter.assist !== null; },
     /** Whether that layer is on the map right now. */
     get groundWindOn() { return groundWind; },
+    /** What tomorrow's air will be, through the same handler the chips use. */
+    chooseAir(kind = SEASONS.MIXED) { chooseAir(kind); return seasonKind; },
+    /** The air today's day was given, and the one the season would deal it anyway. */
+    get airToday() { return day.regime; },
+    get seasonKind() { return seasonKind; },
     /** One chalk stroke at a cell, through the door a pointer goes through. */
     chalk(cellX, cellY) {
       day.brush = 1;

@@ -76,9 +76,13 @@ const CURVES = {
    */
   [REGIMES.NORSEQUALLER]: {
     name: 'a norsequaller',
-    card: 'a hot northerly already at 23 km/h, 40 by half past twelve, and backing away at five',
+    card: 'a hot northerly already blowing when you arrive, dry by noon, and backing away at five',
     moisture: (hour) => 0.17 - 0.11 * smoothstep((hour - 8) / 4) + smoothstep((hour - 17) / 4) * 0.04,
-    speed: (hour) => 6.5 + 4.5 * smoothstep((hour - 9.5) / 3) - 7 * smoothstep((hour - 16.5) / 1.5),
+    // Peak 9.3 m/s over a base that starts at 6.5. The ceiling is not taste: the fire feels the
+    // gusts as well as the forecast curve, and 9.3 + 1.6 is the 40 km/h the README's head-fire
+    // table ends at. A higher base would put the front, for a few minutes at a time, at a rate
+    // the page has no published measurement for -- which is the one claim this project keeps.
+    speed: (hour) => 6.5 + 2.8 * smoothstep((hour - 9.5) / 3) - 7 * smoothstep((hour - 16.5) / 1.5),
     degrees: (hour) => 20 + 30 * smoothstep((hour - 9) / 6) + 165 * smoothstep((hour - 16.5) / 1.5),
     gustSpeed: 1.6,
     gustDegrees: 14,

@@ -102,6 +102,38 @@ const THREAT_LOOKAHEAD = 20;
 /** Days of fire weather a season gets before it is tallied and starts again. */
 export const SEASON_DAYS = 7;
 
+/**
+ * What kind of air a season is made of.
+ *
+ * `MIXED` is the game: a different afternoon each day, dealt from the day's number rather than
+ * drawn, so a season is the same season for everybody and a player who has learned one day can
+ * predict the next. The other three hold the whole week in one shape, which is what you choose
+ * when you want to get good at a particular afternoon rather than be surprise by one.
+ */
+export const SEASONS = { MIXED: 'mixed', BLUE: 'blue', NORSEQUALLER: 'norsequaller', INVERSION: 'inversion' };
+
+/**
+ * The air of day `number` in a season of kind `kind`.
+ *
+ * Day 1 is always the blue day, whatever the kind. It is the day every figure in the README was
+ * measured on, the day the page teaches on, and the one the goldens are baselined against; a
+ * season that could open with a norsequaller would make every published number conditional on a
+ * choice the reader may not have made.
+ *
+ * Under `MIXED` the week then runs slow, hard, slow, hard: an inversion on day 2 lands on a
+ * valley that has just been burnt over by the day you were taught on, which is when a crew has
+ * the time to backburn the ground the norsequaller arrives for on day 3. Two hard days never
+ * follow each other, because the second would be played on ground the first had already spent.
+ */
+export function seasonRegime(kind, number) {
+  if (number <= 1) return REGIMES.BLUE;
+  const kinded = { [SEASONS.BLUE]: REGIMES.BLUE, [SEASONS.NORSEQUALLER]: REGIMES.NORSEQUALLER,
+    [SEASONS.INVERSION]: REGIMES.INVERSION };
+  if (kinded[kind] !== undefined) return kinded[kind];
+  if (kind !== SEASONS.MIXED) throw new Error(`no such season: ${String(kind)}`);
+  return (number % 2 === 0 ? REGIMES.INVERSION : REGIMES.NORSEQUALLER);
+}
+
 /** Share of the valley's fuel that ends the season when the country falls below it. */
 const COUNTRY_SPENT_FRACTION = 0.08;
 
