@@ -900,9 +900,12 @@ export function boot() {
     else painter.hideAssist();
     if (on && !groundWindSaid) {
       groundWindSaid = true;
-      const kmh = Math.round(day.wind.speed * 3.6);
-      day.say(day.hour, `the wind is ${windName(day.wind.degrees)} at ${kmh} km/h: lit faces are the ones `
-        + 'it is driving a fire up, shaded ones the ones it is driving a fire down', TONES.INFO);
+      // Fifteen words rather than twenty-four: the speed is already in the pill above the
+      // valley, and on a phone held upright this card lies across the country it is describing,
+      // so every word is a second the picture is hidden. The key under the map carries the
+      // longer wording.
+      day.say(day.hour, `the wind is ${windName(day.wind.degrees)}: lit faces drive a fire up, `
+        + 'shaded faces hold it back', TONES.INFO);
     }
     buildKey();
     painter.render(fire, day);
