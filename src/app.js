@@ -13,7 +13,7 @@
  */
 
 import { CELL, FUEL, cutCostMetres, makeWorld } from './world.js';
-import { Fire, moistureFactor } from './fire.js';
+import { Fire, advance, moistureFactor } from './fire.js';
 import { Day, LABOUR_START, MOP, SEASON_DAYS, SMOTHERING_FLAME, TOOLS, TONES, lineMetresUnderFire, standingSentence } from './day.js';
 import { MAP_COLOURS, Painter } from './paint.js';
 import { clock, dayMoisture, forecast } from './weather.js';
@@ -537,22 +537,16 @@ export function boot() {
   }
 
   /**
-   * One frame. `dtReal` is capped and the fire's own speed decides how many steps the
-   * capped slice is cut into, so no frame can move a front more than half a cell.
+   * One frame. `dtReal` is capped, and the seconds it contributes are spent on the tick grid
+   * rather than in a slice of their own, so a 60 Hz machine and a 144 Hz one watch the same
+   * afternoon. See `SIM_TICK_SECONDS`.
    */
   function frame(now) {
     const dtReal = Math.min(0.25, Math.max(0, (now - last) / 1000));
     last = now;
     const simSeconds = speed * SIM_PER_SECOND * dtReal;
     if (simSeconds > 0 && day.outcome === null) {
-      const fastest = Math.max(0.02, fire.lastMaxROS);
-      const limit = (0.4 * CELL) / fastest;
-      const steps = Math.max(1, Math.ceil(simSeconds / limit));
-      const dt = simSeconds / steps;
-      for (let i = 0; i < steps; i += 1) {
-        day.step(dt, fire);
-        fire.step(dt, day.table);
-      }
+      advance(day, fire, simSeconds);
       painter.stateDirty = true;
     }
     painter.render(fire, day);
@@ -790,19 +784,11 @@ export function boot() {
       painter.render(fire, day);
     },
     step(seconds) {
-      // The rule the animation loop follows, applied as it goes rather than once at the
-      // start: each slice has to be short for the fire that is alight now. Deciding the
-      // slice count from how fast the fire was when the call began made a cold morning one
-      // step long, and one five-hour step put the front at 234 ha where the same minute
-      // reached in slices is 76 ha -- a state no frame of this game can produce.
-      let left = seconds;
-      while (left > 0) {
-        const fastest = Math.max(0.02, fire.lastMaxROS);
-        const slice = Math.min(left, (0.4 * CELL) / fastest);
-        day.step(slice, fire);
-        fire.step(slice, day.table);
-        left -= slice;
-      }
+      // One door, one clock: `advance` carries whatever of this request is smaller than a tick
+      // and advances on the anchored grid, so the afternoon depends on how much time has gone
+      // through it and not on the size of the calls that asked for it. See `SIM_TICK_SECONDS`
+      // for what this replaces -- a day whose outcome moved with the caller's step length.
+      advance(day, fire, seconds);
       painter.stateDirty = true;
       painter.render(fire, day);
       hud();

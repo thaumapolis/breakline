@@ -54,6 +54,61 @@ export const K_DIRECTION = 0.8;
 export const K_SLOPE = 3.7;
 export const SLOPE_MAX_BOOST = 10;
 
+/**
+ * One tick of the simulation, in seconds of fire time.
+ *
+ * The clock advances in whole ticks and nothing else, with the remainder of a request carried
+ * on the fire until it makes one. That is the whole reason it is a constant rather than
+ * whatever the caller asked for: `observed` 2026-12-07, stepping the shipped afternoon in
+ * calls of sixty seconds ended with 706.8 ha gone and all three buildings down, and the same
+ * afternoon stepped in calls of ten ended with 282.9 ha and one building standing -- and the
+ * two callers were not disagreeing about accuracy, they were disagreeing about *phase*. The
+ * founding minute of this day sits near enough to a divide that the length of the first slice
+ * decides which side of it the run-up afternoon falls on; shifting the whole tick grid by one
+ * second, six, eleven or sixteen seconds put the day on the losing side, and the other sixteen
+ * seconds of twenty put it on the winning one.
+ *
+ * A fire is allowed to be that sensitive. A player is not: their frame rate is not a decision
+ * they made, and neither is the speed of the machine. One anchored grid makes the afternoon a
+ * function of elapsed time alone, which is what the page tells its reader it is.
+ */
+export const SIM_TICK_SECONDS = 10;
+
+/** How many sub-slices one tick deserves, at the rate the front was last moving.
+ *
+ *  A tick stays short enough that the front moves under `0.4 * CELL` inside it, which is the
+ *  rule this model has always had; what the tick adds is that the number of slices depends on
+ *  the fire and not on the size of the request.
+ */
+export function subSteps(tickSeconds, lastMaxROS) {
+  const fastest = Math.max(0.02, lastMaxROS);
+  return Math.max(1, Math.ceil(tickSeconds / ((0.4 * CELL) / fastest)));
+}
+
+/**
+ * Advance a day and its fire by `seconds`, on the anchored tick grid.
+ *
+ * The only integrator: the animation loop, the page's `step` door and every fixture that plays
+ * a day come through here -- `tests/fire.test.mjs` still calls `step` directly when it is
+ * measuring the physics at a chosen dt, which is a question about the law and not about the
+ * clock. Because the leftover of every request is carried rather than dropped or
+ * rounded, a day advanced in one call of ten hours is the same afternoon as the same day
+ * advanced in three thousand six hundred calls of ten seconds, or in the uneven pieces a
+ * browser's frame clock hands out.
+ */
+export function advance(day, fire, seconds) {
+  fire.tickCarry += seconds;
+  while (fire.tickCarry >= SIM_TICK_SECONDS) {
+    const subs = subSteps(SIM_TICK_SECONDS, fire.lastMaxROS);
+    const dt = SIM_TICK_SECONDS / subs;
+    for (let i = 0; i < subs; i += 1) {
+      day.step(dt, fire);
+      fire.step(dt, day.table);
+    }
+    fire.tickCarry -= SIM_TICK_SECONDS;
+  }
+}
+
 /** Net heat of combustion, kJ per kg of dry fuel. */
 export const HEAT_KJ = 18600;
 
@@ -354,8 +409,13 @@ export class Fire {
     this.crown = new Uint8Array(count);
     this.burntArea = 0;
     this.burningCount = 0;
+    /** Seconds asked for but not yet worth a tick. See `advance` and `SIM_TICK_SECONDS`. */
+    this.tickCarry = 0;
     this.lastMaxROS = 0;
     this.spots = 0;
+    // Brands that took hold. Not the same as `caught`: two embers can land in one cell, and
+    // the sentence the page says about embers counts brands, not ground.
+    this.holds = 0;
     this.spotting = spotting;
     // Cells lit during the last step, so the painter can add their glow without
     // scanning a grid that did not change. `burningCells` is emptied here for the same reason
@@ -393,6 +453,7 @@ export class Fire {
     // to a crown fire, which the map contradicted in the same glance; the first step of the
     // new morning replaces it with the damp morning's own number.
     this.spots = 0;
+    this.holds = 0;
     this.justLit.length = 0;
     this.brandLands.length = 0;
     this.rng = makeRng(seed);
@@ -404,6 +465,7 @@ export class Fire {
    */
   extinguish() {
     this.state.fill(0);
+    this.tickCarry = 0;
     this.pre.fill(0);
     this.age.fill(0);
     this.flame.fill(0);
@@ -626,6 +688,7 @@ export class Fire {
       this.spots += 1;
       this.brandLands.push(j);
       if (fuel[j] !== FUEL.BARREN && this.rng() < SPOT_HOLD_CHANCE && this.ignite(j, table)) {
+        this.holds += 1;
         this.caught[j] = 1;
       }
     }

@@ -19,7 +19,7 @@
  */
 import { CELL, FUEL, makeWorld } from '../src/world.js';
 import { clock, dayMoisture } from '../src/weather.js';
-import { BURNING, BURNT, Fire, isBlack, moistureFactor, UNBURNT } from '../src/fire.js';
+import { advance, BURNING, BURNT, Fire, isBlack, moistureFactor, SIM_TICK_SECONDS, UNBURNT } from '../src/fire.js';
 import { CUT, Day, HAND_FLAME_MAX, LABOUR_START, MOP, MOP_COST_METRES, SEASON_DAYS, TONES, standingSentence } from '../src/day.js';
 
 let failures = 0;
@@ -245,14 +245,21 @@ console.log('a season: the valley keeps what the day spent');
   const first = new Day(world, { seed: 7 });
   const fire = new Fire(world, { seed: 13 });
   while (first.outcome === null) {
-    first.step(60, fire);
-    fire.step(60, first.table);
+   advance(first, fire, 60);
   }
   const burntToday = first.outcome.hectares;
   const gone = first.houses.filter((h) => h.lost).map((h) => h.name);
   check('an unattended day takes buildings, and not all of them',
     first.outcome.saved >= 1 && gone.length === first.outcome.of - first.outcome.saved,
     `${standingSentence(first.outcome.saved, first.outcome.of)}, ${burntToday.toFixed(0)} ha burnt`);
+  // What the afternoon throws ahead of it, counted rather than described. README and the
+  // explainer both quote this, and the sentence they quote is a claim about how often the
+  // fire arrives twice: rare on this valley, not absent. The bounds say "a few"; a day that
+  // lifted nothing, or threw a hundred brands, is a day the page should stop describing.
+  check('and the brands the shipped day lifts are the few the page says it lifts',
+    fire.spots > 0 && fire.spots <= 8 && fire.holds > 0 && fire.holds <= fire.spots,
+    `${fire.spots} brands lifted in the day, ${fire.holds} of them caught, on `
+      + `${fire.caught.reduce((a, v) => a + v, 0)} pieces of ground`);
   check('the loss is written into the country, not just into the day',
     world.homesteads.filter((h) => h.lost).map((h) => h.name).join('|') === gone.join('|'),
     `day says ${gone.join(', ') || 'nothing'}; the valley says ${world.homesteads.filter((h) => h.lost).map((h) => h.name).join(', ') || 'nothing'}`);
@@ -312,8 +319,7 @@ console.log('lightning on ground with nothing to catch goes out, and says so');
   const day = new Day(world, { seed: 7 });
   const fire = new Fire(world, { seed: 13 });
   while (day.hour < 11) {
-    day.step(60, fire);
-    fire.step(60, day.table);
+   advance(day, fire, 60);
   }
   const said = day.notes.map((n) => n.text).join(' ');
   check('nothing lights, and the day says why',
@@ -333,16 +339,14 @@ console.log('a fire left alight comes into the morning with the player');
   // that dusk finds it flaming rather than already spent.
   const day = new Day(world, { seed: 7, strike: { at: 99, cell: null } });
   while (day.hour < 18) {
-    day.step(60, fire);
-    fire.step(60, day.table);
+   advance(day, fire, 60);
   }
   // Well away from all three buildings and from the map's west edge, so that an hour of it is
   // a fire on the country rather than a fire on the farm: the season has to still be running at
   // dusk for this branch of the card to be the one a player reads.
   for (let y = 6; y < 19; y += 1) fire.ignite(y * world.cols + 45, day.table);
   while (day.hour < day.endHour) {
-    day.step(60, fire);
-    fire.step(60, day.table);
+   advance(day, fire, 60);
   }
   const atDusk = fire.tally();
   const dusk = day.duskLine(fire);
@@ -370,8 +374,7 @@ console.log('a fire left alight comes into the morning with the player');
     morning.advisory(fire).lines.join(' ').slice(0, 130));
   const afterLightning = new Day(world, { seed: 8, number: 2, inherited: woke.alight });
   while (afterLightning.hour < 11.5) {
-    afterLightning.step(60, fire);
-    fire.step(60, afterLightning.table);
+   advance(afterLightning, fire, 60);
   }
   check('once today\'s lightning has come, the card stops calling the whole fire yesterday\'s',
     !/You woke to/.test(afterLightning.advisory(fire).lines.join(' ')),
@@ -525,8 +528,7 @@ console.log('the dry afternoon closes the hour the mop can work a fresh cell');
   const { world, day } = freshDay();
   const fire = new Fire(world, { seed: 5 });
   while (day.hour < 14) {
-    day.step(60, fire);
-    fire.step(60, day.table);
+   advance(day, fire, 60);
   }
   // Ground the day has not already eaten. The 10:30 strike has 519 cells alight by fourteen
   // hundred on this valley, and the first grass cell in the scan sits inside that fire: the saw
@@ -578,8 +580,7 @@ console.log('a fire is cheap to kill while it is small, and not afterwards');
     const day = new Day(world, { seed: 4, strike: { at: 10.3, cell: null } });
     let cooled = 0;
     while (day.hour < until) {
-      day.step(60, fire);
-      fire.step(60, day.table);
+     advance(day, fire, 60);
       if (day.hour >= mopFrom) {
         for (let i = 0; i < fire.state.length; i += 1) {
           if (day.mopAt(i, fire).reason === MOP.COOLED) cooled += 1;
@@ -612,13 +613,11 @@ console.log('what the crew cools at dusk is what does not follow them into the m
     const fire = new Fire(world, { seed: 13 });
     const day = new Day(world, { seed: 7, number: 1, strike: { at: 99, cell: null } });
     while (day.hour < 18) {
-      day.step(60, fire);
-      fire.step(60, day.table);
+     advance(day, fire, 60);
     }
     for (let y = 6; y < 19; y += 1) fire.ignite(y * world.cols + 45, day.table);
     while (day.hour < day.endHour) {
-      day.step(60, fire);
-      fire.step(60, day.table);
+     advance(day, fire, 60);
     }
     const atDusk = fire.tally().alight;
     let cooled = 0;
@@ -630,13 +629,7 @@ console.log('what the crew cools at dusk is what does not follow them into the m
     const woke = fire.tally().alight;
     const morning = new Day(world, { seed: 8, number: 2, inherited: woke });
     fire.newDay(14);
-    let left = 2 * 3600;
-    while (left > 0) {
-      const slice = Math.min(left, (0.4 * CELL) / Math.max(0.02, fire.lastMaxROS));
-      morning.step(slice, fire);
-      fire.step(slice, morning.table);
-      left -= slice;
-    }
+    advance(morning, fire, 2 * 3600);
     return { atDusk, cooled, woke, ha: fire.tally().hectares, alight: fire.tally().alight };
   };
   const none = carried({ mop: false });
@@ -650,6 +643,51 @@ console.log('what the crew cools at dusk is what does not follow them into the m
   check('two hours later the worked valley has burnt less of the morning than the one that did not',
     worked.ha < none.ha,
     `${worked.ha.toFixed(1)} ha against ${none.ha.toFixed(1)} ha, both carried from the same front`);
+}
+
+console.log('');
+console.log('the afternoon does not depend on how it was asked for');
+{
+  // The integrator's one structural promise: elapsed time decides the day, not the size of the
+  // calls that asked for that time. This was not true until it was tested -- the shipped valley
+  // stepped in calls of sixty seconds lost three buildings and 706.8 ha, and the same valley
+  // stepped in calls of ten lost one and 282.9 ha, because each caller put the founding fire on
+  // a different slice boundary and this day sits near a divide. `advance` answers to one tick
+  // grid and carries the remainder of a request, which makes the three runs below the same
+  // arithmetic. The valley here is the test one: the property is the claim, and the browser
+  // check holds it on the shipped day, where it is worth something.
+  const dusk = (chunkList) => {
+    const world = makeWorld(11, 60, 40);
+    const fire = new Fire(world, { seed: 7 });
+    const day = new Day(world, { seed: 4, strike: { at: 10.3, cell: null } });
+    let asked = 0;
+    while (day.outcome === null) {
+      advance(day, fire, chunkList[asked % chunkList.length]);
+      asked += 1;
+    }
+    return { ha: fire.tally().hectares, saved: day.outcome.saved, of: day.outcome.of, asked };
+  };
+  const whole = dusk([3600]);
+  const steady = dusk([10]);
+  const uneven = dusk([7, 13, 41]);
+  check('one call an hour, one call a tick, and a caller with no pattern at all end on the same day',
+    whole.ha === steady.ha && whole.ha === uneven.ha
+      && whole.saved === steady.saved && whole.saved === uneven.saved,
+    `${whole.ha.toFixed(2)} ha and ${whole.saved} of ${whole.of} standing, where the steady caller`
+      + ` has ${steady.ha.toFixed(2)} ha and the uneven one ${uneven.ha.toFixed(2)} ha`);
+
+  // The other half of the same rule: a request smaller than a tick is carried, not dropped,
+  // and not answered by advancing a partial clock.
+  const carried = new Day(makeWorld(11, 60, 40), { seed: 4, strike: { at: 10.3, cell: null } });
+  const carriedFire = new Fire(carried.world, { seed: 7 });
+  const hour0 = carried.hour;
+  advance(carried, carriedFire, SIM_TICK_SECONDS - 1);
+  const afterShort = carried.hour;
+  advance(carried, carriedFire, 1);
+  const afterFull = carried.hour;
+  check(`a request a second short of the ${SIM_TICK_SECONDS} s tick waits, and the second that completes it fires it`,
+    afterShort === hour0 && Math.abs((afterFull - hour0) * 3600 - SIM_TICK_SECONDS) < 1e-6,
+    `${((afterFull - hour0) * 3600).toFixed(6)} s of clock after ${SIM_TICK_SECONDS} s of requests`);
 }
 
 console.log('');

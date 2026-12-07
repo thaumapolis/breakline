@@ -849,9 +849,9 @@ for (const viewport of VIEWPORTS) {
     fire.spotting = false;
     // The day's own ignition is off for the same reason brands are. `Day` brings lightning down
     // at 10.3 h on every day of the season, `pickStrike` puts it on high ground beyond any line
-    // the crew could have cut -- measured at cell 103,145 on this valley, one column past the
-    // 45 m line -- and this fixture counts every cell alight past that line. Left in, a line
-    // that holds reports 8,083 cells beyond it, and the number reads like a hole in the flame
+    // the crew could have cut -- measured at x 103, y 145 on this valley, two columns clear of
+    // the 45 m line -- and this fixture counts every cell alight past that line. Left in, a line
+    // that holds reports 8,752 cells beyond it, and the number reads like a hole in the flame
     // rule when it is a second fire the fixture never asked for.
     day.strike = { at: Number.POSITIVE_INFINITY, cell: null };
     day.labour = 1e6;
@@ -887,13 +887,13 @@ for (const viewport of VIEWPORTS) {
   await fresh();
   // Three cells rather than the two this fixture used to cut, so that the pair below is exactly
   // the pair the brush offers the player: 15 m, which the front walks across, and 45 m, which it
-  // does not. Measured headless on the held widths: one cell lets 12,714 cells through and two and
-  // three cells let nothing through, because the reach of a crowning head -- a flame and a half,
+  // does not. Measured headless through the shipped page: one cell lets 12,635 cells
+  // through and three let nothing through, because the reach of a crowning head -- a flame and a half,
   // 24-28 m at the top of this season's wind band -- is past 15 m and inside 30 m.
   const wide = await ruleRun({ widthCells: 3 });
   // The pair above only means what it says if the cells beyond the line got there across it. The
   // day's lightning comes down at 10.3 h, which is inside the 5.5 h these runs take, and the cell
-  // it picks is beyond the line: leaving it in made a held 45 m line report 8,083 cells alight on
+  // it picks is beyond the line: leaving it in makes a held 45 m line report 8,752 cells alight on
   // its far side. That number was the weather, and it cost a morning.
   check(`${viewport.name}: the width rule was measured with only one fire in the valley`,
     narrow.struck === false && wide.struck === false
@@ -912,10 +912,10 @@ for (const viewport of VIEWPORTS) {
       + `${wide.ha.toFixed(1)} ha burnt up to it`);
   // What the day is worth, on the real valley rather than the monoculture above: the same
   // morning twice, once left alone and once with a line cut across it. Embers are not claimed
-  // here. The mechanism is in the model and `tests/fire.test.mjs` measures it on a front long
-  // enough to lift brands, but across this whole day and its mixed fuels the shipped day
-  // lifted none (measured: 0 brands in ten hours), so this page would be showing off a
-  // mechanism its own afternoon does not produce.
+  // here: the shipped day lifts 5 brands and 2 of them catch, counted on every commit by
+  // `tests/day.test.mjs`, and a fixture over one or two cells could only embarrass the number.
+  // `tests/fire.test.mjs` measures the mechanism on a front long enough for it to mean
+  // something -- 39 brands and 533 ha in a storm.
   await fresh();
   // How the clock is advanced cannot change where the day gets to. `step(seconds)` used to
   // take its slice count from how fast the fire was when the call started, so a cold morning
@@ -1336,6 +1336,36 @@ for (const viewport of VIEWPORTS) {
 
   check(`${viewport.name}: no console errors`, errors.length === 0, errors.slice(0, 3).join(' | '));
   await ctx.close();
+}
+
+// The day, walked through three doors on the shipped valley. The claim is structural rather
+// than about this afternoon's number: `advance` carries the remainder of every request onto one
+// anchored tick grid, so a caller asking for an hour at a time and a caller asking for ten
+// seconds arrive at the same dusk. Before that was true, this pair of runs disagreed by 424 ha
+// and a building -- sixty-second calls put the founding fire on a different slice boundary from
+// ten-second ones, and the day sits near enough to a divide for that to decide the afternoon.
+// The unit suite holds the same property on the test valley; this holds it where it is worth
+// something, on the map and seeds the reader is given.
+{
+  const doorCtx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const doorPage = await doorCtx.newPage();
+  await doorPage.goto(pageUrl);
+  await doorPage.waitForFunction(() => window.breakline !== undefined, { timeout: 20000 });
+  const doors = [];
+  for (const chunk of [3600, 60, 10]) {
+    doors.push(await doorPage.evaluate((size) => {
+      const b = window.breakline;
+      b.reset();
+      while (b.day.outcome === null) b.step(size);
+      return { ha: b.fire.tally().hectares, saved: b.day.outcome.saved, of: b.day.outcome.of };
+    }, chunk));
+  }
+  const [first] = doors;
+  check('one afternoon, whoever asks for it',
+    doors.every((d) => Math.abs(d.ha - first.ha) < 0.01 && d.saved === first.saved),
+    doors.map((d) => `${d.ha.toFixed(2)} ha and ${d.saved} of ${d.of} standing`).join(' | ')
+      + ' -- an hour at a time, a minute at a time, and a tick at a time');
+  await doorCtx.close();
 }
 
 await browser.close();
