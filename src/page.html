@@ -330,9 +330,19 @@ canvas#strip { display: block; width: 100%; height: 74px; border: 1px solid var(
 
 .houses { display: grid; gap: 6px; }
 @media (min-width: 1000px) { .stage .houses { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
-.house { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: center; font-size: 14px;
-  border: 1px solid var(--hair); border-radius: 8px; padding: 7px 10px; background: var(--panel-2); }
-.house .s { font-size: 12.5px; color: var(--hold); }
+.house { display: grid; grid-template-columns: 1fr auto; column-gap: 10px; align-items: center;
+  font-size: 14px; border: 1px solid var(--hair); border-radius: 8px; padding: 7px 10px;
+  background: var(--panel-2); }
+/* The name gets a line, its price gets a line, and the verb spans both. Three cards side by
+ * side on a wide window wrapped in three different shapes once the verb joined -- one kept the
+ * price at the top right, one broke `2 to clear · 57` away from its `m` -- and three of the
+ * same fact should be one shape. */
+.house > span:first-child { grid-column: 1; grid-row: 1; }
+.house .s { grid-column: 1; grid-row: 2; font-size: 12.5px; color: var(--hold); }
+/* The verb is 44 px because a phone is the main way this row gets pressed, and small-typed
+ * because it sits beside a 14 px name. Hidden by `hud` when the place is bare or lost, so a
+ * row that wants nothing is not asking to be pressed. */
+.house .mark { grid-column: 2; grid-row: 1 / span 2; font-size: 12.5px; padding: 0 10px; }
 .house.lost { border-color: #6a2c1c; }
 .house.lost .s { color: var(--bad); }
 .meter { height: 8px; border-radius: 999px; background: #0e0c0b; border: 1px solid var(--hair); overflow: hidden; }

@@ -274,14 +274,24 @@ export function boot() {
       name.textContent = house.name;
       const status = document.createElement('span');
       status.className = 's';
+      // The verb beside the price. The row has always said *how much* ground a place wants and
+      // never said *which*, and the seven cells it is asking for are sitting inside a ring six
+      // pixels across on a phone. This hands the same list to the chalk, which shows both the
+      // ground and its price, and spends nothing until `Cut it` is pressed.
+      const mark = document.createElement('button');
+      mark.className = 'mark';
+      mark.textContent = 'mark it';
+      mark.title = 'Chalk the ground this place is asking for, so you can see it and what it '
+        + 'costs before the crew spends anything.';
+      mark.addEventListener('click', () => markClearance(house));
       // Honest on the first paint: on day 3 the row for a building lost on day 1 is built
       // here, and a list that said "standing" for one frame before the readout corrected it
       // would be the board disagreeing with itself about a fact the valley already knows.
       status.textContent = house.lost ? 'lost' : 'standing';
       if (house.lost) row.className = 'house lost';
-      row.append(name, status);
+      row.append(name, status, mark);
       box.append(row);
-      houseRows.set(house, { row, status });
+      houseRows.set(house, { row, status, mark });
     }
   }
 
@@ -685,6 +695,7 @@ export function boot() {
       if (house.lost) {
         row.status.textContent = 'lost';
         row.status.removeAttribute('title');
+        row.mark.hidden = true;
         continue;
       }
       // Not "standing", which is a fact the player already has, and not a forecast, which the
@@ -697,6 +708,9 @@ export function boot() {
       // carries the price, out of the same fuel table the saw charges from.
       const price = Math.round(need.cost);
       row.status.textContent = need.standing === 0 ? 'bare' : `${need.standing} to clear \u00b7 ${price} m`;
+      // Nothing to fell is nothing to mark. A verb that does nothing is how a page teaches
+      // people to press things that are not there.
+      row.mark.hidden = need.standing === 0;
       row.status.title = need.standing === 0
         ? `nothing living within ${metres} m of ${house.name}`
         : `${need.standing} ${need.standing === 1 ? 'cell' : 'cells'} of fuel still standing within `
@@ -894,6 +908,71 @@ export function boot() {
     }
     if (!on) clearChalk();
     buildKey();
+  };
+
+  /**
+   * Chalk one place's clearance, through the pencil's own door.
+   *
+   * The pencil already owns this vocabulary: it marks the cells a saw would open, `chalkAsk`
+   * prices them out of the same fuel table the saw charges from, and `Cut it` spends the crew
+   * on the mark. What the pencil cannot do is *find* the ground -- a finger has to know where
+   * to drag -- and the rule that decides whether a place burns knows exactly which cells they
+   * are. So this feeds that list through the pencil's refusals and leaves the chalk, the price,
+   * and the two verbs that spend or wipe it up to the machinery that was built for them.
+   *
+   * The refusals are counted rather than skipped in silence: a marked cell that has since
+   * caught is invisible under the chalk, and a plan that quietly lost a cell would be quoting
+   * a price the saw cannot honour.
+   */
+  // What the plate may not sit on: the card the page is speaking through, and the chips that
+  // live on the picture when the window is wide. Both are measured, never copied -- the note
+  // card is not on screen most of the day, and the chips move between the map and its flow.
+  painter.siteAvoid = () => {
+    const boxes = [];
+    for (const id of ['note-card', 'pill-clock', 'pill-wind', 'pill-labour', 'review']) {
+      const node = el(id);
+      if (node.hidden) continue;
+      const box = node.getBoundingClientRect();
+      if (box.width === 0 || box.height === 0) continue;
+      const map = canvas.getBoundingClientRect();
+      boxes.push({ x: box.x - map.x, y: box.y - map.y, width: box.width, height: box.height });
+    }
+    return boxes;
+  };
+
+  const markClearance = (house) => {
+    if (house.lost) return { cells: 0, metres: 0 };
+    if (!trying) selectTrying(true);
+    clearChalk();
+    const need = day.exposure(house);
+    // The plate opens with the chalk. Seven cells of heath inside two cells of a farmhouse is
+    // not a shape this map can show at one pixel and a half a cell, and the mark is worthless
+    // if the player cannot see what it cost them.
+    painter.showSite(house, need.cells);
+    for (const i of need.offenders) {
+      const refusal = cutRefusal(world, fire, i);
+      if (refusal !== null) {
+        countReason(refusal);
+        continue;
+      }
+      if (chalkMask[i] === 1) continue;
+      chalkMask[i] = 1;
+      chalkCells.push(i);
+    }
+    painter.showProposal(chalkMask);
+    showAsk();
+    if (chalkCells.length > 0) {
+      // The sentence carries the two things the chalk cannot: that the price is inside the
+      // shift, and that the answer card next door can run the afternoon over this plan first.
+      const cutLabel = el('try-cut').textContent;
+      const lookLabel = el('look-ahead').textContent;
+      day.say(day.hour, `${house.name}: ${chalkCells.length} ${chalkCells.length === 1 ? 'cell' : 'cells'}`
+        + ` to fell, ${chalkAsk()} m of the ${Math.round(day.labour)} m the crew has left. `
+        + `Press ${cutLabel} to spend them, or ${lookLabel} to see what the afternoon does instead.`,
+      TONES.INFO);
+    }
+    flushGesture();
+    return { cells: chalkCells.length, metres: chalkAsk() };
   };
 
   /**
@@ -1237,7 +1316,12 @@ export function boot() {
     el('brush-row').hidden = tool === TOOLS.MOP;
   }
   for (const tool of Object.values(TOOLS)) {
-    el(`tool-${tool}`).addEventListener('click', () => selectTool(tool));
+    el(`tool-${tool}`).addEventListener('click', () => {
+      selectTool(tool);
+      // The plate is an answer about one place, held open because the chalk is still on the
+      // map. A finger that has moved to the torch or the mop has changed the subject.
+      painter.hideSite();
+    });
   }
 
   /**
@@ -1290,13 +1374,20 @@ export function boot() {
   el('reset').addEventListener('click', nextDay);
   el('look-ahead').addEventListener('click', () => { lookAhead(); });
   el('review-slider').addEventListener('input', (event) => { setReview(Number(event.target.value)); });
-  el('try-line').addEventListener('click', () => { selectTrying(!trying); });
+  el('try-line').addEventListener('click', () => {
+    const on = !trying;
+    selectTrying(on);
+    if (!on) painter.hideSite();
+  });
   el('wind-ground').addEventListener('click', () => { showGroundWind(!groundWind); });
   for (const [kind, id] of AIR_BUTTONS) {
     el(id).addEventListener('click', () => { chooseAir(kind); });
   }
   el('try-cut').addEventListener('click', cutChalk);
-  el('try-clear').addEventListener('click', clearChalk);
+  el('try-clear').addEventListener('click', () => {
+    clearChalk();
+    painter.hideSite();
+  });
 
   window.addEventListener('keydown', (e) => {
     if (e.key === 'l' || e.key === 'L') {
@@ -1388,6 +1479,18 @@ export function boot() {
     get chalked() { return { cells: chalkCells.length, metres: chalkAsk() }; },
     /** Spend the crew on the chalk, through the same door a drag goes through. */
     cutChalk,
+    /**
+     * The row's `mark it`, through the same door a tap goes through. With no name it takes the
+     * first place still standing, which is the cheapest thing a check could want to know.
+     */
+    markPlace(name = null) {
+      const house = name === null
+        ? day.houses.find((h) => !h.lost)
+        : day.houses.find((h) => h.name === name);
+      if (house === undefined) return null;
+      const chalked = markClearance(house);
+      return { ...chalked, asked: day.exposure(house).standing, place: house.name };
+    },
     /** What the current look says, or null when there is no look on the map. */
     get preview() { return preview; },
     /** Stop the map at `seconds` into the afternoon, or hand it back with no argument. The

@@ -99,6 +99,11 @@ const VIEWPORTS = [
 const FRAMES = [
   { state: 'arrival', seconds: 0 },
   { state: 'afternoon', seconds: 4.5 * 3600 },
+  // The ground one place is asking for, chalked and magnified. This is the only picture in the
+  // game whose subject is smaller than a dozen screen pixels -- a two-cell clearance -- so the
+  // plate is the only way that decision can be looked at, and a feature nobody can see cannot be
+  // asserted by a screenshot either.
+  { state: 'marked', seconds: 0, mark: 'the mill' },
 ];
 
 for (const viewport of VIEWPORTS) {
@@ -242,7 +247,7 @@ for (const viewport of VIEWPORTS) {
   // replaces the fuel with a monoculture to isolate the width rule -- and a baseline belongs
   // to the day as the seeds made it, not to whatever the last check left behind.
   for (const frame of FRAMES) {
-    await page.evaluate((seconds) => {
+    await page.evaluate(([seconds, mark]) => {
       window.breakline.reset();
       if (seconds > 0) window.breakline.step(seconds);
       // Draw the plume from zero rather than from wherever the last fixture left it.
@@ -261,7 +266,17 @@ for (const viewport of VIEWPORTS) {
       // something (the wind comes round at noon). The card is checked where it belongs -- with
       // the gestures, above.
       document.getElementById('note-card').hidden = true;
-    }, frame.seconds);
+      // The plate picks a corner by asking what is on the picture, so the note has to be away
+      // before it is placed -- and away again after, because marking a place is exactly the kind
+      // of thing that makes the page speak. Recorded once, before, the frame would have carried
+      // whichever sentence the mark had just said, and that sentence leaves the map on its own
+      // clock: the baseline would belong to how fast this machine was, which is the one thing a
+      // baseline may never belong to.
+      if (mark !== undefined) {
+        window.breakline.markPlace(mark);
+        document.getElementById('note-card').hidden = true;
+      }
+    }, [frame.seconds, frame.mark]);
     // Two frames, not one: the first draws the day the fixture asked for, the second settles
     // the plume that frame spawns. The day is paused at this point, so nothing else moves.
     await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
@@ -523,6 +538,67 @@ for (const viewport of VIEWPORTS) {
     pricing.length === 3 && pricing.every((row) => row.charged !== null && row.charged > 0
       && row.shown !== null && Math.abs(row.charged - row.shown) < 0.05),
     pricing.map((row) => `${row.name}: key ${row.shown} m, crew ${row.charged} m`).join('; '));
+
+  // `mark it` is the door between "this place wants 200 m felled" and the ground itself, and it
+  // has three promises: chalk exactly the cells the rule counts, ask for the money the row said,
+  // and put the result somewhere a finger can see. The first two are numbers; the third is a
+  // rectangle of pixels that was not there a frame ago, which is measured off the painter's own
+  // answer rather than off a guess at where it drew.
+  const marked = await page.evaluate(async () => {
+    const b = window.breakline;
+    b.reset();
+    b.speed(0);
+    const house = b.day.houses.find((h) => !h.lost);
+    const need = b.day.exposure(house);
+    const rows = [...document.querySelectorAll('#houses .house')];
+    const row = rows.find((r) => r.textContent.includes(house.name));
+    const asked = row.innerText.replace(/\s+/g, ' ').trim();
+    const canvas = document.getElementById('map');
+    const g = canvas.getContext('2d');
+    const sum = () => {
+      const d = g.getImageData(0, 0, canvas.width, canvas.height).data;
+      let s = 0;
+      for (let i = 0; i < d.length; i += 4) s += d[i] + d[i + 1] + d[i + 2];
+      return s;
+    };
+    const settled = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    await settled();
+    const bare = sum();
+    const chalked = b.markPlace(house.name);
+    await settled();
+    const plate = sum();
+    const rect = b.painter.siteRect;
+    const box = canvas.getBoundingClientRect();
+    return {
+      house: house.name, cells: need.standing, cost: Math.round(need.cost), asked,
+      chalked, bare, plate, rect,
+      onCanvas: rect !== null && rect.x >= 0 && rect.y >= 0
+        && rect.x + rect.width <= box.width + 0.5 && rect.y + rect.height <= box.height + 0.5,
+      share: rect === null ? 0 : (rect.width * rect.height) / (box.width * box.height),
+      pencil: document.getElementById('try-line').getAttribute('aria-pressed'),
+      spend: document.getElementById('try-cut').hidden ? 'hidden' : document.getElementById('try-cut').textContent,
+    };
+  });
+  check(`${viewport.name}: mark it chalks the cells the rule counts and asks the price the row says`,
+    marked.chalked.cells === marked.cells && Math.round(marked.chalked.metres) === marked.cost
+      && marked.pencil === 'true' && marked.spend === 'Cut it'
+      && marked.asked.includes(`${marked.cells} to clear`) && marked.asked.includes(`${marked.cost} m`),
+    `${marked.house}: the rule counts ${marked.cells} cells for ${marked.cost} m and the row says `
+      + `"${marked.asked}"; the chalk holds ${marked.chalked.cells} cells for `
+      + `${Math.round(marked.chalked.metres)} m, and ${marked.spend} is offered`);
+  check(`${viewport.name}: the plate lands on the map and changes the picture`,
+    marked.onCanvas && marked.share > 0.03 && marked.plate !== marked.bare,
+    `plate ${marked.rect === null ? 'nowhere' : `${Math.round(marked.rect.width)} px square at `
+      + `${Math.round(marked.rect.x)},${Math.round(marked.rect.y)}`}, `
+      + `${(100 * marked.share).toFixed(0)}% of the map, luminance moved `
+      + `${Math.abs(marked.plate - marked.bare).toLocaleString('en-GB')} over the frame`);
+  const erased = await page.evaluate(() => {
+    document.getElementById('try-clear').click();
+    return { chalk: window.breakline.chalked.cells, plate: window.breakline.painter.siteRect };
+  });
+  check(`${viewport.name}: Erase takes the chalk and the plate away together`,
+    erased.chalk === 0 && erased.plate === null,
+    `${erased.chalk} cells of chalk and a plate at ${JSON.stringify(erased.plate)}`);
 
   // The third tool, driven the way a finger drives it: press the button, press the ground the
   // fire is on, and that ground stops. The state is built with the page's own doors -- a line cut

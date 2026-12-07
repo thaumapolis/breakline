@@ -451,7 +451,7 @@ export class Day {
    */
   #clearanceFor(house) {
     const w = this.world;
-    let standing = 0;
+    const offenders = [];
     let widest = 0;
     let cost = 0;
     for (let dy = -CLEARANCE_LOOKOUT; dy <= CLEARANCE_LOOKOUT; dy += 1) {
@@ -468,7 +468,7 @@ export class Day {
         const reach = BREAK_FLAME_LENGTHS
           * this.peakTable().at(w.fuel[j], w.site[j], CONSUMABLE_LOAD[w.fuel[j]]).flame;
         if (reach < Math.hypot(dx, dy) * CELL) continue;
-        standing += 1;
+        offenders.push(j);
         if (reach > widest) widest = reach;
         // What felling this cell costs, added up: the row under a name is worth reading
         // against the crew pill only if it is priced in the crew's own units. Two places can
@@ -477,7 +477,11 @@ export class Day {
         cost += cutCostMetres(w.fuel[j]);
       }
     }
-    return { cells: Math.max(1, Math.ceil(widest / CELL)), standing, cost };
+    // `offenders` is the same list `standing` counts, in the order the walk finds it. The row
+    // beside the map used to stop at the count, which left the player to find seven cells of
+    // heath inside a ring drawn six pixels across; the rule already knows which cells they are,
+    // so the count is now a list and the page can put it under a finger.
+    return { cells: Math.max(1, Math.ceil(widest / CELL)), standing: offenders.length, cost, offenders };
   }
 
   say(hour, text, tone = TONES.INFO) {

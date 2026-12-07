@@ -636,6 +636,14 @@ export class Painter {
     // the forecast has one. Null is the question not being asked; the array is scratch either
     // way, so the first press costs no allocation.
     this.assist = null;
+    // The place whose ground is being shown magnified, or null. Set by `showSite` when a row's
+    // `mark it` is pressed, and taken away by `hideSite` when the chalk is wiped or the day
+    // changes: it is an answer to a question somebody asked, not a permanent window.
+    this.site = null;
+    this.siteRect = null;
+    // Filled in by the page: boxes in map CSS pixels that the plate must not cover. The painter
+    // is not allowed to know what a `#note-card` is, so it is given a question to ask.
+    this.siteAvoid = null;
     this.assistField = new Float32Array(world.count);
     this.assistCanvas = document.createElement('canvas');
     this.assistCanvas.width = world.cols;
@@ -727,6 +735,26 @@ export class Painter {
   hideProposal() {
     if (this.tried === null) return;
     this.tried = null;
+    this.stateDirty = true;
+  }
+
+  /**
+   * Ask for one place's ground to be shown magnified.
+   *
+   * `reachCells` is the width today's air asks for, which is the only number a plate like this
+   * has a right to draw: it comes from `Day.exposure`, the same rule that decides whether the
+   * place burns, so the circle cannot promise a safety the rules take away.
+   */
+  showSite(house, reachCells) {
+    this.site = { x: house.x, y: house.y, i: house.i, name: house.name, reachCells,
+      cells: 2 * (reachCells + 2) + 1 };
+    this.stateDirty = true;
+  }
+
+  hideSite() {
+    if (this.site === null) return;
+    this.site = null;
+    this.siteRect = null;
     this.stateDirty = true;
   }
 
@@ -1303,6 +1331,161 @@ export class Painter {
     }
     if (game) this.#houses(game, px, py, cell);
     if (review === null) this.#findable(fire, px, py, cell);
+    this.#sitePlate();
+  }
+
+  /**
+   * The ground about one place, magnified, in the corner of the map it came from.
+   *
+   * A 15 m cell is 3.4 CSS px on a laptop and about 1.6 on the phone this is played on, so the
+   * clearance a place asks for -- two cells, in the day's own arithmetic -- is a smudge under
+   * the place's own name. The row can say `7 to clear · 200 m` and the pencil can mark those
+   * seven cells, and neither of them can be *seen*. This is the one part of the game whose
+   * decisions are smaller than a finger, so the page draws that window again at the size the
+   * decision needs.
+   *
+   * It is drawn by scaling up the layers the map has already painted -- ground, ash, lines,
+   * chalk, the fire's own light -- with the filter off, rather than by painting those cells a
+   * second time. A second renderer would be a second opinion about what the country looks
+   * like, and the plate is only worth having if it is recognisably the same ground.
+   */
+  #sitePlate() {
+    const site = this.site;
+    if (site === null) return;
+    const ctx = this.ctx;
+    const { cols, rows } = this.world;
+    const n = Math.max(3, Math.min(site.cells, cols, rows));
+    const half = (n - 1) / 2;
+    const x0 = Math.max(0, Math.min(cols - n, site.x - half));
+    const y0 = Math.max(0, Math.min(rows - n, site.y - half));
+    const viewW = this.canvas.width / this.dpr;
+    const viewH = this.canvas.height / this.dpr;
+    const size = Math.max(96, Math.min(Math.min(viewW, viewH) * 0.44, 210));
+    if (size >= Math.min(viewW, viewH) * 0.62) return;
+    const inset = 9;
+    const hx = this.ox + (site.x + 0.5) * this.cellPx;
+    const hy = this.oy + (site.y + 0.5) * this.cellPx;
+    // Four corners, scored: nothing live on the picture may be covered, and of the corners
+    // that are free the one furthest from the place wins, so the plate never sits on the ground
+    // it came to show. The boxes come from the page -- `siteAvoid` -- because the note card over
+    // the map moves, and the clock chips are on the picture on a laptop and under it on a phone.
+    // Three classes of thing may be in the way, in the order it is worth stepping back for: the
+    // card the page is speaking through, then the chips, then a place's own name. When every
+    // corner is taken -- which is what a phone's map looks like with a note up -- the plate still
+    // draws, in the corner that costs the least.
+    const blocks = [];
+    if (typeof this.siteAvoid === 'function') {
+      for (const r of this.siteAvoid()) blocks.push({ ...r, cost: 3 });
+    }
+    for (const box of this.placeBoxes ?? []) {
+      // The plate's own place is not in the way of the plate about it.
+      if (box.i !== site.i) blocks.push({ ...box, cost: 1 });
+    }
+    let best = null;
+    for (const px0 of [inset, viewW - size - inset]) {
+      for (const py0 of [inset, viewH - size - inset]) {
+        let covered = 0;
+        let cost = 0;
+        for (const r of blocks) {
+          const area = Math.max(0, Math.min(px0 + size, r.x + r.width) - Math.max(px0, r.x))
+            * Math.max(0, Math.min(py0 + size, r.y + r.height) - Math.max(py0, r.y));
+          if (area === 0) continue;
+          covered += area;
+          cost = Math.max(cost, r.cost);
+        }
+        const d = Math.hypot(px0 + size / 2 - hx, py0 + size / 2 - hy);
+        const score = (covered > 0 ? cost * 1e9 : 0) + covered - d;
+        if (best === null || score < best.score) best = { score, x: px0, y: py0 };
+      }
+    }
+    const dx = best.x * this.dpr;
+    const dy = best.y * this.dpr;
+    // Where the plate ended up, in CSS pixels, so a check can ask the page where the picture
+    // put a thing rather than measuring the pixels for a box it has to guess at.
+    this.siteRect = { x: best.x, y: best.y, width: size, height: size };
+    const P = Math.round(size * this.dpr);
+    const strip = Math.round(19 * this.dpr);
+
+    ctx.save();
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.6)';
+    ctx.shadowBlur = 12 * this.dpr;
+    ctx.fillStyle = '#0c0a09';
+    ctx.fillRect(dx, dy, P, P);
+    ctx.shadowBlur = 0;
+    ctx.beginPath();
+    ctx.rect(dx, dy, P, P);
+    ctx.clip();
+    const smooth = ctx.imageSmoothingEnabled;
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(this.field, x0, y0, n, n, dx, dy, P, P);
+    ctx.drawImage(this.ash, x0, y0, n, n, dx, dy, P, P);
+    ctx.drawImage(this.line, x0, y0, n, n, dx, dy, P, P);
+    if (this.tried !== null) ctx.drawImage(this.proposal, x0, y0, n, n, dx, dy, P, P);
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.drawImage(this.glow, x0, y0, n, n, dx, dy, P, P);
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.imageSmoothingEnabled = smooth;
+
+    // The width the day asks for, in the ring the map already uses for a threatened place.
+    const cx = dx + ((site.x - x0) + 0.5) / n * P;
+    const cy = dy + ((site.y - y0) + 0.5) / n * P;
+    const r = (site.reachCells + 0.5) / n * P;
+    ctx.lineWidth = 3 * this.dpr;
+    ctx.strokeStyle = 'rgba(16, 13, 11, 0.85)';
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.lineWidth = 1.4 * this.dpr;
+    ctx.strokeStyle = 'rgba(255, 176, 64, 0.92)';
+    ctx.stroke();
+
+    // The place itself. The map draws it in the label pass, which is not one of the layers, and
+    // a plate about a farmhouse that does not show the farmhouse asks the player to do the
+    // arithmetic about which end of the ring is the front door.
+    {
+      const yard = P / n * 1.5;
+      ctx.fillStyle = 'rgba(198, 180, 146, 0.5)';
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, yard * 0.68, yard * 0.53, 0, 0, Math.PI * 2);
+      ctx.fill();
+      const w = yard * 0.62;
+      const h = yard * 0.44;
+      ctx.fillStyle = '#cbbfa8';
+      ctx.fillRect(cx - w / 2, cy - h / 2, w, h / 2);
+      ctx.fillStyle = '#8b8070';
+      ctx.fillRect(cx - w / 2, cy, w, h / 2);
+      ctx.strokeStyle = 'rgba(28,24,20,0.8)';
+      ctx.lineWidth = Math.max(1, this.dpr);
+      ctx.strokeRect(cx - w / 2, cy - h / 2, w, h);
+    }
+
+    // The scale, written on the plate rather than under it: a magnifier that does not say how
+    // much it magnifies is a picture, not a measurement. Fitted to the plate, because the plate
+    // is 96 px on a small phone and `the lower farm · 135 m across` is not 96 px of words; when
+    // the name will not fit, the number is the part that has to be there.
+    ctx.fillStyle = 'rgba(12, 10, 9, 0.82)';
+    ctx.fillRect(dx, dy + P - strip, P, strip);
+    const scale = `${n * CELL} m across`;
+    const caption = `${site.name} · ${scale}`;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = 'rgba(241, 231, 214, 0.94)';
+    let px = 10.5;
+    for (; px >= 8; px -= 0.5) {
+      ctx.font = `600 ${Math.round(px * this.dpr)}px ${this.uiFont}`;
+      if (ctx.measureText(caption).width <= P - 14 * this.dpr) break;
+    }
+    if (ctx.measureText(caption).width > P - 14 * this.dpr) {
+      ctx.font = `600 ${Math.round(10.5 * this.dpr)}px ${this.uiFont}`;
+      ctx.fillText(scale, dx + 7 * this.dpr, dy + P - strip / 2);
+    } else {
+      ctx.fillText(caption, dx + 7 * this.dpr, dy + P - strip / 2);
+    }
+    ctx.restore();
+
+    ctx.strokeStyle = 'rgba(241, 231, 214, 0.4)';
+    ctx.lineWidth = Math.max(1, this.dpr);
+    ctx.strokeRect(dx + 0.5, dy + 0.5, P - 1, P - 1);
   }
 
   /** The live front: flame sized by the model's own flame length, embers behind it. */
@@ -1587,6 +1770,9 @@ export class Painter {
   #houses(game, px, py, cell) {
     const ctx = this.ctx;
     const size = Math.max(11 * this.dpr, cell * 2.1);
+    // Where each place's name and roof sit, in CSS pixels, for the one thing on the map that
+    // has to choose a corner: a plate that lands on a place has eaten a fact.
+    this.placeBoxes = [];
     {
       ctx.font = `600 ${Math.round(11 * this.dpr)}px ${this.uiFont}`;
       ctx.textAlign = 'center';
@@ -1634,6 +1820,12 @@ export class Painter {
         ctx.strokeRect(-w / 2, -h / 2, w, h);
       }
       ctx.restore();
+
+      {
+        const w = Math.max(ctx.measureText(house.name).width, size) + 6 * this.dpr;
+        this.placeBoxes.push({ i: house.i, x: (cx - w / 2) / this.dpr, y: (cy - size) / this.dpr,
+          width: w / this.dpr, height: size * 2.6 });
+      }
 
       if (house.threat) {
         ctx.strokeStyle = 'rgba(255,176,64,0.95)';
