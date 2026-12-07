@@ -749,11 +749,33 @@ export class Day {
     // three is what holding the valley looks like, and a card that only ever says "today"
     // leaves the player wondering whether the afternoon was won or merely ran out.
     if (this.settled !== null && this.settled < this.endHour) {
+      // A still afternoon is not an afternoon that finished early. "Done at 10:58, about 8 hours
+      // before dusk" invites somebody to wait for a second fire the air will not raise, and
+      // leaves a whole shift with nothing to think about. What those hours are worth is
+      // measured in `tests/season.test.mjs`: a day of torching took 240 ha off the afternoon
+      // that followed it, which is the largest lever in the season and was never mentioned.
+      if (this.stillDay) {
+        return `Nothing is coming behind that: the air never got dry today. A still afternoon is the one you can use \u2014 light what you want gone with the torch and it creeps instead of running, with the mop behind it. Ground you burn off today is ground tomorrow's wind has nothing to take. Press ${this.nextLabel()} for another forecast over the same valley.`;
+      }
       const spare = this.endHour - this.settled;
       const early = spare >= 1 ? `about ${Math.round(spare)} hours before dusk` : 'just before dusk';
       return `The fire was done at ${clock(this.settled)}, ${early}. Press ${this.nextLabel()} for another forecast over the same valley.`;
     }
     return `The fire is done for today. Press ${this.nextLabel()} for another forecast over the same valley.`;
+  }
+
+  /**
+   * Whether today's air can carry a fire at all.
+   *
+   * Not a nickname for one of the three weathers but a reading off the law: `dryAt` is the hour
+   * the damp gets low enough for moisture to stop slowing spread, and an afternoon that never
+   * reaches it never gets a fire that runs. Measured on the shipped valley, doing nothing: the
+   * inversion takes **0.0 ha**, peaks at one cell alight and is down at 10:58 -- eight hours of
+   * clock over a map with nothing on it -- where the blue day takes 283 ha and the norsequaller
+   * 424. Every sentence about what to do with a still day hangs off this one number.
+   */
+  get stillDay() {
+    return this.dryAt === null;
   }
 
   /**
@@ -956,7 +978,16 @@ export class Day {
           this.outcome !== null
             ? (this.seasonOver() ? this.seasonSentence() : this.duskLine(fire))
             : this.hour < this.strike.at
-              ? `Lightning is expected on the high ground around ${clock(this.strike.at)}. Cut your lines before it.`
+              // The shipped card said "cut your lines before it" on a morning where the strike
+              // was going to take 0.0 ha, which is a warning about a thing the air will not
+              // permit. The strike is still the news -- it is the hour the day turns on -- but
+              // what the player has to know is that it will not run.
+              ? (this.stillDay
+                ? `Lightning is expected around ${clock(this.strike.at)}, and air this still will not let it run: a strike lights, creeps, and is down inside the hour.`
+                : `Lightning is expected on the high ground around ${clock(this.strike.at)}. Cut your lines before it.`)
+              // The still day reaches this line for forty minutes and then settles, so the words
+              // about what a still day is *for* live on the settled card instead -- see
+              // `duskLine`, and `tests/season.test.mjs` for what those hours are worth.
               : 'Cut a line by dragging on the map. Light a backburn by tapping with the torch. Cool an edge with the mop, from the black.',
         ],
       };

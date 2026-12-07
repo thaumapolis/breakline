@@ -642,7 +642,12 @@ export function boot() {
     }
     if (day.seasonOver()) verdict.append(seasonLedger());
 
-    el('day-count').textContent = `day ${seasonDay} of ${SEASON_DAYS} \u00b7 ${regimeName(day.regime)}`;
+    // Not "of 7". The season ends when the last building comes down or the country has too
+    // little fuel left for an afternoon of fire, which on the shipped valley is the third
+    // morning -- and a calendar that promised four more days was promising a game the model
+    // cannot deal. The cap is still `SEASON_DAYS`; it is just not something a player can count
+    // down to, so it is not printed as if it were.
+    el('day-count').textContent = `day ${seasonDay} \u00b7 ${regimeName(day.regime)}`;
     airChips();
     // The card under the map tells the player to press this button by name, so the name is
     // the day's answer rather than a string in two places.

@@ -665,6 +665,40 @@ for (const viewport of VIEWPORTS) {
         ? `chalked ${offPlate.chalk - saidBefore.chalk} more`
         : 'was answered with'}: ${(offPlate.note.split('\n').pop() ?? '').slice(0, 74)}`);
 
+  // The still day is the day the model refuses to burn, and the page used to spend it warning
+  // about lightning and then teaching somebody who had already cut lines how to drag. Both halves
+  // of that are now the other way round, so the words themselves are the thing under test -- not
+  // as a change detector, but because the promise "air this still will not let it run" is exactly
+  // what the card is for, and a card that says the opposite is a page lying about the weather.
+  if (viewport.name === 'desktop') {
+    const calm = await page.evaluate(async () => {
+      const b = window.breakline;
+      const card = () => document.getElementById('verdict').innerText.replace(/\s+/g, ' ');
+      b.reset();
+      b.speed(0);
+      const blue = { card: card(), pill: document.getElementById('day-count').textContent };
+      b.nextDay();
+      const morning = { card: card(), pill: document.getElementById('day-count').textContent };
+      b.step(3 * 3600);
+      return { blue, morning, after: card(), hour: +b.day.hour.toFixed(2), still: b.day.stillDay,
+        ha: +b.fire.tally().hectares.toFixed(1) };
+    });
+    check(`${viewport.name}: a still morning does not warn about a strike it cannot carry`,
+      calm.blue.card.includes('Cut your lines before it')
+        && calm.morning.card.includes('will not let it run')
+        && !calm.morning.card.includes('Cut your lines before it'),
+      `the blue day's card ends "${calm.blue.card.slice(-46)}" and the inversion's reads `
+      + `"${calm.morning.card.slice(-58)}" (still: ${calm.still})`);
+    check(`${viewport.name}: the hours after a strike that went out are spent on the torch`,
+      calm.after.includes('a still afternoon is the one you can use')
+        && !calm.after.includes('about 8 hours before dusk'),
+      `at ${calm.hour.toFixed(2)} with ${calm.ha} ha gone the card reads "${calm.after.slice(-64)}"`);
+    check(`${viewport.name}: the day count stops promising days the valley cannot deal`,
+      !calm.blue.pill.includes(' of ') && calm.morning.pill.includes('day 2')
+        && calm.morning.pill.includes('inversion'),
+      `"${calm.blue.pill}" on the first morning and "${calm.morning.pill}" on the second`);
+  }
+
   // The third tool, driven the way a finger drives it: press the button, press the ground the
   // fire is on, and that ground stops. The state is built with the page's own doors -- a line cut
   // beside a cell lit with the torch -- because the mop works only from black ground, and a cool
@@ -1233,7 +1267,9 @@ for (const viewport of VIEWPORTS) {
   check(`${viewport.name}: the morning card says which day it is and what the valley remembers`,
     // The heading used to be the calendar and nothing else; it now names the air too, so the
     // check asks for both rather than letting the suffix slide through an anchored match.
-    /^day 2 of \d+ \u00b7 (a|an) /.test(remember.after.count)
+    // And without a total: "of 7" promised four mornings the shipped valley cannot deal,
+    // because the season ends when the country has too little fuel left to burn.
+    /^day 2 \u00b7 (a|an) /.test(remember.after.count) && !remember.after.count.includes(' of ')
       && remember.after.verdict.includes('Day 2 of the season')
       && remember.after.verdict.includes('has burnt already'),
     `${remember.after.count}: ${remember.after.verdict.replace(/\s+/g, ' ').slice(0, 100)}`);
@@ -1303,7 +1339,8 @@ for (const viewport of VIEWPORTS) {
       // A new season opens on the shipped day, so the heading is pinned here as well as in the
       // model suite: the browser is where "day 1 is always blue" could be broken by the deal
       // being right and the panel being stale.
-      && /^day 1 of \d+ \u00b7 a blue day$/.test(cycle.count),
+      // No total on the count, for the reason above.
+      && /^day 1 \u00b7 a blue day$/.test(cycle.count),
     `labels ${cycle.labels.join('/')} for a ${cycle.days}-day season; back at day ${cycle.number} with ${cycle.burnt} burnt cells (the day had spent ${cycle.spent.burnt}) and ${cycle.lostRows} lost rows`);
   // The season's ledger, played out rather than clicked through: every day stepped to dusk,
   // and the close card read before the press that starts a new season. The calendar walk above
