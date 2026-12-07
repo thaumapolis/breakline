@@ -1219,17 +1219,19 @@ for (const viewport of VIEWPORTS) {
     const afternoon = b.day.houses.map((h) => b.day.exposure(h).cells);
     return {
       rows, model: dry.map((e) => e.standing), widths: dry.map((e) => e.cells),
+      costs: dry.map((e) => Math.round(e.cost)),
       before, opened: opened.length, afterStanding: after.standing,
       rowAfter: rowsAfter[b.day.houses.indexOf(target.h)], name: target.h.name,
       morning: dry.map((e) => e.cells), afternoon,
     };
   });
   const agrees = clearance.rows.every((text, i) => text === (clearance.model[i] === 0
-    ? 'bare' : `${clearance.model[i]} to clear`));
-  check(`${viewport.name}: every place's clearance is the model's own count`,
-    agrees && clearance.widths.every((c) => c >= 1),
-    `${clearance.rows.join(' / ')} against the model's ${clearance.model.join(' / ')}, at `
-      + `${clearance.widths.join('/')} cells wide`);
+    ? 'bare' : `${clearance.model[i]} to clear \u00b7 ${clearance.costs[i]} m`));
+  check(`${viewport.name}: every place's clearance is the model's own count and its own price`,
+    agrees && clearance.widths.every((c) => c >= 1)
+      && clearance.model.every((n, i) => n === 0 || clearance.costs[i] > 0),
+    `${clearance.rows.join(' / ')} against the model's ${clearance.model.join(' / ')} cells at `
+      + `${clearance.costs.join(' / ')} m of crew, to widths of ${clearance.widths.join('/')} cells`);
   // `opened >= before`, not equal: the count is the number of cells that can reach the door,
   // and the fixture rings the whole square to the width the number asks for, which includes
   // ground that could not have reached it. What is being held to is that answering the number

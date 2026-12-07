@@ -489,10 +489,16 @@ export function boot() {
       // bare to the width today's air asks for, and if not, how much of it is left to fell.
       const need = day.exposure(house);
       const metres = need.cells * CELL;
-      row.status.textContent = need.standing === 0 ? 'bare' : `${need.standing} to clear`;
+      // The count on its own cannot be weighed against the crew: eight cells of grass is a
+      // quarter of the shift and eight cells of forest is more than all of it. So the row
+      // carries the price, out of the same fuel table the saw charges from.
+      const price = Math.round(need.cost);
+      row.status.textContent = need.standing === 0 ? 'bare' : `${need.standing} to clear \u00b7 ${price} m`;
       row.status.title = need.standing === 0
         ? `nothing living within ${metres} m of ${house.name}`
-        : `${need.standing} ${need.standing === 1 ? 'cell' : 'cells'} of fuel still standing within ${metres} m of ${house.name}`;
+        : `${need.standing} ${need.standing === 1 ? 'cell' : 'cells'} of fuel still standing within `
+          + `${metres} m of ${house.name}, which the saw prices at ${price} m of the `
+          + `${Math.round(day.labour)} m the crew has left today`;
     }
 
     const notes = el('notes');

@@ -349,6 +349,7 @@ export class Day {
     const w = this.world;
     let standing = 0;
     let widest = 0;
+    let cost = 0;
     for (let dy = -CLEARANCE_LOOKOUT; dy <= CLEARANCE_LOOKOUT; dy += 1) {
       for (let dx = -CLEARANCE_LOOKOUT; dx <= CLEARANCE_LOOKOUT; dx += 1) {
         // The building's own yard is not fuel anybody can fell. It is also now genuinely bare
@@ -365,9 +366,14 @@ export class Day {
         if (reach < Math.hypot(dx, dy) * CELL) continue;
         standing += 1;
         if (reach > widest) widest = reach;
+        // What felling this cell costs, added up: the row under a name is worth reading
+        // against the crew pill only if it is priced in the crew's own units. Two places can
+        // both ask for eight cells and one of them can be grass and the other forest, and the
+        // difference is the difference between an hour and a season.
+        cost += cutCostMetres(w.fuel[j]);
       }
     }
-    return { cells: Math.max(1, Math.ceil(widest / CELL)), standing };
+    return { cells: Math.max(1, Math.ceil(widest / CELL)), standing, cost };
   }
 
   say(hour, text, tone = TONES.INFO) {
