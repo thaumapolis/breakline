@@ -131,6 +131,21 @@ canvas#map { display: block; width: 100%; height: auto; aspect-ratio: 22 / 15; t
      * `Next day` measures about 302 in the 322 the frame has left. */
     #pace-slot .speeds { gap: 5px; }
     #pace-slot .speeds button { min-width: 46px; padding: 0 7px; }
+    /* Six buttons do not share 322 px at 13 px mono, so upright the strip is two lines:
+     * 46+46+46+50+108 for the speeds and the look, then `Next day` on the line below. That
+     * was tried the other way -- `Next day` moved up into the day's heading to keep one line
+     * -- and the page's own fold check went red with it at 1173 of 844, because the heading
+     * lives in the rail and a player in a bad afternoon needs the day button without a
+     * scroll. Two lines is the cheaper cost: measured at 360x640 the strip is 465-558, the
+     * three verbs 587-633 and `Next day` ends at 558, all inside the 640 fold. What hangs
+     * over is the tool card's line-width row, which did so before this button existed and is
+     * not what the check claims. */
+    /* The wrapped line is made to look intended rather than stranded: `Next day` grows into
+     * the width the row has -- 322 px of it, measured, against the 94 px the label needs --
+     * instead of sitting right-aligned under the last chip with a void to its left. It is
+     * also the button you reach for when the afternoon has gone badly, so the extra width is
+     * a bigger target exactly where a shaky thumb lands. */
+    #pace-slot .speeds #reset { flex: 1 1 auto; }
     /* The per-tool sentence describes the button it sits under, which is a rail thing. Upright
      * there is no room for four lines between the valley and the hour's verdict, and the same
      * words are in the explainer under the fold -- the treatment `.lede .long` and `.key .tail`
@@ -224,6 +239,17 @@ button.big { min-height: 50px; font-weight: 600; }
 button:disabled { opacity: .55; cursor: default; }
 .speeds { display: flex; gap: 6px; }
 .speeds button { min-width: 52px; padding: 0 10px; font-variant-numeric: tabular-nums; }
+/* A phone's rail is 466 px and the pace row needed 450 of it once the look-ahead joined --
+ * 52+52+52+56 for the speeds, 114 and 94 for the look and `Next day`, at six-pixel gaps. The
+ * row gets 446, so `Next day` fell onto a second line sideways as well as upright. Two pixels
+ * of padding and one of gap buy the line back at both orientations, and the 44 px a thumb
+ * needs is untouched. This sits after the rules above on purpose: a media query adds no
+ * specificity, and the same two declarations placed in the breakpoint block earlier in the
+ * sheet were simply beaten by them. */
+@media (max-width: 999px) {
+  .speeds { gap: 5px; }
+  .speeds button { padding: 0 8px; }
+}
 
 canvas#strip { display: block; width: 100%; height: 74px; border: 1px solid var(--hair); border-radius: 8px; background: #100d0c; }
 
@@ -395,6 +421,8 @@ footer a { color: var(--ember); }
           <button id="speed-1" aria-pressed="true">1&times;</button>
           <button id="speed-4" aria-pressed="false">4&times;</button>
           <button id="speed-12" aria-pressed="false">12&times;</button>
+          <button id="look-ahead" aria-pressed="false"
+            title="Run the next half hour on a copy of the valley and show where the fire gets to">Look ahead</button>
           <button id="reset" style="margin-left:auto">Next day</button>
         </div></div>
         <canvas id="strip" aria-label="Forecast for the day: wind speed, wind direction and fuel moisture"></canvas>
@@ -423,6 +451,7 @@ footer a { color: var(--ember); }
       <summary>How this works, and what is invented</summary>
       <h3>How the day goes</h3>
       <p>The day runs from 09:00 to 19:00 and starts with nothing alight: lightning finds the ridge around 10:18, and where it lands is the hand you are dealt. The clock is under the map, <code>space</code> pauses, and <b>Next day</b> moves the season on &mdash; press it in the middle of a day if the forecast is bad and you would rather spend the crew on the next one.</p>
+      <p><b>Look ahead</b> answers the question the map cannot: where the fire will be if nobody does anything else. Press it and the day pauses while a copy of the valley &mdash; same ground, same fuel, same forecast hour by hour, same ember draw &mdash; runs the next half hour without you in it. The cold wash is ground that goes in that time; the bright line is where the front will be standing when it stops. This is not a rule of thumb painted on the map: it is the same model the fire is running now, run forward, which is why the page can name a distance &mdash; looked ahead at 13:30 on the day this valley was made, the head stands 535 m from the mill &mdash; and be wrong only about what you decide to do. Cut anything and the look ends by itself, because the answer just changed; press it again, or <code>L</code>, to come back to now.</p>
       <p>You have <b>one crew and one shift</b>: 520 metres of line, spent as you cut, and not regained today, and the saw only works on ground that is not burning. You cannot fell into a flame, and a line cut underneath a fire is not a line: the crowns reach across it and the ground beside it is already alight. Cutting is not the same price everywhere &mdash; a 15 m cell of grass costs 15 m of crew, heath costs 28.5, and forest costs 51, because felling a eucalypt by hand is what it is. So 520 m buys about 34 cells of grass line or 10 cells of forest line, and <i>where</i> you cut is a decision as much as <i>that</i> you cut. The green bar under the tools is what is left. Where forest is the problem, the torch is usually cheaper than the saw: burn the fuel off before the fire gets to it, and the fire that arrives has nothing to eat.</p>
       <p><b>The third tool is the mop.</b> A line stops the flame, but the ground along the inside of it is still alight, and alight ground goes on lighting the ground next to it even after its flame has dropped. That is how a fire gets round the end of a line, and how it is still going when you wake up tomorrow. <b>Cool the edge</b> puts that ground out: the cells a crew can reach from black ground &mdash; your line, yesterday&rsquo;s scar, bare rock &mdash; with a flame under <b>1.2 m</b>, which is the US wildland fire service&rsquo;s limit for a direct attack by people using hand tools. Four feet of flame radiates enough to injure a person standing in the open, in the <a href="https://npshistory.com/publications/fire/wildland-fire-suppression-tactics-ref-guide-1996.pdf" rel="noopener">suppression tactics guide</a> and in the <a href="https://www.nifc.gov/sites/default/files/redbook/archive/2000redbook.pdf" rel="noopener">standards that followed it</a>. A cell of edge costs <b>15 m</b> of crew whatever it grows, because the mop fells nothing: pricing it at the felling rate left a crew able to afford 10 cells of the 106 it could reach, all of them in the forest where lines are the problem. The limit is what gives the tool its shape. At nine o&rsquo;clock, in the damp, a freshly lit grass cell stands a flame under the limit and you can work it; by fourteen hundred the same fuel lights at 4.5 m, and you cannot. Both halves are measured in <code>tests/day.test.mjs</code>, because the whole tool is the gap between them. What the mop cannot do is touch a head fire or the leading edge of one &mdash; there is no black ground to stand on there, and that is not the game being mean, it is what a mop is.</p>
       <p><b>So: you cannot put out an afternoon fire, and the mop is not a way to fight a big one.</b> Measured on the valley exactly as it ships, a crew that cools every cell it can reach from nine o&rsquo;clock onward &mdash; 34 cells, 510 m of its 520 m, the whole shift on the swatter &mdash; ends the day at the same 283 hectares as a crew that never touches it. That is the honest size of one hand crew against a crowning front, and this page would rather tell you so than dress the tool up. What the mop <i>is</i> for is ground that is still small: the cell you lit yourself with the torch ten minutes ago, the inside edge of a line you have already held, the ground that would otherwise still be alight when you wake up tomorrow. It is a way of being early, and the forecast strip tells you when early is.</p>

@@ -159,7 +159,7 @@ for (const viewport of VIEWPORTS) {
         const fold = window.innerHeight;
         const parts = { valley: '.map', pace: '#pace-slot', 'next day': '#reset',
                         'cut a line': '#tool-cut', 'light a backburn': '#tool-light',
-                        'cool the edge': '#tool-mop' };
+                        'cool the edge': '#tool-mop', 'look ahead': '#look-ahead' };
         const out = {};
         for (const [label, sel] of Object.entries(parts)) {
           const bottom = document.querySelector(sel).getBoundingClientRect().bottom;
@@ -1366,6 +1366,173 @@ for (const viewport of VIEWPORTS) {
     doors.map((d) => `${d.ha.toFixed(2)} ha and ${d.saved} of ${d.of} standing`).join(' | ')
       + ' -- an hour at a time, a minute at a time, and a tick at a time');
   await doorCtx.close();
+}
+
+// The look-ahead, driven the way a thumb drives it. The model suite proves the copy of the
+// afternoon is the afternoon, cell for cell; this proves the *button* is the door to it -- that
+// it stops the clock while it looks, paints cold cyan over the ground the copy takes, says a
+// sentence with a number in it, explains the cyan in the key, and goes away the moment the
+// player does something. A forecast still on the map after a cut is a lie about a future that
+// has already changed, so the second half of this is the more important half.
+{
+  const lookCtx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const lookPage = await lookCtx.newPage();
+  const lookErrors = [];
+  lookPage.on('pageerror', (e) => lookErrors.push(String(e)));
+  await lookPage.goto(pageUrl);
+  await lookPage.waitForFunction(() => window.breakline !== undefined, { timeout: 20000 });
+  await lookPage.evaluate(() => {
+    const b = window.breakline;
+    b.speed(0);
+    b.step(4.5 * 3600);
+  });
+  // What the forecast did to the map, measured rather than named. The day is paused, so the
+  // canvas is a function of the state and the hour and nothing else: any pixel that moves
+  // between two frames moved because the look went on or came off. Classifying the colour
+  // instead was tried first and read zero, because a 21 per cent wash over gold ground is
+  // still a warm pixel -- it is the *change* that is the forecast.
+  const holdFrame = () => lookPage.evaluate(() => {
+    const canvas = document.getElementById('map');
+    window.__bare = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
+  });
+  const pixelsMoved = () => lookPage.evaluate(() => {
+    const canvas = document.getElementById('map');
+    const now = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+    const was = window.__bare.data;
+    let n = 0;
+    for (let i = 0; i < now.length; i += 4) {
+      if (Math.abs(now[i] - was[i]) + Math.abs(now[i + 1] - was[i + 1])
+          + Math.abs(now[i + 2] - was[i + 2]) > 30) n += 1;
+    }
+    return { moved: n, of: now.length / 4 };
+  });
+  const keySaysForecast = () => lookPage.evaluate(() => [...document.querySelectorAll('#key span')]
+    .some((s) => s.textContent.includes('looked ahead')));
+  // The front band's colour, and nothing else on this map: smoke is grey (so its blue does
+  // not clear its red) and flame is white-hot (so blue is its *lowest* channel). Used where a
+  // whole-frame diff is not available -- after the clock resumes, or after a cut has
+  // legitimately repainted ground.
+  const forecastPixels = () => lookPage.evaluate(() => {
+    const canvas = document.getElementById('map');
+    const d = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+    let n = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      if (d[i + 2] > 200 && d[i + 2] - d[i] > 20 && d[i + 1] - d[i] > 20) n += 1;
+    }
+    return n;
+  });
+
+  await holdFrame();
+  const bare = await pixelsMoved();
+  await lookPage.click('#look-ahead');
+  const on = await lookPage.evaluate(() => ({
+    paused: document.getElementById('speed-0').getAttribute('aria-pressed') === 'true',
+    pressed: document.getElementById('look-ahead').getAttribute('aria-pressed') === 'true',
+    minutes: window.breakline.preview?.minutes ?? null,
+    logged: document.getElementById('notes').textContent.includes('looked ahead'),
+  }));
+  const painted = await pixelsMoved();
+  const chipOn = await keySaysForecast();
+  check('look ahead stops the day, paints where it gets to, and says so',
+    on.paused && on.pressed && on.minutes === 30 && on.logged && chipOn
+      && painted.moved > painted.of * 0.02 && bare.moved === 0,
+    `${painted.moved.toLocaleString()} of ${painted.of.toLocaleString()} canvas pixels drawn `
+      + `differ with the look on, against ${bare.moved} for a second paused frame; `
+      + `${on.minutes} min looked, clock paused ${on.paused}, key explains ${chipOn}, logged ${on.logged}`);
+
+  await lookPage.click('#look-ahead');
+  const off = await lookPage.evaluate(() => ({
+    preview: window.breakline.preview,
+    stillPaused: document.getElementById('speed-0').getAttribute('aria-pressed') === 'true',
+  }));
+  // Not a frame diff: the clock is the player's own again, and this one was paused before
+  // the look, so the honest claim is that the look's cyan is gone and the pause they made is
+  // the pause they get back.
+  const left = await forecastPixels();
+  check('and pressing it again takes the forecast off and gives back the clock as you left it',
+    off.preview === null && off.stillPaused && !(await keySaysForecast()) && left === 0,
+    `${left} forecast pixels left, key chip gone ${!(await keySaysForecast())}, `
+      + `still paused ${off.stillPaused}`);
+
+  // The other half of the same promise, from the state a player is usually in: watching at
+  // 4x. The look borrows the pause, so coming out of it has to hand 4x back, and `Space` --
+  // the key for "stop" -- has to take the picture off rather than start time under it.
+  await lookPage.click('#speed-4');
+  await lookPage.click('#look-ahead');
+  const at4 = await lookPage.evaluate(() => ({
+    paused: document.getElementById('speed-0').getAttribute('aria-pressed') === 'true',
+    preview: window.breakline.preview?.minutes ?? null,
+  }));
+  await lookPage.keyboard.press('Space');
+  const back = await lookPage.evaluate(() => ({
+    preview: window.breakline.preview,
+    four: document.getElementById('speed-4').getAttribute('aria-pressed') === 'true',
+    paused: document.getElementById('speed-0').getAttribute('aria-pressed') === 'true',
+  }));
+  check('a look pauses whatever speed you were watching at, and Space hands that speed back',
+    at4.paused && at4.preview === 30 && back.preview === null && back.four && !back.paused,
+    `watching 4x: look paused the day ${at4.paused} for ${at4.preview} min; after Space the `
+      + `look is gone ${back.preview === null}, 4x is pressed ${back.four}, pause is not ${!back.paused}`);
+  await lookPage.evaluate(() => window.breakline.speed(0));
+
+  // Cutting is the answer changing, so the look has to end with the stroke rather than
+  // disagree with the ground it is drawn on.
+  await lookPage.click('#look-ahead');
+  const looked = await lookPage.evaluate(() => window.breakline.preview !== null);
+  await lookPage.evaluate(() => {
+    const b = window.breakline;
+    b.cut(Math.round(b.world.cols * 0.5), Math.round(b.world.rows * 0.5));
+  });
+  const afterCut = await lookPage.evaluate(() => window.breakline.preview);
+  // The frame cannot be diffed here the way it was above: cutting ground repaints ground, so
+  // some pixels are *supposed* to have moved. This asks the narrower question instead.
+  const forecastLeft = await forecastPixels();
+  check('a cut ends the look, because the cut changed what it said',
+    looked && afterCut === null && forecastLeft === 0,
+    `looked ${looked}, preview after the cut ${afterCut}, ${forecastLeft} forecast pixels left`);
+  check('no console errors from the look-ahead', lookErrors.length === 0, lookErrors.join(' | '));
+  await lookCtx.close();
+}
+
+// The narrowest phone the page promises to work on, measured for the one thing its layout
+// trades away: room above the fold. Six buttons do not share 322 px at 13 px mono, so the
+// pace row here is deliberately two lines -- 465-558, measured -- and what has to survive is
+// the reachability of everything a thumb needs mid-afternoon: the three verbs, the look and
+// `Next day`. Moving `Next day` out of the row to buy a line back was tried and put the day
+// button below the fold, which is the worse trade. The tool card's width row has always hung
+// a few pixels over 640, so the claim is about the controls, with one button height of slack
+// on the last verb rather than about a pixel-perfect fold.
+{
+  const narrowCtx = await browser.newContext({
+    viewport: { width: 360, height: 640 }, deviceScaleFactor: 2.75, hasTouch: true, isMobile: true,
+  });
+  const narrowPage = await narrowCtx.newPage();
+  await narrowPage.goto(pageUrl);
+  await narrowPage.waitForFunction(() => window.breakline !== undefined, { timeout: 20000 });
+  const narrow = await narrowPage.evaluate(() => {
+    const fold = window.innerHeight;
+    const edge = (sel) => {
+      const r = document.querySelector(sel).getBoundingClientRect();
+      return { top: Math.round(r.top), bottom: Math.round(r.bottom) };
+    };
+    return {
+      fold,
+      pace: edge('#pace-row'),
+      cut: edge('#tool-cut'),
+      look: edge('#look-ahead'),
+      next: edge('#reset'),
+      overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth
+        ? `${document.documentElement.scrollWidth} of ${document.documentElement.clientWidth}` : null,
+    };
+  });
+  check('the narrowest phone keeps every verb, the look and the day button above the fold',
+    narrow.pace.bottom - narrow.pace.top <= 100 && narrow.cut.top < narrow.fold
+      && narrow.cut.bottom < narrow.fold + 44 && narrow.look.bottom < narrow.fold
+      && narrow.next.bottom < narrow.fold && narrow.overflow === null,
+    `pace row ${narrow.pace.top}-${narrow.pace.bottom} of ${narrow.fold} (two lines is 93), `
+      + `cut button ${narrow.cut.top}-${narrow.cut.bottom}, look ahead ends ${narrow.look.bottom}, `
+      + `next day ends ${narrow.next.bottom}, horizontal overflow ${narrow.overflow ?? 'none'}`);
+  await narrowCtx.close();
 }
 
 await browser.close();

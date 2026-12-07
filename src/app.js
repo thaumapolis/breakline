@@ -15,6 +15,7 @@
 import { CELL, FUEL, cutCostMetres, makeWorld } from './world.js';
 import { Fire, advance, moistureFactor } from './fire.js';
 import { Day, LABOUR_START, MOP, SEASON_DAYS, SMOTHERING_FLAME, TOOLS, TONES, lineMetresUnderFire, standingSentence } from './day.js';
+import { Foresight, LOOK_AHEAD_MINUTES } from './foresight.js';
 import { MAP_COLOURS, Painter } from './paint.js';
 import { clock, dayMoisture, forecast } from './weather.js';
 
@@ -65,6 +66,10 @@ export function boot() {
    */
   const diary = [];
   const fire = new Fire(world, { seed: FIRE_SEED });
+  // The look-ahead. Built once: its valley is the same ground, and a press copies the live
+  // afternoon into it rather than rebuilding the world every time somebody wonders what
+  // happens next.
+  const foresight = new Foresight(world, { fireSeed: FIRE_SEED });
   const painter = new Painter(el('map'), world);
   const strip = el('strip');
 
@@ -280,6 +285,11 @@ export function boot() {
     // Not a fuel and not a colour of the ground: a state the crew can act on. The mop only
     // works below the flame limit, so this swatch is the whole of the tool's target list.
     chip(MAP_COLOURS.ember, 'alight', null, 'with the flame down, the mop can work it');
+    // A colour that is only ever on the map while the look-ahead is, so the key says what it
+    // means exactly when it means something -- and does not cost a seventh row on a phone.
+    if (preview !== null) {
+      chip(MAP_COLOURS.forecast, 'looked ahead', null, 'where a copy of this afternoon gets to');
+    }
     const tail = document.createElement('span');
     tail.className = 'tail';
     tail.textContent = 'Shading is the ground itself, lit from the north-west; thin lines are contours every 20 m. '
@@ -330,6 +340,7 @@ export function boot() {
    * the last building goes up.
    */
   function nextDay() {
+    endPreview();
     closeDay();
     if (day.seasonOver()) {
       world.reset();
@@ -558,6 +569,70 @@ export function boot() {
     requestAnimationFrame(frame);
   }
 
+  /**
+   * Run a copy of this afternoon `LOOK_AHEAD_MINUTES` ahead and draw where it gets to.
+   *
+   * The day pauses while the picture is up, because a projection is a statement about the
+   * minute it was made from, and then it is restored: the pause is the page's need, not a
+   * decision the player made. Anything they do with a tool ends the look, since the answer
+   * has just changed.
+   */
+  let preview = null;
+  let speedBefore = 1;
+  const endPreview = () => {
+    if (preview === null) return;
+    preview = null;
+    painter.hideProjection();
+    press('look-ahead', false);
+    buildKey();
+    // Exactly what the player had, including a pause they made on purpose: the look's own
+    // pause belongs to the page, so it must not leak into the clock it hands back.
+    speed = speedBefore;
+    for (const o of [0, 1, 4, 12]) press(`speed-${o}`, o === speed);
+    hud();
+  };
+  const lookAhead = () => {
+    if (preview !== null) {
+      endPreview();
+      return null;
+    }
+    speedBefore = speed;
+    speed = 0;
+    for (const o of [0, 1, 4, 12]) press(`speed-${o}`, o === 0);
+    foresight.take(world, day, fire);
+    const result = foresight.project(LOOK_AHEAD_MINUTES);
+    preview = result;
+    painter.showProjection(foresight);
+    press('look-ahead', true);
+    buildKey();
+    day.say(day.hour, previewSentence(result), TONES.INFO);
+    hud();
+    return result;
+  };
+
+  /**
+   * What the look says, in the two numbers a player is deciding on: ground, and minutes.
+   *
+   * The lightning gets a clause of its own when it comes down inside the looked-ahead time:
+   * that picture contains a front the player never lit, which "nothing new burns" would
+   * otherwise leave them to explain to themselves.
+   */
+  const previewSentence = (r) => {
+    const when = r.minutes >= LOOK_AHEAD_MINUTES ? `in ${Math.round(r.minutes)} min` : `to dusk, ${Math.round(r.minutes)} min`;
+    const ground = r.extraHa < 0.05
+      ? 'nothing new burns'
+      : `${r.extraHa < 10 ? r.extraHa.toFixed(1) : Math.round(r.extraHa)} ha more goes`;
+    const parts = [ground];
+    if (r.struck !== null) parts.push('the lightning comes down in that time');
+    parts.push(r.lost.length > 0
+      ? `${r.lost.join(' and ')} ${r.lost.length > 1 ? 'come' : 'comes'} down`
+      : r.threat === null
+        ? 'nothing you hold is reached'
+        : `the head stands ${Math.round(r.threat.metres)} m from ${r.threat.house.name}`);
+    return `looked ahead ${when} with nothing changed: ${parts.slice(0, -1).join(', ')}, and `
+      + `${parts[parts.length - 1]}`;
+  };
+
   // One pointer vocabulary for a finger and a mouse. Dragging cuts; tapping with the
   // torch lights. Cells between one sample and the next are filled in, because a fast
   // drag samples at 60 Hz and a 15 m cell is smaller than the distance a finger travels
@@ -585,6 +660,8 @@ export function boot() {
   };
   const applyAt = (cell) => {
     if (cell === null) return;
+    // Whatever the copy said was true of a future this stroke has just cancelled.
+    endPreview();
     const r = day.brush;
     let metres = 0;
     for (let dy = -r + 1; dy < r; dy += 1) {
@@ -721,10 +798,22 @@ export function boot() {
     });
   }
   el('reset').addEventListener('click', nextDay);
+  el('look-ahead').addEventListener('click', () => { lookAhead(); });
 
   window.addEventListener('keydown', (e) => {
+    if (e.key === 'l' || e.key === 'L') {
+      e.preventDefault();
+      lookAhead();
+      return;
+    }
     if (e.key === ' ') {
       e.preventDefault();
+      // Time does not start up underneath a forecast: the pause key takes the picture off
+      // first, and a second press does what the player asked for.
+      if (preview !== null) {
+        endPreview();
+        return;
+      }
       speed = speed === 0 ? 1 : 0;
       for (const o of [0, 1, 4, 12]) press(`speed-${o}`, o === speed);
     }
@@ -762,6 +851,10 @@ export function boot() {
     get day() { return day; },
     get fire() { return fire; },
     speed: (s) => { speed = s; },
+    /** The look-ahead button, through the same handler the button uses. */
+    lookAhead,
+    /** What the current look says, or null when there is no look on the map. */
+    get preview() { return preview; },
     /**
      * Back to 09:00 on day 1, on the valley as it was made.
      *
@@ -780,6 +873,7 @@ export function boot() {
       seasonDay = 1;
       diary.length = 0;
       morning(1);
+      endPreview();
       speed = 0;
       painter.render(fire, day);
     },

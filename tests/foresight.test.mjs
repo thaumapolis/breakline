@@ -1,0 +1,204 @@
+/*
+ * The look-ahead is only worth having if it is the same afternoon.
+ *
+ * `Foresight` runs the shipped model on a copy of the valley, so its promise is not "an
+ * estimate, within a margin" -- it is "this is where the fire gets to, if you do nothing".
+ * That is a testable identity rather than a claim of faith: run the copy thirty minutes, run
+ * the real day the same thirty minutes, and the two must be standing on the same cells. If
+ * the shadow's forecast, ember draw or sub-slicing ever drifts from the live afternoon's,
+ * this goes red at the first differing cell instead of quietly showing a player a future that
+ * was never theirs.
+ */
+import { CELL, CONSUMABLE_LOAD, FUEL, makeWorld } from '../src/world.js';
+import { advance, BURNING, BURNT, Fire } from '../src/fire.js';
+import { Day } from '../src/day.js';
+import { Foresight, LOOK_AHEAD_MINUTES } from '../src/foresight.js';
+
+let failures = 0;
+let checks = 0;
+
+function check(name, ok, detail) {
+  checks += 1;
+  console.log(`  ${ok ? 'ok  ' : 'FAIL'} ${name}${detail ? ` -- ${detail}` : ''}`);
+  if (!ok) failures += 1;
+}
+
+/** The shipped valley, the shipped day, run to the hour the page's figures are quoted at. */
+const shipped = (toSeconds) => {
+  const world = makeWorld(20261205, 220, 150);
+  const day = new Day(world, { seed: 7 });
+  const fire = new Fire(world, { seed: 13 });
+  advance(day, fire, toSeconds);
+  return { world, day, fire };
+};
+
+const count = (array, value) => array.reduce((n, v) => n + (v === value ? 1 : 0), 0);
+
+console.log('');
+console.log('the look-ahead is the afternoon, run early');
+{
+  const live = shipped(4.5 * 3600);
+  const foresight = new Foresight(live.world, { fireSeed: 13 });
+  foresight.take(live.world, live.day, live.fire);
+  const said = foresight.project(LOOK_AHEAD_MINUTES);
+  const fore = foresight.front;
+
+  advance(live.day, live.fire, LOOK_AHEAD_MINUTES * 60);
+  const real = live.fire.state;
+
+  let first = -1;
+  let differing = 0;
+  for (let i = 0; i < real.length; i += 1) {
+    const a = real[i] === BURNING ? 1 : 0;
+    if (a !== fore[i]) {
+      differing += 1;
+      if (first < 0) first = i;
+    }
+  }
+  check('the front the look painted is the front the day arrives at, cell for cell',
+    differing === 0,
+    `${count(fore, 1)} cells projected, ${count(real, BURNING)} alight after the same `
+      + `${LOOK_AHEAD_MINUTES} min, ${differing} disagreeing`
+      + (first < 0 ? '' : ` (first at x ${first % live.world.cols}, y ${(first / live.world.cols) | 0})`));
+  check('and it counted the same ground, to the hectare it prints',
+    Math.abs(foresight.fire.burntArea - live.fire.burntArea) < 1,
+    `${foresight.fire.burntArea.toFixed(1)} ha in the copy against ${live.fire.burntArea.toFixed(1)} ha in the day`);
+  check('and the look said how much of that was still standing when it was made',
+    said.extraHa > 0 && said.minutes === LOOK_AHEAD_MINUTES,
+    `${said.extraHa.toFixed(1)} ha more, over ${said.minutes} min`);
+  check('and a look taken after the strike does not strike a second time',
+    said.struck === null, `struck reports ${said.struck}`);
+}
+
+console.log('');
+console.log('looking ahead cannot burn anything');
+{
+  const live = shipped(4.5 * 3600);
+  const beforeState = live.fire.state.slice();
+  const beforeFuel = live.world.fuel.slice();
+  const beforeHa = live.fire.burntArea;
+  const beforeHour = live.day.hour;
+  const foresight = new Foresight(live.world, { fireSeed: 13 });
+  foresight.take(live.world, live.day, live.fire);
+  foresight.project(LOOK_AHEAD_MINUTES);
+  let stateMoved = 0;
+  for (let i = 0; i < beforeState.length; i += 1) {
+    if (beforeState[i] !== live.fire.state[i]) stateMoved += 1;
+  }
+  let fuelMoved = 0;
+  for (let i = 0; i < beforeFuel.length; i += 1) {
+    if (beforeFuel[i] !== live.world.fuel[i]) fuelMoved += 1;
+  }
+  check('the live fire is where it was, cell for cell',
+    stateMoved === 0 && live.fire.burntArea === beforeHa,
+    `${stateMoved} cells moved and ${(live.fire.burntArea - beforeHa).toFixed(2)} ha added by a look`);
+  check('the ground it looked at is untouched, and the clock did not move',
+    fuelMoved === 0 && live.day.hour === beforeHour,
+    `${fuelMoved} cells of fuel changed; hour ${live.day.hour.toFixed(3)} against ${beforeHour.toFixed(3)}`);
+}
+
+console.log('');
+console.log('a look taken before the lightning falls takes the lightning with it');
+{
+  // 09:50 plus a half hour straddles the strike at 10:18, which is the one window where the
+  // copy has to do something the live valley has not done yet. Miss it and the page says
+  // "nothing new burns" about an afternoon that is on the point of starting, and paints a
+  // front nobody lit without saying where it came from.
+  const live = shipped(50 * 60);
+  check('the fixture is where it says it is: the day has still to be struck',
+    live.day.stuck && live.fire.burningCells.length === 0,
+    `hour ${live.day.hour.toFixed(2)}, lightning expected at ${live.day.strike.at}, `
+      + `${live.fire.burningCells.length} cells alight`);
+  const foresight = new Foresight(live.world, { fireSeed: 13 });
+  foresight.take(live.world, live.day, live.fire);
+  const said = foresight.project(LOOK_AHEAD_MINUTES);
+  advance(live.day, live.fire, LOOK_AHEAD_MINUTES * 60);
+  const real = live.fire.state;
+  let differing = 0;
+  for (let i = 0; i < real.length; i += 1) {
+    if ((real[i] === BURNING ? 1 : 0) !== foresight.front[i]) differing += 1;
+  }
+  check('the copy is struck in the same cell, and the two fronts still agree',
+    said.struck !== null && said.struck === live.day.strike.cell
+      && count(real, BURNING) > 0 && differing === 0,
+    `${count(foresight.front, 1)} cells projected against ${count(real, BURNING)} alight, `
+      + `${differing} disagreeing; the copy was struck at cell ${said.struck}, the day at `
+      + `${live.day.strike.cell}`);
+}
+
+console.log('');
+console.log('a line you have already cut is in the look');
+{
+  const LINE = 25;
+  // A wall of forest with a front running at it, and the same moment looked at twice: once
+  // with a break cut across it, once without. The claim is the one the button is for -- you
+  // can see a line hold before you spend the crew on it -- so the two runs have to differ
+  // exactly where the line is.
+  const build = (breakLine) => {
+    const world = makeWorld(11, 60, 40);
+    for (let i = 0; i < world.count; i += 1) {
+      world.fuel[i] = FUEL.FOREST;
+      world.load[i] = CONSUMABLE_LOAD[FUEL.FOREST];
+    }
+    const day = new Day(world, { seed: 7, strike: { at: 99, cell: null } });
+    const fire = new Fire(world, { seed: 13 });
+    for (let y = 4; y < 36; y += 1) fire.ignite(y * world.cols + 3, day.table);
+    advance(day, fire, 2 * 3600);
+    if (breakLine) {
+      // Three columns of the crew's own width, and a crew that can afford them: the shift
+      // budget is a decision the player makes, not a reason for a fixture to report that a
+      // break did not hold.
+      day.labour = 1e6;
+      for (let y = 0; y < world.rows; y += 1) {
+        for (let x = LINE; x < LINE + 3; x += 1) day.cutAt(y * world.cols + x, fire);
+      }
+    }
+    const foresight = new Foresight(world, { fireSeed: 13 });
+    foresight.take(world, day, fire);
+    const said = foresight.project(LOOK_AHEAD_MINUTES);
+    let beyond = 0;
+    let farthest = 0;
+    for (let y = 0; y < world.rows; y += 1) {
+      for (let x = LINE + 3; x < world.cols; x += 1) {
+        const i = y * world.cols + x;
+        if (foresight.wash[i] === 1 || foresight.front[i] === 1) beyond += 1;
+      }
+    }
+    for (let i = 0; i < foresight.front.length; i += 1) {
+      if (foresight.front[i] === 1) farthest = Math.max(farthest, i % world.cols);
+    }
+    return { said, beyond, farthest, opened: 1e6 - day.labour };
+  };
+  const open = build(false);
+  const cut = build(true);
+  check('with nothing cut, the look takes ground past where the line would be',
+    open.beyond > 0 && open.farthest >= LINE + 3,
+    `${open.beyond} cells of forecast ground east of x ${LINE + 2}, front at x ${open.farthest}, `
+      + `${open.said.extraHa.toFixed(1)} ha`);
+  check('with three cells opened across it, the look stops at the break',
+    cut.beyond === 0 && cut.farthest < LINE,
+    `${cut.beyond} cells east of the break, front at x ${cut.farthest}, `
+      + `${cut.said.extraHa.toFixed(1)} ha, ${cut.opened} m of crew -- the same minute, `
+      + 'one line different');
+}
+
+console.log('');
+console.log('the look stops at dusk, because the forecast does');
+{
+  const live = shipped(9.8 * 3600);
+  const foresight = new Foresight(live.world, { fireSeed: 13 });
+  foresight.take(live.world, live.day, live.fire);
+  const said = foresight.project(LOOK_AHEAD_MINUTES);
+  const toDusk = (live.day.endHour - 9.8 - 36 * 0) * 60;
+  check('an hour asked for at ten to seven is the quarter hour the day has left',
+    said.minutes > 0 && said.minutes < LOOK_AHEAD_MINUTES,
+    `${said.minutes.toFixed(1)} min looked from ${live.day.hour.toFixed(2)} on a day that ends at ${live.day.endHour}`);
+  check('and the look says the minutes it actually ran, not the minutes it was asked for',
+    said.minutes <= (live.day.endHour - live.day.hour) * 60 + 1e-9,
+    `${said.minutes.toFixed(2)} min against ${(live.day.endHour - live.day.hour) * 60} min of daylight`);
+  void toDusk;
+}
+
+console.log('');
+console.log(`${checks - failures}/${checks} checks passed`);
+process.exitCode = failures === 0 ? 0 : 1;

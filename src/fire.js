@@ -738,12 +738,18 @@ const DIAG = [1, 1, 1, 1, Math.SQRT2, Math.SQRT2, Math.SQRT2, Math.SQRT2];
 
 function makeRng(seed) {
   let s = seed >>> 0;
-  return () => {
+  const next = () => {
     s ^= s << 13; s >>>= 0;
     s ^= s >>> 17;
     s ^= s << 5; s >>>= 0;
     return s / 4294967296;
   };
+  // The stream is one word of state, so an afternoon can be *copied* rather than
+  // approximated. `Foresight` needs a shadow whose brands and gusts are the ones the real
+  // minutes will draw; nothing else reads these two.
+  next.state = () => s;
+  next.setState = (value) => { s = value >>> 0; };
+  return next;
 }
 
 /**

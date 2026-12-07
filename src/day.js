@@ -906,7 +906,7 @@ function minutes(seconds) {
  * brigade on a radio actually says. It is not a prediction of the route: a fire bends
  * round a ridge, and the page says `at this rate` for exactly that reason.
  */
-function nearestThreat(fire, day) {
+export function nearestThreat(fire, day) {
   const w = day.world;
   let best = null;
   for (const house of day.houses) {

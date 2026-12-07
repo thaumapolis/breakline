@@ -80,6 +80,12 @@ const FUEL_COLOUR = [
 // gold grass is the loudest thing on the map and it is one cell wide.
 const WATER = [30, 50, 62];
 const CUT_COLOUR = [154, 126, 92];
+// The look-ahead's two cold tones. Everything the fire has actually done on this map is warm,
+// so a forecast has to be visibly the wrong temperature before it can be trusted as one. The
+// wash is the duller of the two because it lies over ground that is still standing; the front
+// band is the bright one because those cells are the set the run actually reached.
+const FORECAST = [214, 251, 255];
+const FORECAST_WASH = [96, 190, 220];
 // Ash, not charcoal. Ground that has burnt is a pale grey-brown, and painting it near-black
 // turned the aftermath into a silhouette: at the old [52 45 40] the whole burnt bank sat
 // within 20 of 255 of the page's own background, so the country the fire had spared -- the
@@ -151,6 +157,8 @@ export const MAP_COLOURS = {
   cut: `rgb(${CUT_COLOUR.join(' ')})`,
   creek: `rgb(${WATER.join(' ')})`,
   ember: `rgb(${EMBER_COLOUR.join(' ')})`,
+  // In this table rather than inline in the key so the swatch is the colour the map draws.
+  forecast: `rgb(${FORECAST.join(' ')})`,
 };
 
 /** The ember: one low glow per cell of burnt-out-but-still-hot ground, with no hot core --
@@ -475,6 +483,16 @@ export class Painter {
     this.line.height = world.rows;
     this.lineCtx = this.line.getContext('2d');
     this.linePixels = this.lineCtx.createImageData(world.cols, world.rows);
+    // The look-ahead: where a copy of the afternoon gets to if nothing changes. Cell
+    // resolution like the line, because the cells are what the model reached, but blitted
+    // with the filter on (see `render`) so a forecast reads as a forecast and not as a fact
+    // the crew could have cut.
+    this.fore = document.createElement('canvas');
+    this.fore.width = world.cols;
+    this.fore.height = world.rows;
+    this.foreCtx = this.fore.getContext('2d');
+    this.forePixels = this.foreCtx.createImageData(world.cols, world.rows);
+    this.projection = null;
     this.base = null;
     this.gradient = null;
     this.style = MAP_STYLE;
@@ -494,6 +512,20 @@ export class Painter {
     // itself changes (a cut), so it is never rebuilt on a frame that merely advances the
     // fire; the burnt/cut overlay changes on every step.
     this.terrainDirty = true;
+    this.stateDirty = true;
+  }
+
+  /** Show where a copy of this afternoon gets to. `wash` and `front` are the model's own
+   *  cell arrays from `Foresight`; the painter adds nothing to them. */
+  showProjection({ wash, front }) {
+    this.projection = { wash, front };
+    this.paintProjection();
+    this.stateDirty = true;
+  }
+
+  hideProjection() {
+    if (this.projection === null) return;
+    this.projection = null;
     this.stateDirty = true;
   }
 
@@ -631,6 +663,51 @@ export class Painter {
     // outlined in polygons is a map of last week.
     this.paintLayer(this.ashBase, contour, ASH_GRAIN, this.ashPixels, this.ashCtx);
     this.terrainDirty = false;
+  }
+
+  /**
+   * The look-ahead layer in one pass: a wash over ground the copy of the afternoon takes that
+   * is standing now, and a brighter band where its front ends up standing.
+   *
+   * Cold cyan, deliberately: everything the fire has actually done on this map is warm, and
+   * the one thing a player must not confuse with the front is a prediction of it. The wash is
+   * feathered one cell out so a forecast edge is not a staircase, while the front band is
+   * left hard -- it is the model's own cell set, and softening it would claim less precision
+   * than the run has.
+   */
+  paintProjection() {
+    const { cols, rows } = this.world;
+    const wash = this.projection.wash;
+    const front = this.projection.front;
+    const data = this.forePixels.data;
+    let o = 0;
+    for (let y = 0; y < rows; y += 1) {
+      for (let x = 0; x < cols; x += 1) {
+        const i = y * cols + x;
+        const standing = front[i] === 1;
+        let tone = standing ? 0.88 : 0;
+        if (!standing) {
+          if (wash[i] === 1) {
+            tone = 0.21;
+          } else {
+            // One cell of halo, so the edge of a prediction is drawn as an edge.
+            for (let d = 0; d < 4 && tone === 0; d += 1) {
+              const nx = x + [0, 1, 0, -1][d];
+              const ny = y + [-1, 0, 1, 0][d];
+              if (nx < 0 || ny < 0 || nx >= cols || ny >= rows) continue;
+              if (wash[ny * cols + nx] === 1) tone = 0.09;
+            }
+          }
+        }
+        const toneRgb = standing ? FORECAST : FORECAST_WASH;
+        data[o] = toneRgb[0];
+        data[o + 1] = toneRgb[1];
+        data[o + 2] = toneRgb[2];
+        data[o + 3] = Math.round(255 * tone);
+        o += 4;
+      }
+    }
+    this.foreCtx.putImageData(this.forePixels, 0, 0);
   }
 
   /**
@@ -848,6 +925,11 @@ export class Painter {
     ctx.imageSmoothingEnabled = false;
     ctx.drawImage(this.line, this.ox * this.dpr, this.oy * this.dpr, w, h);
     ctx.imageSmoothingEnabled = true;
+    // The forecast under the fire and over the ground: the front's own glow has to stay the
+    // brightest thing on the map, and the wash belongs under it.
+    if (this.projection !== null) {
+      ctx.drawImage(this.fore, this.ox * this.dpr, this.oy * this.dpr, w, h);
+    }
 
     const cell = this.cellPx * this.dpr;
     const px = (x) => (this.ox + x * this.cellPx + this.cellPx / 2) * this.dpr;
