@@ -45,6 +45,19 @@ function check(name, ok, detail) {
   }
 }
 
+/**
+ * Run the clock to `hour`, and stop when the afternoon stops.
+ *
+ * A day ends on the model's own condition now, not only at 19:00: once the lightning has come
+ * and nothing is left alight, `advance` refuses to move the clock (see `Day#settle`). A fixture
+ * that loops `while (day.hour < 11)` against a door that has closed never reaches 11, and node
+ * sits there until the suite ceiling kills it. Every loop here that plays out an afternoon means
+ * "to this hour, or as far as the day gets", so they all come through here.
+ */
+function runTo(day, fire, hour) {
+  while (day.hour < hour - 1e-9 && day.outcome === null) advance(day, fire, 60);
+}
+
 /** The first cell of this fuel that is well inside the map, so a test can reason about its
  *  neighbours without falling off the edge of the valley. */
 function middleCell(world, fuel) {
@@ -235,6 +248,69 @@ console.log('the day says when the morning stops holding the fire back');
 }
 
 console.log('');
+console.log('the afternoon stops when the last flame is down');
+{
+  // Measured on the shipped valley with nobody touching it: 84 cells alight at 12:30, 4,041 at
+  // 14:00, and none at all by 15:30, with 283 ha gone. The clock used to run on to 19:00 over
+  // country nothing could burn, and because `outcome` was only set at 19:00 the card under it
+  // spent those four hours telling the player to cut a line. A day now ends when the model runs
+  // out of day: the lightning has found the ridge and nothing is alight.
+  const world = makeWorld(20261205, 220, 150);
+  const day = new Day(world, { seed: 7 });
+  const fire = new Fire(world, { seed: 13 });
+  runTo(day, fire, day.endHour);
+  const atSettle = { hour: day.hour, ha: fire.tally().hectares, ...day.outcome };
+  check('an unattended day comes to an end hours before dusk',
+    day.settled !== null && day.settled > 13.5 && day.settled < day.endHour - 1,
+    `the last flame is down at ${clock(day.settled)} on a day that runs to ${clock(day.endHour)}`);
+  check('and the day says so at the hour it happened',
+    day.notes.some((n) => /last flame is down/.test(n.text) && n.hour === day.settled),
+    day.notes.filter((n) => /last flame/.test(n.text)).map((n) => `${clock(n.hour)} ${n.text}`).join(' / ') || 'nothing said');
+  check('the card under the clock reads the settle, not the dusk',
+    /The fire was done at/.test(day.duskLine(fire))
+      && day.duskLine(fire).includes(clock(day.settled))
+      && day.duskLine(fire).includes(day.nextLabel()),
+    day.duskLine(fire));
+
+  // The four hours after the last flame have to be worth exactly nothing, or stopping early is
+  // a cheat that hides an afternoon. Stepping past the settle by hand -- `day.step` and
+  // `fire.step`, the doors `advance` closes for a stopped day -- is the only way to ask the
+  // question inside the same model rather than arguing about it.
+  while (day.hour < day.endHour - 1e-9) {
+    day.step(60, fire);
+    fire.step(60, day.table);
+  }
+  check('and the hours it saves would have cost nothing',
+    fire.tally().hectares === atSettle.ha && day.houses.filter((h) => !h.lost).length === atSettle.saved,
+    `${atSettle.ha.toFixed(1)} ha and ${atSettle.saved} of ${atSettle.of} standing at ${clock(atSettle.hour)};`
+      + ` walked to dusk it is ${fire.tally().hectares.toFixed(1)} ha and ${day.houses.filter((h) => !h.lost).length} standing`);
+  // One door for every caller: the page's `step` and the frame loop both ask `advance`, so a
+  // stopped day must not move for a check that keeps pressing it either.
+  const frozen = day.hour;
+  const notes = day.noteSeq;
+  advance(day, fire, 3600);
+  check('a stopped day answers every caller with the same hour',
+    day.hour === frozen && day.noteSeq === notes && day.settled === atSettle.hour,
+    `still ${clock(frozen)} with the settle held at ${clock(day.settled)} after a further hour was asked`
+      + ` for, ${day.noteSeq - notes} new sentences said`);
+
+  // The two ways a day ends must stay distinguishable, because the difference between them is
+  // the score. A front still running at dusk settles at dusk and says so.
+  const lit = new Day(makeWorld(20261205, 60, 40), { seed: 7, strike: { at: 99, cell: null } });
+  const litFire = new Fire(lit.world, { seed: 13 });
+  check('and nothing settles before the lightning has even come',
+    lit.outcome === null && lit.settled === null,
+    `at ${clock(lit.hour)}: outcome ${lit.outcome === null ? 'unset' : 'set'}`);
+  runTo(lit, litFire, 18);
+  for (let y = 6; y < 19; y += 1) litFire.ignite(y * lit.world.cols + 45, lit.table);
+  runTo(lit, litFire, lit.endHour);
+  check('a day that is still burning at dusk ends at dusk, and says it is still burning',
+    Math.abs(lit.settled - lit.endHour) < 1e-6 && /Still alight on/.test(lit.duskLine(litFire)),
+    `settled at ${clock(lit.settled)} against a dusk of ${clock(lit.endHour)}, ${litFire.tally().alight}`
+      + ` cells alight: ${lit.duskLine(litFire)}`);
+}
+
+console.log('');
 console.log('a season: the valley keeps what the day spent');
 {
   // The shipped valley and the shipped day, played to 19:00 with nobody touching it, because
@@ -318,9 +394,7 @@ console.log('lightning on ground with nothing to catch goes out, and says so');
   world.load.fill(0);
   const day = new Day(world, { seed: 7 });
   const fire = new Fire(world, { seed: 13 });
-  while (day.hour < 11) {
-   advance(day, fire, 60);
-  }
+  runTo(day, fire, 11);
   const said = day.notes.map((n) => n.text).join(' ');
   check('nothing lights, and the day says why',
     fire.tally().alight === 0 && /went out, with nothing on the ground to catch it/.test(said),
@@ -338,16 +412,12 @@ console.log('a fire left alight comes into the morning with the player');
   // No lightning: the front under test is the one lit here, and it is lit so late in the day
   // that dusk finds it flaming rather than already spent.
   const day = new Day(world, { seed: 7, strike: { at: 99, cell: null } });
-  while (day.hour < 18) {
-   advance(day, fire, 60);
-  }
+  runTo(day, fire, 18);
   // Well away from all three buildings and from the map's west edge, so that an hour of it is
   // a fire on the country rather than a fire on the farm: the season has to still be running at
   // dusk for this branch of the card to be the one a player reads.
   for (let y = 6; y < 19; y += 1) fire.ignite(y * world.cols + 45, day.table);
-  while (day.hour < day.endHour) {
-   advance(day, fire, 60);
-  }
+  runTo(day, fire, day.endHour);
   const atDusk = fire.tally();
   const dusk = day.duskLine(fire);
   check('the day ends with a front still running',
@@ -373,9 +443,7 @@ console.log('a fire left alight comes into the morning with the player');
     morning.advisory(fire).lines.join(' ').includes(`You woke to ${atDusk.alight} cells already alight`),
     morning.advisory(fire).lines.join(' ').slice(0, 130));
   const afterLightning = new Day(world, { seed: 8, number: 2, inherited: woke.alight });
-  while (afterLightning.hour < 11.5) {
-   advance(afterLightning, fire, 60);
-  }
+  runTo(afterLightning, fire, 11.5);
   check('once today\'s lightning has come, the card stops calling the whole fire yesterday\'s',
     !/You woke to/.test(afterLightning.advisory(fire).lines.join(' ')),
     afterLightning.advisory(fire).lines.join(' ').slice(0, 130));
@@ -527,9 +595,7 @@ console.log('the dry afternoon closes the hour the mop can work a fresh cell');
   // nothing about it can be worked until its own flame has fallen.
   const { world, day } = freshDay();
   const fire = new Fire(world, { seed: 5 });
-  while (day.hour < 14) {
-   advance(day, fire, 60);
-  }
+  runTo(day, fire, 14);
   // Ground the day has not already eaten. The 10:30 strike has 519 cells alight by fourteen
   // hundred on this valley, and the first grass cell in the scan sits inside that fire: the saw
   // refused its neighbour as alight, `ignite` refused the cell, and the mop answered `no-edge`
@@ -579,20 +645,25 @@ console.log('a fire is cheap to kill while it is small, and not afterwards');
     const fire = new Fire(world, { seed: 7 });
     const day = new Day(world, { seed: 4, strike: { at: 10.3, cell: null } });
     let cooled = 0;
-    while (day.hour < until) {
-     advance(day, fire, 60);
+    // Not `runTo`: the idealised crew works between the steps, so this loop has to own them.
+    // The `outcome` half of the test is the settle -- a crew that holds the whole day leaves
+    // nothing alight, and the clock stops with it.
+    while (day.hour < until - 1e-9 && day.outcome === null) {
+      advance(day, fire, 60);
       if (day.hour >= mopFrom) {
         for (let i = 0; i < fire.state.length; i += 1) {
           if (day.mopAt(i, fire).reason === MOP.COOLED) cooled += 1;
         }
       }
     }
-    return { ha: fire.tally().hectares, alight: fire.tally().alight, cooled, labour: day.labour };
+    return { ha: fire.tally().hectares, alight: fire.tally().alight, cooled, labour: day.labour,
+      settled: day.settled };
   };
   const left = season({ mopFrom: 99 });
   const early = season({ mopFrom: 11 });
   const late = season({ mopFrom: 12 });
-  check('left alone, the day takes the country', left.ha > 20, `${left.ha.toFixed(1)} ha by ${clock(left.alight === 0 ? 19 : 19)}`);
+  check('left alone, the day takes the country', left.ha > 20,
+    `${left.ha.toFixed(1)} ha, ${left.alight} cells still alight when the clock stopped at ${clock(left.settled ?? 19)}`);
   check('a crew on the founding fire before the damp burns off keeps almost all of it',
     early.ha < left.ha / 10 && early.cooled > 0 && early.cooled < 40,
     `${early.cooled} cells cooled for ${LABOUR_START - early.labour} m: ${early.ha.toFixed(1)} ha against ${left.ha.toFixed(1)} ha`);

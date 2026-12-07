@@ -242,20 +242,45 @@ console.log('a chalked line is cut in the copy, and nowhere else');
 }
 
 console.log('');
-console.log('the look stops at dusk, because the forecast does');
+console.log('the look stops when the afternoon it copied stops');
 {
-  const live = shipped(9.8 * 3600);
-  const foresight = new Foresight(live.world, { fireSeed: 13 });
-  foresight.take(live.world, live.day, live.fire);
-  const said = foresight.project(LOOK_AHEAD_MINUTES);
-  const toDusk = (live.day.endHour - 9.8 - 36 * 0) * 60;
-  check('an hour asked for at ten to seven is the quarter hour the day has left',
-    said.minutes > 0 && said.minutes < LOOK_AHEAD_MINUTES,
-    `${said.minutes.toFixed(1)} min looked from ${live.day.hour.toFixed(2)} on a day that ends at ${live.day.endHour}`);
-  check('and the look says the minutes it actually ran, not the minutes it was asked for',
-    said.minutes <= (live.day.endHour - live.day.hour) * 60 + 1e-9,
-    `${said.minutes.toFixed(2)} min against ${(live.day.endHour - live.day.hour) * 60} min of daylight`);
-  void toDusk;
+  // Two ways a copied afternoon comes back short of the horizon it was asked for. Dusk, because
+  // the forecast stops there; and the last flame coming down, which is what a day does now that
+  // it has burnt through what it had (see `Day#settle`). The page reads `ended` to tell the two
+  // apart -- "to dusk, 12 min" against "to the last flame, 19 min" -- so both are measured here
+  // rather than worded.
+  const near = new Day(makeWorld(20261205, 220, 150), { seed: 7, startHour: 18.75 });
+  const nearFire = new Fire(near.world, { seed: 13 });
+  // Three minutes on the clock, which is the day's own lightning coming down on an afternoon
+  // with a quarter of an hour left in it: the fixture needs a front, and it needs it running.
+  advance(near, nearFire, 3 * 60);
+  const daylight = (near.endHour - near.hour) * 60;
+  const nearLook = new Foresight(near.world, { fireSeed: 13 });
+  nearLook.take(near.world, near, nearFire);
+  const toDusk = nearLook.project(LOOK_AHEAD_MINUTES);
+  check('an hour asked for twelve minutes before dusk is the twelve minutes the day has left',
+    toDusk.minutes > 0 && toDusk.minutes < LOOK_AHEAD_MINUTES
+      && Math.abs(toDusk.minutes - daylight) < 0.05,
+    `${toDusk.minutes.toFixed(2)} min looked against ${daylight.toFixed(2)} min of daylight`);
+  check('and a look that ran out into the open sky does not report a fire that went out',
+    toDusk.ended === false && nearFire.tally().alight > 0,
+    `ended ${toDusk.ended} with ${nearFire.tally().alight} cells alight at ${near.hour.toFixed(2)}`);
+
+  // The same afternoon at three o'clock, when the shipped day has an hour and a half of burning
+  // left in it and no more daylight to burn it under: the look has to come back with the number
+  // of minutes it actually ran and the honesty that the fire, not the clock, ended the question.
+  const mid = new Day(makeWorld(20261205, 220, 150), { seed: 7 });
+  const midFire = new Fire(mid.world, { seed: 13 });
+  advance(mid, midFire, 6 * 3600);
+  const midLook = new Foresight(mid.world, { fireSeed: 13 });
+  midLook.take(mid.world, mid, midFire);
+  const out = midLook.project(LOOK_AHEAD_MINUTES);
+  check('a look over an afternoon that goes out says the fire ended it, not the clock',
+    out.ended === true && out.minutes > 0 && out.minutes < LOOK_AHEAD_MINUTES,
+    `${out.minutes.toFixed(1)} min of the ${LOOK_AHEAD_MINUTES} asked, on a day that was `
+      + `${midFire.tally().alight} cells alight when the look started`);
+  check('and the short answer is still an answer: ground went inside those minutes',
+    out.extraHa > 0, `${out.extraHa.toFixed(1)} ha more goes before the last flame is down`);
 }
 
 console.log('');

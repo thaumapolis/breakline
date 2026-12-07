@@ -159,7 +159,13 @@ export class Foresight {
       throw new Error('Foresight.project before Foresight.take: there is no copied afternoon to run');
     }
     const span = Math.max(0, Math.min(minutes * 60, (day.endHour - day.hour) * 3600));
+    const hourAt = day.hour;
     advance(day, this.fire, span);
+    // The run stops whenever the copied afternoon stops, which is either dusk or the last flame
+    // coming down (see `Day#settle`). Report the horizon when the copy reached it, and the hour
+    // it actually got to otherwise -- the clock is a float, and 180 ticks of 1/3600 s do not add
+    // up to exactly half an hour.
+    const ran = (day.hour - hourAt) * 60;
 
     const state = this.fire.state;
     for (let i = 0; i < this.count; i += 1) {
@@ -167,7 +173,9 @@ export class Foresight {
       this.front[i] = state[i] === BURNING ? 1 : 0;
     }
     this.result = {
-      minutes: span / 60,
+      minutes: span / 60 - ran < 1e-4 ? span / 60 : ran,
+      // The copy ended on its own terms, below the horizon it was asked for: the fire is out.
+      ended: day.outcome !== null,
       extraHa: this.fire.tally().hectares - this.haAt,
       lost: this.stoodAt.filter((name) => day.houses.some((h) => h.name === name && h.lost)),
       threat: nearestThreat(this.fire, day),

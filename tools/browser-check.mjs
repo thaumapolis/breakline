@@ -1368,6 +1368,82 @@ for (const viewport of VIEWPORTS) {
   await doorCtx.close();
 }
 
+// The afternoon stops when the last flame is down, and the page has to stop with it. Measured
+// on the shipped valley: doing nothing, the fire is out at 15:19 with 283 ha gone, and before
+// this the clock ran on to 19:00 over country nothing could burn while the card underneath it
+// went on telling the player to cut a line. Everything below is read off what the player is
+// shown -- the pill, the verdict, the sentence in the log -- rather than off the model's fields.
+{
+  const settleCtx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const settlePage = await settleCtx.newPage();
+  const settleErrors = [];
+  settlePage.on('pageerror', (e) => settleErrors.push(String(e)));
+  await settlePage.goto(pageUrl);
+  await settlePage.waitForFunction(() => window.breakline !== undefined, { timeout: 20000 });
+  const done = await settlePage.evaluate(() => {
+    const b = window.breakline;
+    b.reset();
+    // Ask for four in the afternoon. The day gives back the hour it actually has.
+    b.step(7 * 3600);
+    const shown = document.getElementById('pill-clock').textContent;
+    const verdict = document.getElementById('verdict').textContent.replace(/\s+/g, ' ');
+    const ha = b.fire.tally().hectares;
+    const again = b.step(600);
+    const note = b.day.notes.find((n) => /last flame is down/.test(n.text));
+    return {
+      shown, verdict, ha,
+      hour: b.day.hour, settled: b.day.settled, endHour: b.day.endHour,
+      afterHour: b.day.hour, afterHa: again.hectares, alight: again.alight,
+      note: note === undefined ? null : note.text,
+    };
+  });
+  check('an afternoon asked for after the last flame comes back at the hour the fire ended',
+    done.settled !== null && done.settled < done.endHour && Math.abs(done.hour - done.settled) < 1e-9,
+    `asked for four in the afternoon, the pill reads ${done.shown} and the day ends there,`
+      + ` against a dusk of ${done.endHour}`);
+  check('the card under the clock says the fire was done, before dusk, at that hour',
+    /The fire was done at/.test(done.verdict) && done.verdict.includes(done.shown)
+      && /before dusk/.test(done.verdict) && /Press/.test(done.verdict),
+    done.verdict.slice(0, 96));
+  check('and it is said once, at the hour it happened',
+    done.note !== null && done.note.includes(done.shown), done.note ?? 'the settle went unsaid');
+  check('nothing moves after the day has stopped, however long the page is run for',
+    done.afterHour === done.hour && Math.abs(done.afterHa - done.ha) < 1e-12 && done.alight === 0,
+    `${done.ha.toFixed(1)} ha and 0 cells alight, ten minutes after the settle`);
+
+  // The look-ahead has to distinguish the two ways its copy can come back short, because they
+  // are different answers: "to dusk" is the forecast running out, "to the last flame" is the
+  // fire having eaten the country. A look at three o'clock on this valley lands in between.
+  const look = await settlePage.evaluate(() => {
+    const b = window.breakline;
+    b.reset();
+    b.step(6 * 3600);
+    const r = b.lookAhead();
+    const said = b.day.notes[0].text;
+    b.lookAhead();
+    return { minutes: r === null ? null : r.minutes, ended: r === null ? null : r.ended, said };
+  });
+  check('a look over an afternoon that goes out says the fire, not the clock, ended it',
+    look.ended === true && look.minutes !== null && look.minutes < 30
+      && /to the last flame/.test(look.said),
+    `${look.minutes?.toFixed(1)} min of the 30 asked: ${look.said.slice(0, 110)}`);
+
+  // And once the afternoon is over there is nothing for the look to run, so it says that rather
+  // than paint a thirty minutes the day itself refuses to advance.
+  const after = await settlePage.evaluate(() => {
+    const b = window.breakline;
+    b.reset();
+    b.step(7 * 3600);
+    const r = b.lookAhead();
+    return { preview: r, said: b.day.notes[0].text };
+  });
+  check('with the afternoon over, the look says there is nothing left to look at',
+    after.preview === null && /afternoon is over/.test(after.said), after.said.slice(0, 96));
+  check('no console errors on the settled afternoon', settleErrors.length === 0,
+    settleErrors.slice(0, 3).join(' | '));
+  await settleCtx.close();
+}
+
 // The look-ahead, driven the way a thumb drives it. The model suite proves the copy of the
 // afternoon is the afternoon, cell for cell; this proves the *button* is the door to it -- that
 // it stops the clock while it looks, paints cold cyan over the ground the copy takes, says a

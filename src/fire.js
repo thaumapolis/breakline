@@ -97,6 +97,10 @@ export function subSteps(tickSeconds, lastMaxROS) {
  * browser's frame clock hands out.
  */
 export function advance(day, fire, seconds) {
+  // A settled day does not advance, for any caller. The frame loop has always asked this
+  // question; every other door has to give the same answer, or a check that steps the clock
+  // moves an afternoon the player stopped having.
+  if (day.outcome !== null) return;
   fire.tickCarry += seconds;
   while (fire.tickCarry >= SIM_TICK_SECONDS) {
     const subs = subSteps(SIM_TICK_SECONDS, fire.lastMaxROS);
@@ -104,6 +108,11 @@ export function advance(day, fire, seconds) {
     for (let i = 0; i < subs; i += 1) {
       day.step(dt, fire);
       fire.step(dt, day.table);
+      // Stop on the tick that ends the day, rather than finishing the ones that were asked
+      // for. Without this the clock ran up to a tick past its own `settled` hour, so the hour
+      // the card names and the hour the page shows were 10 s apart, and a front still running
+      // at dusk burnt for a few seconds after the day had been written off.
+      if (day.outcome !== null) return;
     }
     fire.tickCarry -= SIM_TICK_SECONDS;
   }

@@ -401,6 +401,10 @@ export function boot() {
       hectares: fire.tally().hectares,
       line: day.cutMetres,
       ended: day.outcome !== null,
+      // The hour the afternoon came down on, and only when that is news: a day walked to dusk
+      // has the same hour as every other day walked to dusk, and one that stopped at a quarter
+      // past three is the shape of a valley somebody held.
+      doneAt: day.settled !== null && day.settled < day.endHour ? day.settled : null,
       lost: day.houses.filter((h) => h.lost && !already.has(h.name)).map((h) => h.name),
     };
   }
@@ -449,7 +453,9 @@ export function boot() {
     const close = seasonClose();
     for (const row of close.rows) {
       const p = document.createElement('p');
-      const cost = `${row.hectares.toFixed(0)} ha${row.ended ? '' : ` by ${clock(row.hour)}`}`;
+      const cost = row.doneAt !== null
+        ? `${row.hectares.toFixed(0)} ha, down at ${clock(row.doneAt)}`
+        : `${row.hectares.toFixed(0)} ha${row.ended ? '' : ` by ${clock(row.hour)}`}`;
       const line = row.line > 0 ? `${Math.round(row.line)} m of line` : 'no line cut';
       const came = row.lost.length > 0 ? ` -- ${listNames(row.lost)} came down` : '';
       p.textContent = `day ${row.number}: ${cost}, ${line}${came}`;
@@ -665,6 +671,10 @@ export function boot() {
       advance(day, fire, simSeconds);
       painter.stateDirty = true;
     }
+    // A look left up while the clock ran is a picture of what happens if nobody does anything,
+    // and it goes stale the moment the afternoon settles: the wash is ground that has since
+    // burnt and gone. Taking it off costs nothing, because the clock had already stopped.
+    if (preview !== null && day.outcome !== null) endPreview();
     painter.render(fire, day);
     if (now >= hudNext) {
       hudNext = now + 200;
@@ -792,6 +802,14 @@ export function boot() {
       endPreview();
       return null;
     }
+    // Nothing to run. The afternoon is over and the clock is stopped, so the only honest
+    // picture is the one already on the screen; a copy would answer with a flat "nothing new
+    // burns" for a thirty minutes the day itself refuses to run.
+    if (day.outcome !== null) {
+      day.say(day.hour, 'the afternoon is over \u2014 there is nothing left to look ahead at', TONES.INFO);
+      hud();
+      return null;
+    }
     speedBefore = speed;
     speed = 0;
     for (const o of [0, 1, 4, 12]) press(`speed-${o}`, o === 0);
@@ -818,10 +836,19 @@ export function boot() {
     return preview;
   };
 
-  /** How far the look actually ran, in the words a player is deciding on. */
-  const lookedWhen = (r) => (r.minutes >= LOOK_AHEAD_MINUTES
-    ? `in ${Math.round(r.minutes)} min`
-    : `to dusk, ${Math.round(r.minutes)} min`);
+  /**
+   * How far the look actually ran, in the words a player is deciding on.
+   *
+   * The third branch is the one that used to be a lie: a run that came back short could only
+   * ever have been stopped by dusk, so that is what it said. Since a day now ends when its last
+   * flame is down, an afternoon you have already held can stop the look by going out, and
+   * "to dusk" would be a different answer from the one the copy has.
+   */
+  const lookedWhen = (r) => (r.ended
+    ? `to the last flame, ${Math.round(r.minutes)} min`
+    : r.minutes >= LOOK_AHEAD_MINUTES
+      ? `in ${Math.round(r.minutes)} min`
+      : `to dusk, ${Math.round(r.minutes)} min`);
   /** Ground, at the precision the figure is worth: a tenth of a hectare is a cell. */
   const lookedHa = (v) => `${v < 10 ? v.toFixed(1) : Math.round(v)} ha`;
   /** What the run did to the places, which is the part a player is defending against. */

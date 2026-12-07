@@ -289,6 +289,11 @@ export class Day {
     // length stops moving while the day keeps talking, and its order is newest-first.
     this.noteSeq = 0;
     this.outcome = null;
+    // The hour the day stopped at, or null while it runs. A day stops for one of two reasons
+    // and the difference is the afternoon's score: dusk arrives with a front still running, or
+    // the last flame comes down early and the rest of the day is a walk across a decided map.
+    // See `#settle`.
+    this.settled = null;
     this.fire = null;
   }
 
@@ -438,10 +443,7 @@ export class Day {
       void b;
     }
 
-    if (this.hour >= this.endHour) {
-      const saved = this.houses.filter((h) => !h.lost).length;
-      this.outcome = { saved, of: this.houses.length, hectares: fire.tally().hectares };
-    }
+    this.#settle(fire);
   }
 
   /**
@@ -620,6 +622,34 @@ export class Day {
   }
 
   /**
+   * Stop the afternoon when there is no afternoon left in it.
+   *
+   * Two ways a day ends. Dusk is the one the clock knows about. The other is the one the clock
+   * used to ignore: on the shipped valley, doing nothing, the last flame is down at about
+   * 15:04 with 283 ha gone, and the page then ran four more hours over country nothing could
+   * burn -- while the card under the clock spent them telling the player to cut a line, because
+   * the hour had not reached 19:00 and so the day was nominally still in hand.
+   *
+   * The condition is the model's own, not a timer: the lightning has found the ridge (`stuck`
+   * is false once it has -- and a strike onto spent ground that goes out at once is a settled
+   * day too, which is the reward for burning the country out in front of the fire yesterday),
+   * and nothing is alight. A fire that is out cannot lift a brand, and brands are the only way
+   * a cell lights from here, so this is not a pause. What the crew can still do after it is
+   * prepare tomorrow, exactly as it can at dusk.
+   */
+  #settle(fire) {
+    if (this.outcome !== null) return;
+    const done = !this.stuck && fire.tally().alight === 0;
+    if (!done && this.hour < this.endHour) return;
+    if (done && this.hour < this.endHour) {
+      this.say(this.hour, `the last flame is down at ${clock(this.hour)} \u2014 the afternoon is over`);
+    }
+    this.settled = this.hour;
+    const saved = this.houses.filter((h) => !h.lost).length;
+    this.outcome = { saved, of: this.houses.length, hectares: fire.tally().hectares };
+  }
+
+  /**
    * What a stopped clock means, in the words both dusk cards can use.
    *
    * Which card the player is reading at 19:00 depends on whether the fire happens to be
@@ -631,9 +661,18 @@ export class Day {
   duskLine(fire) {
     if (this.seasonOver()) return `The season is over. Press ${this.nextLabel()} to start the valley again.`;
     const alight = fire.tally().alight;
-    return alight > 0
-      ? `Still alight on ${alight} ${alight === 1 ? 'cell' : 'cells'} at dusk. Press ${this.nextLabel()} and it will be burning at 09:00.`
-      : `The fire is done for today. Press ${this.nextLabel()} for another forecast over the same valley.`;
+    if (alight > 0) {
+      return `Still alight on ${alight} ${alight === 1 ? 'cell' : 'cells'} at dusk. Press ${this.nextLabel()} and it will be burning at 09:00.`;
+    }
+    // Said at the hour it happened, because the hour is the news. Finishing at a quarter past
+    // three is what holding the valley looks like, and a card that only ever says "today"
+    // leaves the player wondering whether the afternoon was won or merely ran out.
+    if (this.settled !== null && this.settled < this.endHour) {
+      const spare = this.endHour - this.settled;
+      const early = spare >= 1 ? `about ${Math.round(spare)} hours before dusk` : 'just before dusk';
+      return `The fire was done at ${clock(this.settled)}, ${early}. Press ${this.nextLabel()} for another forecast over the same valley.`;
+    }
+    return `The fire is done for today. Press ${this.nextLabel()} for another forecast over the same valley.`;
   }
 
   /**
