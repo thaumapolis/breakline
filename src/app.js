@@ -351,6 +351,7 @@ export function boot() {
   function morning(number) {
     // A new morning has no past on this clock, so the read-back goes with the day that made it.
     painter.reviewAt = null;
+    reviewState = null;
     // Counted before anything is reset, because it is the measure of what the player is
     // bringing with them: a front left alight at dusk, or abandoned mid-afternoon.
     const inherited = fire.tally().alight;
@@ -498,6 +499,12 @@ export function boot() {
    * the review has no mode to be lost in and no way to be mistaken for what is happening now.
    */
   const reviewScratch = new Uint8Array(world.count);
+  /** What the strip is holding: the hour it stopped on, that hour's air and crew, and what the
+   *  ground had cost by then. Null is the present.
+   *
+   *  It is computed when the hour changes rather than in `hud`, because a read-back is a pass over
+   *  every cell and `hud` runs six times a second whatever the thumb is doing. */
+  let reviewState = null;
 
   /** The hour's news, in the two figures the drag is really after: how much had gone, and how
    *  near the closest door the fire had come. */
@@ -537,12 +544,20 @@ export function boot() {
     const end = reviewEnd();
     const at = Math.max(0, Math.min(seconds, end));
     painter.reviewAt = at >= end ? null : at;
+    reviewState = painter.reviewAt === null
+      ? null
+      : { ...day.reading(painter.reviewAt),
+          read: readBack(world, fire, painter.reviewAt, reviewScratch) };
     el('review-slider').value = String(at);
     el('review-hour').textContent = clock(day.startHour + at / 3600);
-    el('review-line').textContent = at >= end
+    el('review-line').textContent = reviewState === null
       ? 'now \u2014 the afternoon as it stands'
-      : reviewSentence(readBack(world, fire, at, reviewScratch));
+      : reviewSentence(reviewState.read);
     painter.render(fire, day);
+    // The readout follows the thumb in the same breath. `hud` otherwise runs on a fifth of a
+    // second, which is long enough for the hour under the map to have visibly moved on while the
+    // pills beside it still said fifteen nineteen.
+    hud();
   }
 
   /** Open or close the panel as the day stops or starts. Called from `hud`, which is the one
@@ -561,6 +576,7 @@ export function boot() {
     } else if (!ended && !panel.hidden) {
       panel.hidden = true;
       painter.reviewAt = null;
+      reviewState = null;
     }
   }
 
@@ -595,12 +611,22 @@ export function boot() {
     el('reset').textContent = day.nextLabel();
     reviewPanel();
 
+    // A read-back stops the map at an hour, and the instruments over it have to stop with it:
+    // the pill saying 15:19 above a valley standing at 13:55 is the page contradicting itself in
+    // the two places a player looks first. All three figures are recoverable exactly -- the air is
+    // a function of the hour the fire was driven with, and the purse knows what the crew held --
+    // so this is the afternoon's own readout rather than the present wearing a past date. The
+    // figures that cannot be recovered (head fire, flame length) stay with the present and say so
+    // by being the live model's; see the read-back's limit in the README.
+    const read = reviewState;
+    const wind = read === null ? day.wind : read.weather;
+    const crew = read === null ? day.labour : read.labour;
     const clockPill = el('pill-clock');
-    clockPill.textContent = advice.hour;
-    const windKmh = Math.round(day.wind.speed * 3.6);
-    el('pill-wind').innerHTML = `wind <b>${windKmh}</b> km/h, grass at <b>${Math.round(day.wind.fmc * 100)}</b>%`;
-    el('pill-labour').innerHTML = `crew <b>${Math.round(day.labour)}</b> m of line left`;
-    el('labour-bar').style.width = `${(day.labour / LABOUR_START) * 100}%`;
+    clockPill.textContent = read === null ? advice.hour : clock(read.hour);
+    const windKmh = Math.round(wind.speed * 3.6);
+    el('pill-wind').innerHTML = `wind <b>${windKmh}</b> km/h, grass at <b>${Math.round(wind.fmc * 100)}</b>%`;
+    el('pill-labour').innerHTML = `crew <b>${Math.round(crew)}</b> m of line left`;
+    el('labour-bar').style.width = `${(crew / LABOUR_START) * 100}%`;
 
     const t = fire.tally();
     // The same test the sentence under the map uses, so the board cannot report a head fire
@@ -620,7 +646,9 @@ export function boot() {
     for (const [id, metres] of BRUSH_WIDTHS) {
       el(id).classList.toggle('dimmed', flaming && metres < need);
     }
-    el('st-ha').textContent = t.hectares.toFixed(0);
+    // Ground gone is the one board figure the replay is entitled to give: the read-back counts the
+    // same population the day's tally counts at dusk, only stopped at an hour.
+    el('st-ha').textContent = (read === null ? t.hectares : read.read.hectares).toFixed(0);
 
     for (const house of day.houses) {
       const row = houseRows.get(house);

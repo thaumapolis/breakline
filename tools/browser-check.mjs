@@ -24,7 +24,7 @@ import { pathToFileURL, fileURLToPath } from 'node:url';
 import { comparePng, goldenDir, listGoldens, shouldUpdate, writeBaseline } from './golden.mjs';
 import { CELL, CONSUMABLE_LOAD, FUEL, FUEL_NAME } from '../src/world.js';
 import { BURNING } from '../src/fire.js';
-import { CUT } from '../src/day.js';
+import { CUT, LABOUR_START } from '../src/day.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const outDir = path.resolve(root, process.argv[2] ?? '.tmp/shots');
@@ -1562,6 +1562,71 @@ for (const viewport of VIEWPORTS) {
     `max ${driven.max} on a step of ${driven.step} (remainder ${driven.remainder}): the far end hands`
       + ` the painter ${JSON.stringify(driven.far.at)} and says "${driven.far.line}", two thirds out`
       + ` holds ${driven.middle.at}, and the far end again says "${driven.back.line}"`);
+
+  // The instruments over the map have to stop at the hour the map stops at. A pill reading 15:19
+  // above a valley standing at 13:55 is the page contradicting itself in the two places a player
+  // looks first, and the figures are all recoverable: the air is a function of the hour the fire
+  // was driven with, and the purse knows what the crew held.
+  const readout = await backPage.evaluate(() => {
+    const b = window.breakline;
+    const slider = document.getElementById('review-slider');
+    const text = (id) => document.getElementById(id).textContent.replace(/\s+/g, ' ').trim();
+    const at = (seconds) => {
+      slider.value = String(seconds);
+      slider.dispatchEvent(new Event('input', { bubbles: true }));
+      return { strip: text('review-hour'), hour: text('pill-clock'), wind: text('pill-wind'),
+        crew: text('pill-labour'), ha: text('st-ha') };
+    };
+    return { early: at(3600), late: at(17700), now: at(Number(slider.max)) };
+  });
+  check('the pills stop at the hour being read, and the board counts what had gone by then',
+    readout.early.hour === readout.early.strip && readout.late.hour === readout.late.strip
+      && readout.early.wind !== readout.late.wind && readout.late.ha !== readout.now.ha
+      && Number(readout.late.ha) < Number(readout.now.ha),
+    `${readout.early.hour}: ${readout.early.wind}, ${readout.early.ha} ha -- ${readout.late.hour}:`
+      + ` ${readout.late.wind}, ${readout.late.ha} ha -- present ${readout.now.ha} ha`);
+
+  // And the crew is the figure with the most tempting lie available: the day knows only what is
+  // left *now*. Spend the crew in two lots, an hour and a half apart, then ask the strip what the
+  // crew had between them.
+  const purse = await backPage.evaluate(() => {
+    const b = window.breakline;
+    b.reset();
+    const openFive = () => {
+      let opened = 0;
+      for (let i = 0; i < b.world.fuel.length && opened < 5; i += 1) {
+        if (b.day.cutAt(i, b.fire).metres > 0) opened += 1;
+      }
+      return opened;
+    };
+    const morning = openFive();
+    const labourA = Math.round(b.day.labour);
+    b.step(5400);
+    const afternoon = openFive();
+    const labourB = Math.round(b.day.labour);
+    while (b.day.outcome === null) b.step(60);
+    const slider = document.getElementById('review-slider');
+    const ask = (seconds) => {
+      slider.value = String(seconds);
+      slider.dispatchEvent(new Event('input', { bubbles: true }));
+      return document.getElementById('pill-labour').textContent.replace(/\s+/g, ' ').trim();
+    };
+    // Both lots are spent *at* an hour -- 09:00 and 10:30 -- so the asks step round them: 09:10
+    // and 10:28 sit between the two, and 13:55 and dusk sit after the second.
+    const said = { early: ask(4200), middle: ask(5300), late: ask(17700), now: ask(Number(slider.max)) };
+    return { morning, afternoon, labourA, labourB, said };
+  });
+  check('a read-back says what the crew had in hand then, not what is left now',
+    purse.morning === 5 && purse.afternoon === 5 && purse.labourB < purse.labourA
+      && purse.labourA < LABOUR_START
+      && purse.said.early === `crew ${purse.labourA} m of line left`
+      && purse.said.middle === `crew ${purse.labourA} m of line left`
+      && purse.said.late === `crew ${purse.labourB} m of line left`
+      && purse.said.now === `crew ${purse.labourB} m of line left`,
+    `5 cells opened at 09:00 left ${purse.labourA} m and 5 more at 10:30 left ${purse.labourB} m,`
+      + ` of the ${LABOUR_START} m the shift starts with; the pill reads "${purse.said.early}" at`
+      + ` 09:10, "${purse.said.middle}" at 10:28, "${purse.said.late}" at 13:55 and`
+      + ` "${purse.said.now}" at the present`);
 
   // The strip is the one control on the page whose effect is a picture, so what is worth a check
   // is not that it exists but that a thumb can reach it while the eye can still see the valley.

@@ -275,6 +275,11 @@ export class Day {
       lostHour: null,
     }));
     this.labour = LABOUR_START;
+    // The crew's own history, and all the game needs of it: one entry every time the number
+    // changes, so an hour that has gone by can be asked what the crew had in hand. `labour` alone
+    // knows the end of the day, and reading the afternoon back without this would mean either
+    // quoting the present at a past hour or keeping a recording of every tick for one figure.
+    this.purse = [{ hour: startHour, labour: LABOUR_START }];
     this.cutMetres = 0;
     // Metres of crew spent cooling an edge rather than cutting one. Kept apart because the two
     // are different work on the ground: the line you cut is still there tomorrow, the cooled cell
@@ -304,6 +309,36 @@ export class Day {
 
   get wind() {
     return this.weather;
+  }
+
+  /** Spend the crew, and write down the hour it was spent at. */
+  #spend(metres) {
+    this.labour -= metres;
+    this.purse.push({ hour: this.hour, labour: this.labour });
+  }
+
+  /** What the crew had in hand at `hour`. The purse is written at every spend and read backwards,
+   *  so the answer is the number that stood from the last one until the next -- not an estimate of
+   *  it, and not the present quoted at a past hour. */
+  crewAt(hour) {
+    for (let i = this.purse.length - 1; i >= 0; i -= 1) {
+      if (this.purse[i].hour <= hour) return this.purse[i].labour;
+    }
+    return LABOUR_START;
+  }
+
+  /** The instruments `at` seconds into this morning: the hour, the air the day was given then, and
+   *  the crew it had. The weather comes from the same `weatherAt` the day steps through, clamped
+   *  the same way, so an afternoon read back is quoting the afternoon rather than a guess at it.
+   *  What is *not* here is the flame: the model measures it while a cell burns and drops it when
+   *  the cell cools, so an hour's flame length is gone and no reader here can bring it back. */
+  reading(at) {
+    const hour = this.startHour + at / 3600;
+    return {
+      hour,
+      weather: weatherAt(Math.min(hour, this.endHour + 0.5), this.seed),
+      labour: this.crewAt(hour),
+    };
   }
 
   /**
@@ -741,7 +776,7 @@ export class Day {
     // The crop goes with it: a line is ground with nothing on it to carry a fire, which is
     // the same reason a burn scar stops one, and the model says so in one place (`load`).
     w.load[index] = 0;
-    this.labour -= cost;
+    this.#spend(cost);
     this.cutMetres += CELL;
     return { reason: CUT.OPENED, metres: CELL };
   }
@@ -791,7 +826,7 @@ export class Day {
     if (flame > HAND_FLAME_MAX) return { reason: MOP.TOO_HOT, metres: 0, flame };
     if (!onBlackEdge(fire, this.world, index)) return { reason: MOP.NO_EDGE, metres: 0, flame };
     if (MOP_COST_METRES > this.labour) return { reason: MOP.NO_CREW, metres: 0, flame };
-    this.labour -= MOP_COST_METRES;
+    this.#spend(MOP_COST_METRES);
     this.moppedMetres += MOP_COST_METRES;
     fire.cool(index);
     return { reason: MOP.COOLED, metres: MOP_COST_METRES, flame };

@@ -770,6 +770,62 @@ console.log('the afternoon does not depend on how it was asked for');
 }
 
 console.log('');
+console.log('the crew an hour had in hand is the crew that hour spent');
+{
+  const { world, day } = freshDay();
+  const cellA = freshCell(world, new Fire(world, { seed: 5 }), FUEL.GRASS);
+  day.cutAt(cellA, null);
+  const afterFirst = day.labour;
+  check('the purse knows the morning before the first line was opened',
+    afterFirst < LABOUR_START && day.crewAt(8.999) === LABOUR_START,
+    `crew ${Math.round(afterFirst)} m now, ${Math.round(day.crewAt(8.999))} m at the hour before`);
+  check('and it keeps that figure for every hour after the spend, to dusk',
+    day.crewAt(9) === afterFirst && day.crewAt(11) === afterFirst && day.crewAt(18.75) === afterFirst,
+    `10:00, 11:00 and 18:45 all read ${Math.round(day.crewAt(11))} m`);
+  const fire = new Fire(world, { seed: 5 });
+  runTo(day, fire, 11);
+  const cellB = freshCell(world, fire, FUEL.GRASS);
+  day.cutAt(cellB, null);
+  check('a second spend moves the hours after it and leaves the hours before it alone',
+    day.crewAt(10) === afterFirst && day.crewAt(11.5) === day.labour && day.labour < afterFirst,
+    `10:00 still ${Math.round(afterFirst)} m, half past eleven ${Math.round(day.labour)} m`);
+  check('an hour asked for before the day was struck is the whole day of crew',
+    day.crewAt(6) === LABOUR_START, `${Math.round(day.crewAt(6))} m at six in the morning`);
+}
+
+console.log('');
+console.log('an afternoon read back quotes the air the day was actually given');
+{
+  const { world, day } = freshDay();
+  const fire = new Fire(world, { seed: 4 });
+  let compared = 0;
+  let worst = null;
+  for (let k = 1; k <= 24 && day.outcome === null; k += 1) {
+    advance(day, fire, 600);
+    const said = day.reading(600 * k).weather;
+    const lived = day.weather;
+    // The pill's own figures, because that is the promise: what the strip would print at that hour
+    // is what the day was driven with. Tolerances are one printed step, not sloppiness -- the two
+    // hours are not the same bits. The day *sums* its hundredths of an hour tick by tick; the strip
+    // *multiplies* a product back, and a smooth forecast lands on either side of a printed half at
+    // a tie. Measured: at +1800 s the day's hour is 9.499999999999998 and the strip's is 9.5, the
+    // damp is 19.5 per cent at both, and `Math.round` splits the tie two ways -- 19 against 20. The
+    // strip's figure is the exact one; the difference cannot exceed the rounding it comes from.
+    const kmh = (w) => Math.round(w.speed * 3.6);
+    const fmc = (w) => Math.round(w.fmc * 100);
+    compared += 1;
+    if (Math.abs(kmh(said) - kmh(lived)) > 1 || Math.abs(fmc(said) - fmc(lived)) > 1
+      || Math.abs(said.degrees - lived.degrees) > 0.5) {
+      worst = `+${600 * k} s: said ${kmh(said)} km/h at ${fmc(said)}%, lived ${kmh(lived)} km/h at ${fmc(lived)}%`;
+      break;
+    }
+  }
+  check('the hour the strip would name has the wind and the damp the fire was given',
+    compared >= 12 && worst === null,
+    worst ?? `${compared} hours sampled from 09:10 on, each matching the day's own air to the printed figure`);
+}
+
+console.log('');
 console.log(`${checks - failures}/${checks} checks passed`);
 // `exitCode`, not `process.exit()`: the hard exit was measured parking node 24.21.0 after the
 // verdict had printed, and it truncated piped stdout. See knowledge/nix-bash.md.
