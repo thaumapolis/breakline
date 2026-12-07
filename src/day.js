@@ -40,6 +40,51 @@ export function cutCostMetres(fuelType) {
   return CUT_COST[fuelType] * CELL;
 }
 
+/**
+ * Metres of opened line with ground the fire has eaten right up against it.
+ *
+ * The season close uses this to say what the line was *for*: a ledger of hectares and hours
+ * records only what was lost, and the one thing a player cannot reconstruct afterwards is
+ * whether the break they cut mattered. This is not a claim that it held the front -- a segment
+ * can sit beside a burn the fire went round -- it is the line you can point at on the map and
+ * say the fire came up to here and did not come through.
+ *
+ * In metres of break, one cell each, not in the crew's metres: `cutAt` prices a forest cell at
+ * 51 m of the day for a 15 m line, and after it has cut, the cell's fuel is gone, so the price
+ * cannot be recovered from the grid. Comparing the two would be comparing a distance with an
+ * effort, and the ledger would read as though half the line had been cut for nothing.
+ *
+ * One test on the neighbours, not two. The first version also asked for standing fuel on the
+ * other side, and it counted nothing anywhere: measured on the season's valley at dusk, no
+ * cell of standing fuel touches ground the fire has eaten -- a front takes every cell it can
+ * reach and stops at rock, so the only fuel beside a burn is fuel that is still alight. And
+ * behind a break wide enough to hold, the ground it saved is not a neighbour of the cells
+ * that stopped the fire either. The second term therefore excluded exactly the segments the
+ * sentence is about, which left the tally able only to understate the case.
+ */
+export function lineMetresUnderFire(world) {
+  const { cols, rows, cut, load, fuel } = world;
+  let cells = 0;
+  for (let y = 0; y < rows; y += 1) {
+    for (let x = 0; x < cols; x += 1) {
+      const i = y * cols + x;
+      if (cut[i] !== 1) continue;
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const nx = x + dx;
+        const ny = y + dy;
+        if (nx < 0 || ny < 0 || nx >= cols || ny >= rows) continue;
+        const j = ny * cols + nx;
+        if (cut[j] === 1 || fuel[j] === FUEL.BARREN) continue;
+        if (load[j] <= 0) {
+          cells += 1;
+          break;
+        }
+      }
+    }
+  }
+  return cells * CELL;
+}
+
 /** How far ahead of the reach a ring appears, as a multiple of that reach. Twenty is the
  *  distance the front can cross in the time it takes a crew to finish a line: at the top
  *  of the range the fire moves 24 m a minute and the reach is about 18 m, so the ring

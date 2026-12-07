@@ -23,6 +23,7 @@ import path from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { comparePng, goldenDir, listGoldens, shouldUpdate, writeBaseline } from './golden.mjs';
 import { CELL, CONSUMABLE_LOAD, FUEL, FUEL_NAME } from '../src/world.js';
+import { BURNING } from '../src/fire.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const outDir = path.resolve(root, process.argv[2] ?? '.tmp/shots');
@@ -1125,6 +1126,83 @@ for (const viewport of VIEWPORTS) {
       `rows sum to ${summed} ha against the sentence's ${ledger.sentenceHa} ha (tolerance `
         + `${ledger.played} ha) -- ${ledger.rows.join(' / ')}`);
   }
+
+  // A line is worth what the fire came up to it for, and the close card prints both numbers,
+  // so both are tested here. The country makes this awkward on purpose, and the fixture has to
+  // be built around it: a hand crew cannot fell into flame, and no cell of standing fuel ever
+  // sits beside ground the fire has eaten -- measured at dusk on the season's valley, not one
+  // of the 33,000 cell pairs puts burnt next to fuel, because a front takes every cell it can
+  // reach and then stops at rock. So a line cannot be opened against a burn that already
+  // exists. It has to be opened ahead of one, which is what a crew does anyway: cut at half
+  // past one on the leading edge of a live front, where the cell beside the pick is alight now
+  // and will be black ground by dusk, and let the evening come up to the line.
+  await fresh();
+  const defended = await page.evaluate(({ fuel, burning }) => {
+    const b = window.breakline;
+    b.step(4.5 * 3600);
+    const { cols, rows, load, fuel: grid, cut } = b.world;
+    const { state } = b.fire;
+    const neighbours = (x, y) => [[1, 0], [-1, 0], [0, 1], [0, -1]]
+      .map(([dx, dy]) => (y + dy) * cols + (x + dx));
+    const picks = [];
+    for (let y = 1; y < rows - 1 && picks.length < 6; y += 1) {
+      for (let x = 1; x < cols - 1 && picks.length < 6; x += 1) {
+        const i = y * cols + x;
+        if (cut[i] === 1 || load[i] <= 0 || grid[i] === fuel.BARREN || state[i] === burning) continue;
+        if (!neighbours(x, y).some((j) => state[j] === burning)) continue;
+        if (picks.some((p) => Math.max(Math.abs(p.x - x), Math.abs(p.y - y)) < 3)) continue;
+        picks.push({ x, y });
+      }
+    }
+    let front = 0;
+    for (let i = 0; i < cols * rows; i += 1) if (state[i] === burning) front += 1;
+    for (const p of picks) b.cut(p.x, p.y);
+    const opened = picks.filter((p) => cut[p.y * cols + p.x] === 1).length;
+    b.step(6 * 3600);
+    const close = b.seasonClose();
+    return { opened, front, days: close.rows.length, line: close.line, underFire: close.underFire };
+  }, { fuel: FUEL, burning: BURNING });
+  check(`${viewport.name}: the ledger counts the line the fire came up to`,
+    defended.opened >= 3 && defended.days === 1 && defended.line === defended.opened * CELL
+      && defended.underFire >= CELL && defended.underFire <= defended.line,
+    `${defended.opened} cells opened on the edge of ${defended.front} alight cells read as `
+      + `${defended.line} m of line with ${defended.underFire} m of it under fire, `
+      + `in ${defended.days} day row`);
+
+  // The half a dead counter would pass: line opened where the fire never came is not under
+  // fire. At dusk the far side of the break carries standing fuel with nothing burnt within
+  // seven cells, and a crew opening a line out there has done work this season prices at nil.
+  await fresh();
+  const quiet = await page.evaluate((fuel) => {
+    const b = window.breakline;
+    b.step(10.5 * 3600);
+    const { cols, rows, load, fuel: grid, cut } = b.world;
+    let at = null;
+    for (let y = 3; y < rows - 3 && at === null; y += 1) {
+      for (let x = 3; x < cols - 3 && at === null; x += 1) {
+        const i = y * cols + x;
+        if (cut[i] === 1 || load[i] <= 0 || grid[i] === fuel.BARREN) continue;
+        const reached = [];
+        for (let dy = -3; dy <= 3 && reached.length === 0; dy += 1) {
+          for (let dx = -3; dx <= 3; dx += 1) {
+            const j = (y + dy) * cols + (x + dx);
+            if (load[j] <= 0 && grid[j] !== fuel.BARREN) {
+              reached.push(j);
+              break;
+            }
+          }
+        }
+        if (reached.length === 0) at = { x, y };
+      }
+    }
+    if (at !== null) b.cut(at.x, at.y);
+    const close = b.seasonClose();
+    return { at, line: close.line, underFire: close.underFire };
+  }, FUEL);
+  check(`${viewport.name}: line the fire never reached is not under fire`,
+    quiet.at !== null && quiet.line === CELL && quiet.underFire === 0,
+    `one cell opened at (${quiet.at?.x}, ${quiet.at?.y}) with nothing burnt within seven cells `
+      + `reads as ${quiet.line} m of line with ${quiet.underFire} m under fire`);
 
   check(`${viewport.name}: no console errors`, errors.length === 0, errors.slice(0, 3).join(' | '));
   await ctx.close();

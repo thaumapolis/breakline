@@ -14,7 +14,7 @@
 
 import { CELL, FUEL, makeWorld } from './world.js';
 import { Fire, moistureFactor } from './fire.js';
-import { Day, LABOUR_START, MOP, SEASON_DAYS, SMOTHERING_FLAME, TOOLS, TONES, cutCostMetres, standingSentence } from './day.js';
+import { Day, LABOUR_START, MOP, SEASON_DAYS, SMOTHERING_FLAME, TOOLS, TONES, cutCostMetres, lineMetresUnderFire, standingSentence } from './day.js';
 import { MAP_COLOURS, Painter } from './paint.js';
 import { clock, dayMoisture, forecast } from './weather.js';
 
@@ -350,9 +350,21 @@ export function boot() {
       number: day.number,
       hour: day.hour,
       hectares: fire.tally().hectares,
-      metres: LABOUR_START - day.labour,
+      line: day.cutMetres,
       ended: day.outcome !== null,
       lost: day.houses.filter((h) => h.lost && !already.has(h.name)).map((h) => h.name),
+    };
+  }
+
+  /** Everything the season's close card says, in one call: the day rows, the line the season
+   *  opened, and how much of that line the fire came up to. Rendered by `seasonLedger` and
+   *  read directly by the browser check, so the two cannot drift apart. */
+  function seasonClose() {
+    const rows = diary.concat([todayRow()]);
+    return {
+      rows,
+      line: rows.reduce((sum, row) => sum + row.line, 0),
+      underFire: lineMetresUnderFire(world),
     };
   }
 
@@ -385,12 +397,22 @@ export function boot() {
     lead.className = 'hour';
     lead.textContent = 'the season, day by day';
     box.append(lead);
-    for (const row of diary.concat([todayRow()])) {
+    const close = seasonClose();
+    for (const row of close.rows) {
       const p = document.createElement('p');
       const cost = `${row.hectares.toFixed(0)} ha${row.ended ? '' : ` by ${clock(row.hour)}`}`;
-      const line = row.metres > 0 ? `${Math.round(row.metres)} m of line` : 'no line cut';
+      const line = row.line > 0 ? `${Math.round(row.line)} m of line` : 'no line cut';
       const came = row.lost.length > 0 ? ` -- ${listNames(row.lost)} came down` : '';
       p.textContent = `day ${row.number}: ${cost}, ${line}${came}`;
+      box.append(p);
+    }
+    if (close.line > 0) {
+      const p = document.createElement('p');
+      p.className = 'tally';
+      const reached = close.underFire > 0
+        ? `, ${Math.round(close.underFire)} m of it with the fire against it`
+        : ', and nothing came up to any of it';
+      p.textContent = `${Math.round(close.line)} m of line opened across the season${reached}.`;
       box.append(p);
     }
     return box;
@@ -771,6 +793,8 @@ export function boot() {
     // the same path a finger does -- button state included -- instead of a private shortcut the
     // page never takes.
     cut(cellX, cellY) { useTool(TOOLS.CUT, cellX, cellY); },
+    /** What the season's close card will say. Read by the close card itself. */
+    seasonClose,
     mop(cellX, cellY) { useTool(TOOLS.MOP, cellX, cellY); },
     ignite(cellX, cellY) { return fire.ignite(cellY * world.cols + cellX, day.table); },
   };
