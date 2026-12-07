@@ -19,7 +19,7 @@
  */
 import { CELL, FUEL, makeWorld } from '../src/world.js';
 import { clock, dayMoisture } from '../src/weather.js';
-import { BURNING, BURNT, Fire, moistureFactor } from '../src/fire.js';
+import { BURNING, BURNT, Fire, isBlack, moistureFactor, UNBURNT } from '../src/fire.js';
 import { CUT, Day, HAND_FLAME_MAX, LABOUR_START, MOP, MOP_COST_METRES, SEASON_DAYS, TONES, standingSentence } from '../src/day.js';
 
 let failures = 0;
@@ -55,6 +55,27 @@ function middleCell(world, fuel) {
     }
   }
   throw new Error(`no interior cell of fuel ${fuel} in this valley`);
+}
+
+/** A cell of this fuel the day has not reached, with ground beside it that the saw will take.
+ *  Tests that light a cell themselves need both: once the day's strike has a fire going, a cell
+ *  inside it is refused by `ignite` and its neighbour by `cutAt`, and the answer then says
+ *  something about where the afternoon got to rather than about the thing under test. */
+function freshCell(world, fire, fuel) {
+  for (let y = 7; y < world.rows - 7; y += 1) {
+    for (let x = 7; x < world.cols - 8; x += 1) {
+      const i = y * world.cols + x;
+      if (world.fuel[i] !== fuel || world.load[i] <= 0 || isBlack(world, i + 1)) continue;
+      let clear = true;
+      for (let dy = -1; dy <= 1 && clear; dy += 1) {
+        for (let dx = -1; dx <= 1; dx += 1) {
+          if (fire.state[(y + dy) * world.cols + x + dx] !== UNBURNT) { clear = false; break; }
+        }
+      }
+      if (clear) return i;
+    }
+  }
+  throw new Error(`no unburnt interior cell of fuel ${fuel} with an openable neighbour`);
 }
 
 function freshDay() {
@@ -507,14 +528,23 @@ console.log('the dry afternoon closes the hour the mop can work a fresh cell');
     day.step(60, fire);
     fire.step(60, day.table);
   }
-  const cell = middleCell(world, FUEL.GRASS);
-  fire.ignite(cell, day.table);
+  // Ground the day has not already eaten. The 10:30 strike has 519 cells alight by fourteen
+  // hundred on this valley, and the first grass cell in the scan sits inside that fire: the saw
+  // refused its neighbour as alight, `ignite` refused the cell, and the mop answered `no-edge`
+  // about a burned-out corner of the map instead of about the hour. The neighbour is opened by
+  // the same call the check reports, because a cell with standing fuel all round it is refused
+  // for a reason that has nothing to do with the hour either.
+  const cell = freshCell(world, fire, FUEL.GRASS);
+  const opened = day.cutAt(cell + 1, fire);
+  const labour = day.labour;
+  const lit = fire.ignite(cell, day.table);
   const flame = fire.flame[cell];
   const refused = day.mopAt(cell, fire);
   check('a grass cell lit at fourteen hundred stands a flame over the limit and is refused',
-    flame > HAND_FLAME_MAX && refused.reason === MOP.TOO_HOT && refused.metres === 0
-      && day.labour === LABOUR_START,
-    `${flame.toFixed(1)} m at ${clock(day.hour)} against ${HAND_FLAME_MAX} m: ${refused.reason}`);
+    opened.metres > 0 && lit && flame > HAND_FLAME_MAX && refused.reason === MOP.TOO_HOT
+      && refused.metres === 0 && day.labour === labour,
+    `${flame.toFixed(1)} m at ${clock(day.hour)} against ${HAND_FLAME_MAX} m: ${refused.reason}`
+      + ` -- cell lit ${lit}, its neighbour opened for ${opened.metres} m`);
 }
 
 console.log('');

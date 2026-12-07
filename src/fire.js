@@ -103,6 +103,26 @@ export const SPOT_HOLD_CHANCE = 0.55;
  *  then burns. Crown runs are the top of the band, and they are the reason a fire can
  *  cross a road. */
 export const CROWN_ROS_FACTOR = 3;
+
+/**
+ * Rate of spread ceiling for a crown fire, in m/s.
+ *
+ * `ROS_MAX` is the ceiling on a free-burning front at ground level, and a fire that has
+ * found the crowns is not that fire: accounts of eucalypt crown runs put them at 1-2.5 m/s,
+ * which is why a crown fire outruns a hand crew and crosses a road. Applying the surface
+ * ceiling after the crown factor -- which is what this file used to do -- pinned every
+ * crowning fuel at 25.2 m/min once the wind passed about 8 m/s. Measured against the
+ * season's own weather, that meant every afternoon of every day ran at the ceiling: grass
+ * 4.5 m of flame, heath 10.7 m, forest 12.3 m, identical at 9.9 m/s and at 10.9 m/s, so the
+ * forecast the player reads had nothing to say and no fuel on this map could ever carry a
+ * flame long enough to reach a building from the trees beside it.
+ *
+ * 1.0 m/s is inside the published band, well below the extreme, and it is the difference
+ * between a crowning forest front that needs 18.5 m of line and one that needs 28 m -- the
+ * decision the page is about. It bites only above about 10 m/s, so the damp morning and the
+ * moderate days are untouched by it.
+ */
+export const CROWN_ROS_MAX = 1.0;
 export const CROWN_LOAD = 4;
 
 /** Wind below which crowning is not sustained, m/s. */
@@ -145,7 +165,7 @@ function lawFromBase(fuelType, base, windSpeed, load) {
   const crowns = FUEL_CANOPY[fuelType] > 1
     && windSpeed > CROWN_MIN_WIND
     && surfaceFlame >= FUEL_CANOPY[fuelType] * 0.5;
-  const ros = crowns ? Math.min(ROS_MAX, base * CROWN_ROS_FACTOR) : Math.min(ROS_MAX, base);
+  const ros = crowns ? Math.min(CROWN_ROS_MAX, base * CROWN_ROS_FACTOR) : Math.min(ROS_MAX, base);
   return {
     ros,
     crowned: crowns,
@@ -343,11 +363,16 @@ export class Fire {
     // `undefined.length` is a boot crash rather than an empty fire.
     this.justLit = [];
     this.burningCells = [];
-    // Where brands came down during the last step, whether or not they held. The day reads
-    // this to decide whether a building took fire from an ember, because that -- not heat
-    // radiated across ground you cleared -- is how houses are actually lost, and the two
-    // causes need to be said differently on the page.
+    // Where brands came down during the last step, whether or not they held. Per step, and
+    // overwritten by the next: it is a count of what arrived, which is what the map's ember
+    // marks and the day's sentence need.
     this.brandLands = [];
+    // Which cells a brand actually caught in, and left marked for the rest of the day. A place
+    // that went up behind its own line has to be able to say so three minutes later, after
+    // twenty more steps have overwritten `brandLands`, and the two causes -- a front stopped
+    // at the line, fuel the line did not reach -- read differently on the page. `newDay` clears
+    // it: a brand from yesterday is yesterday's sentence.
+    this.caught = new Uint8Array(count);
     this.rng = makeRng(seed);
   }
 
@@ -386,6 +411,7 @@ export class Fire {
     this.burningCount = 0;
     this.justLit.length = 0;
     this.brandLands.length = 0;
+    this.caught.fill(0);
   }
 
   /**
@@ -599,7 +625,9 @@ export class Fire {
       // you cleared still arrives, and a building is not made of the ground it stands on.
       this.spots += 1;
       this.brandLands.push(j);
-      if (fuel[j] !== FUEL.BARREN && this.rng() < SPOT_HOLD_CHANCE) this.ignite(j, table);
+      if (fuel[j] !== FUEL.BARREN && this.rng() < SPOT_HOLD_CHANCE && this.ignite(j, table)) {
+        this.caught[j] = 1;
+      }
     }
   }
 

@@ -12,9 +12,9 @@
  * the fire is told how fast it was going as it goes.
  */
 
-import { CELL, FUEL, makeWorld } from './world.js';
+import { CELL, FUEL, cutCostMetres, makeWorld } from './world.js';
 import { Fire, moistureFactor } from './fire.js';
-import { Day, LABOUR_START, MOP, SEASON_DAYS, SMOTHERING_FLAME, TOOLS, TONES, cutCostMetres, lineMetresUnderFire, standingSentence } from './day.js';
+import { Day, LABOUR_START, MOP, SEASON_DAYS, SMOTHERING_FLAME, TOOLS, TONES, lineMetresUnderFire, standingSentence } from './day.js';
 import { MAP_COLOURS, Painter } from './paint.js';
 import { clock, dayMoisture, forecast } from './weather.js';
 

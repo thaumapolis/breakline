@@ -11,7 +11,7 @@
  * something the simulation is not doing.
  */
 
-import { CELL, CONSUMABLE_LOAD, FUEL } from './world.js';
+import { CELL, CONSUMABLE_LOAD, FUEL, cutCostMetres } from './world.js';
 import { BREAK_FLAME_LENGTHS, BURNING, FMC_DRIEST, buildTable, isBlack, metresPerMinute, moistureFactor } from './fire.js';
 import { clock, dayMoisture, weatherAt } from './weather.js';
 
@@ -25,20 +25,6 @@ export const TOOLS = { CUT: 'cut', LIGHT: 'light', MOP: 'mop' };
  * else reads it -- the log under the map is the same grey whatever was said.
  */
 export const TONES = { INFO: 'info', WARN: 'warn', BAD: 'bad' };
-
-/** What a hand crew costs, per metre of line, in each fuel. The numbers are the ratio
- *  of the work: grass is a swathe, heath is a machete, forest is a chain and a day. */
-const CUT_COST = { 0: 0.35, 1: 1, 2: 1.9, 3: 3.4 };
-
-/** What one 15 m cell of this fuel costs the crew, in metres of line.
- *
- * Exported because the key under the map prints the same list, and a price the player is
- * charged must not be restated somewhere else -- `MAP_COLOURS` in `paint.js` exists for
- * the same reason about colours.
- */
-export function cutCostMetres(fuelType) {
-  return CUT_COST[fuelType] * CELL;
-}
 
 /**
  * Metres of opened line with ground the fire has eaten right up against it.
@@ -92,12 +78,18 @@ export function lineMetresUnderFire(world) {
  *  is close enough to matter to that place. Wider, and a place on the edge of the forest would
  *  ask for a line no hand crew could ever afford, which the model already says in the price.
  */
-const CLEARANCE_YARD = 4;
+/** How far from a door the day looks for fuel that could reach it, in cells. Sixty metres,
+ *  which is comfortably beyond the longest reach this model produces (a crowning forest front
+ *  throws 27.6 m at the top of the wind band), so the look-out is a window rather than a
+ *  limit: nothing outside it can touch the building, and the count below is not a guess at
+ *  how far a fire might get to. */
+const CLEARANCE_LOOKOUT = 4;
 
-/** How far ahead of the reach a ring appears, as a multiple of that reach. Twenty is the
- *  distance the front can cross in the time it takes a crew to finish a line: at the top
- *  of the range the fire moves 24 m a minute and the reach is about 18 m, so the ring
- *  shows a house roughly 40 minutes before it burns and a crew about one line's work. */
+/** How far ahead of the clearance a ring appears, as a multiple of that clearance. Twenty is
+ *  about the distance the front can cross in the time it takes a crew to finish a line: at
+ *  the top of the range the fire moves 24 m a minute and the clearance asked for runs
+ *  15-60 m, so the ring shows a house between ten and forty minutes ahead, and a crew about
+ *  one line's work. */
 const THREAT_LOOKAHEAD = 20;
 
 /** What the crew can cut in a day, in metres of line.
@@ -110,18 +102,10 @@ const THREAT_LOOKAHEAD = 20;
 /** Days of fire weather a season gets before it is tallied and starts again. */
 export const SEASON_DAYS = 7;
 
-export const LABOUR_START = 520;
+/** Share of the valley's fuel that ends the season when the country falls below it. */
+const COUNTRY_SPENT_FRACTION = 0.08;
 
-/** How close a brand has to come down to a building for the building to take fire.
- *
- *  Sixty metres, which is much further than the flame reaches and much closer than a brand
- *  can fly. The gap is the point: a house does not burn because radiant heat arrived across
- *  ground you cleared -- it burns because embers collect in a gutter, a verandah or a pile
- *  of bark beside the fence, and a crowning fire in a north-westerly delivers them over the
- *  top of any line you can cut by hand. Clearing still matters, because it is what keeps
- *  the flame itself off the building; it is not a guarantee, and a game in which it were
- *  would be a game in which the fire was never the thing you had to answer. */
-export const EMBER_RADIUS_METRES = 60;
+export const LABOUR_START = 520;
 
 /**
  * The flame below which an alight cell is smothering rather than burning.
@@ -284,10 +268,6 @@ export class Day {
     this.noteSeq = 0;
     this.outcome = null;
     this.fire = null;
-    // Clearance per place, kept for one simulated minute. It is a reading of the weather and
-    // the country, not of anything that changes within a minute, and the readout asks for it on
-    // every frame.
-    this.clearCache = new Map();
   }
 
   get wind() {
@@ -298,62 +278,96 @@ export class Day {
    * What one place has to have cleared around it today, and how much of that is still standing.
    *
    * This is the question the map cannot answer by looking at it, and it is the question a crew
-   * has to answer before it spends anything: the width a building needs is set by the flame the
-   * country around it would carry in today's air, and the ground is either bare to that width
-   * or it is not. `cells` is the model's own width -- 1.5 flame lengths, the figure the tool
-   * panel quotes for a line -- taken over the fuel within `CLEARANCE_YARD` of the door, against
-   * each class's full crop rather than what is left of it. That last choice matters: a measure
-   * that read what remains would fall every time you cut, so the bar would lower itself to meet
-   * whatever you had got round, which is not a standard.
+   * has to answer before it spends anything. The standard is one rule, read from the same
+   * arithmetic that decides whether the place burns: a cell of ground is a problem if the flame
+   * its own fuel could carry in today's air, at a flame length and a half, reaches further than
+   * the distance it would have to throw it. `standing` counts those cells; `cells` is the widest
+   * such reach in whole cells, which is the figure the brush widths are compared against.
    *
-   * `standing` counts the cells inside that width that still carry something: not opened, not
-   * burnt to ash, not rock. It is a statement about ground, not a prediction. A place can be
-   * ringed and still go up to a brand over the top of the line, which the day says out loud
-   * when it happens, and a place can stand with fuel inside the width because the fire never
-   * came that way.
+   * Each offender is measured against its own fuel, at that fuel's full crop rather than what
+   * is left of it, because a measure that read what remains would fall every time you cut. And
+   * the count is honest in both directions in a way the earlier version was not: a place in the
+   * middle of a cured paddock asks for nothing, because grass this side of four metres of flame
+   * cannot reach a wall from one cell away, and a place with a block of heath against the fence
+   * asks for exactly the trees that can. Nothing to fell reads **bare**, and bare is a proof
+   * rather than a hope -- with no fuel inside reach there is no flame that can arrive.
+   *
+   * It is still a statement about ground, not a guarantee: a brand can come down on the section
+   * itself, which is the one loss a clearance cannot answer, and the log says so when it does.
    */
   exposure(house) {
-    const cells = this.clearanceCells(house);
+    return this.#clearanceFor(house);
+  }
+
+  /** `exposure`'s width, recomputed when the hour moves. */
+  clearanceCells(house) {
+    return this.#clearanceFor(house).cells;
+  }
+
+  /**
+   * The air a clearance has to answer: the worst hour of this day's own forecast.
+   *
+   * The obligation is measured against the afternoon, not against the minute you look at. At
+   * nine in the morning the damp holds a heath flame under one cell and every place in the
+   * valley reads bare, which is perfectly true of 09:00 and useless as advice, because the
+   * front that comes round at three will not be burning in nine o'clock air and the cutting has
+   * to be done before you can see it. So the standard is set once, from the forecast the strip
+   * under the map is drawn from, and it is the same number all day -- which is what makes it
+   * something a crew can plan a day of work around.
+   *
+   * The fire itself is not measured this way. Whether a place is lost is decided against the
+   * air at the moment the flame arrives, so a front that reaches a door in the damp of the
+   * morning is answered by the damp, and one that arrives at four is answered by the four.
+   */
+  peakTable() {
+    if (this.peak !== undefined) return this.peak;
+    let worst = this.table;
+    let top = -1;
+    for (let hour = this.startHour; hour <= this.endHour + 0.5; hour += 0.25) {
+      const w = weatherAt(hour, this.seed);
+      const table = buildTable(w.fmc, w);
+      let biggest = 0;
+      for (let k = 0; k < table.flame.length; k += 1) if (table.flame[k] > biggest) biggest = table.flame[k];
+      if (biggest > top) {
+        top = biggest;
+        worst = table;
+      }
+    }
+    this.peak = worst;
+    return worst;
+  }
+
+  /**
+   * One computation behind both of the two readers.
+   *
+   * Not cached. The wind half of the answer belongs to the day and is settled by `peakTable`,
+   * so all that is left is a walk over the ground -- eighty-one cells of it -- and a count that
+   * lags the crew's own stroke by a simulated minute is a worse readout than eighty-one table
+   * lookups are an expense.
+   */
+  #clearanceFor(house) {
     const w = this.world;
     let standing = 0;
-    for (let dy = -cells; dy <= cells; dy += 1) {
-      for (let dx = -cells; dx <= cells; dx += 1) {
-        // The building's own yard is not fuel you can fell, and the corners of the box are: a
-        // front reaches a place along the eight neighbours, so the square is the shape that has
-        // to be bare, not the disc.
+    let widest = 0;
+    for (let dy = -CLEARANCE_LOOKOUT; dy <= CLEARANCE_LOOKOUT; dy += 1) {
+      for (let dx = -CLEARANCE_LOOKOUT; dx <= CLEARANCE_LOOKOUT; dx += 1) {
+        // The building's own yard is not fuel anybody can fell. It is also now genuinely bare
+        // ground in the world, which `makeWorld` arranges; this skip is the same statement
+        // made in the arithmetic rather than a dependency on the grid's contents.
         if (dx === 0 && dy === 0) continue;
         const x = house.x + dx;
         const y = house.y + dy;
         if (x < 0 || y < 0 || x >= w.cols || y >= w.rows) continue;
         const j = y * w.cols + x;
-        if (w.cut[j] === 1 || w.load[j] <= 0 || w.fuel[j] === FUEL.BARREN) continue;
+        if (w.fuel[j] === FUEL.BARREN || w.load[j] <= 0) continue;
+        const reach = BREAK_FLAME_LENGTHS
+          * this.peakTable().at(w.fuel[j], w.site[j], CONSUMABLE_LOAD[w.fuel[j]]).flame;
+        if (reach < Math.hypot(dx, dy) * CELL) continue;
         standing += 1;
+        if (reach > widest) widest = reach;
       }
     }
-    return { cells, standing };
-  }
-
-  /** `exposure`'s width, recomputed when the hour moves. */
-  clearanceCells(house) {
-    const minute = Math.round(this.hour * 60);
-    const cached = this.clearCache.get(house);
-    if (cached !== undefined && cached.minute === minute) return cached.cells;
-    const w = this.world;
-    let flame = 0;
-    for (let dy = -CLEARANCE_YARD; dy <= CLEARANCE_YARD; dy += 1) {
-      for (let dx = -CLEARANCE_YARD; dx <= CLEARANCE_YARD; dx += 1) {
-        const x = house.x + dx;
-        const y = house.y + dy;
-        if (x < 0 || y < 0 || x >= w.cols || y >= w.rows) continue;
-        const j = y * w.cols + x;
-        if (w.fuel[j] === FUEL.BARREN) continue;
-        const v = this.table.at(w.fuel[j], w.site[j], CONSUMABLE_LOAD[w.fuel[j]]).flame;
-        if (v > flame) flame = v;
-      }
-    }
-    const cells = Math.max(1, Math.ceil((BREAK_FLAME_LENGTHS * flame) / CELL));
-    this.clearCache.set(house, { minute, cells });
-    return cells;
+    return { cells: Math.max(1, Math.ceil(widest / CELL)), standing };
   }
 
   say(hour, text, tone = TONES.INFO) {
@@ -403,48 +417,72 @@ export class Day {
   }
 
   /**
-   * Which buildings are gone, and which are about to be, and which of the two ways it
-   * happens.
+   * Which buildings are gone, and which are about to be.
    *
-   * A place is lost to the flame -- a burning cell inside the radiant reach, which is the
-   * published break width and can be answered with a line -- or to an ember that came down
-   * on it, which cannot. The two are said differently on the page, because the advice that
-   * goes with them is different: one is a question of how wide your line is, and the other
-   * is a question of how far away you got the fire.
+   * One rule, and it is the same arithmetic the width readout prints: the place is lost when
+   * some alight cell near it stands on fuel that could carry a flame which, at a flame length
+   * and a half, reaches the door. Read off that cell's own fuel rather than off the biggest
+   * flame anywhere in the valley -- a crown fire two kilometres away is not what burns a
+   * kitchen down, and a width that a burning cell two fields over can defeat is not a width,
+   * it is a lottery. The number under a name on the map is now the same number that decides
+   * whether the place stands, which is the only way the page can tell a crew to cut it and
+   * mean it.
    *
-   * `threat` is the same pair at a distance, and the painter draws an amber ring for it.
-   * It lives here rather than in the painter so the ring can never mean something looser
-   * than the rule that actually burns the place down.
+   * Brands need no rule of their own. An ember that lands on ground you have cut goes out,
+   * which is what clearing to the door is for; an ember that lands on fuel catches it, and
+   * that cell is then an alight cell inside your line, which this rule answers on its own
+   * terms -- and `fire.caught` says which death was that one, so the log can name it.
    */
   #houses(fire) {
     const w = this.world;
-    const reach = radiantReach(fire, this.table);
-    const watch = Math.max(1, Math.ceil((reach * THREAT_LOOKAHEAD) / CELL));
     for (const house of this.houses) {
+      // Metres, at this door, in today's air: `exposure`'s width, so the amber ring and the
+      // figure under the name are one quantity and can never drift apart.
+      const clearance = this.clearanceCells(house) * CELL;
+      const watch = Math.max(1, Math.ceil((clearance * THREAT_LOOKAHEAD) / CELL));
       let nearest = Infinity;
+      let reached = null;
       for (let dy = -watch; dy <= watch; dy += 1) {
         for (let dx = -watch; dx <= watch; dx += 1) {
           const x = house.x + dx;
           const y = house.y + dy;
           if (x < 0 || y < 0 || x >= w.cols || y >= w.rows) continue;
-          if (fire.state[y * w.cols + x] !== BURNING) continue;
+          const j = y * w.cols + x;
+          if (fire.state[j] !== BURNING) continue;
           const metres = Math.hypot(dx, dy) * CELL;
           if (metres < nearest) nearest = metres;
+          // The flame standing at the edge of a gap is the fuel's own, held for the whole of
+          // that fuel's burn -- `fire.flame[j]` has already fallen on a cell that lit an hour
+          // ago. The front's own gap rule uses this same term, which is the point: a line that
+          // stops the front also keeps the flame off the house, by one arithmetic.
+          const reach = BREAK_FLAME_LENGTHS * this.table.at(w.fuel[j], w.site[j], w.load[j]).flame;
+          if (metres <= reach && (reached === null || reach - metres > reached.margin)) {
+            reached = { metres, margin: reach - metres, brand: fire.caught[j] === 1 };
+          }
         }
       }
-      let embers = Infinity;
-      for (const j of fire.brandLands) {
-        const metres = Math.hypot((j % w.cols) - house.x, ((j / w.cols) | 0) - house.y) * CELL;
-        if (metres < embers) embers = metres;
-      }
       house.flameMetres = nearest === Infinity ? null : Math.round(nearest);
-      house.threat = !house.lost
-        && (nearest <= reach * THREAT_LOOKAHEAD || embers < EMBER_RADIUS_METRES * THREAT_LOOKAHEAD);
+      house.threat = !house.lost && nearest <= clearance * THREAT_LOOKAHEAD;
       if (house.lost) continue;
-      if (nearest <= reach) {
-        this.#loseHouse(house, `the flame reached it across ${Math.round(nearest)} m of ground`);
-      } else if (embers <= EMBER_RADIUS_METRES) {
-        this.#loseHouse(house, `a brand came down ${Math.round(embers)} m away, over the top of your line`);
+      // Ember attack on the building itself. The section is a yard, so no front can cross it
+      // and no strike can light it; what can still arrive is a brand falling on the house --
+      // gutters, a verandah, bark stacked against the fence -- and no width you can cut
+      // answers that. It is rare because the target is one cell, not because the model looks
+      // the other way: every brand the front lifts is recorded where it came down.
+      let direct = false;
+      const section = house.y * w.cols + house.x;
+      for (const j of fire.brandLands) {
+        if (j === section) {
+          direct = true;
+          break;
+        }
+      }
+      if (direct) {
+        this.#loseHouse(house, 'a brand came down on the section itself and the house took it');
+      } else if (reached !== null) {
+        this.#loseHouse(house, reached.brand
+          ? `a brand came down ${Math.round(reached.metres)} m away, inside your line, and took hold`
+          : `the flame reached it across ${Math.round(reached.metres)} m of ground`);
       }
     }
   }
@@ -467,12 +505,40 @@ export class Day {
   /**
    * Whether the only move left is to start the country again.
    *
-   * Two ways: the season has run its days, or nothing is left that a crew could defend. The
-   * second ends it early because four more mornings with every building down is not a losing
-   * position, it is an empty one, and the page would go on explaining the drag to nobody.
+   * Three ways: the season has run its days, nothing is left that a crew could defend, or the
+   * country itself has gone past the point where a fire could run in it. The last two end it
+   * early because four more mornings of an empty valley are not a losing position, they are an
+   * absent one -- and the measurement is the shipped valley left alone, where one afternoon
+   * takes 707 ha of 742. Days three to seven of that calendar have a paddock to work with.
    */
   seasonOver() {
-    return this.number >= this.seasonDays || this.standing() === 0;
+    return this.number >= this.seasonDays || this.standing() === 0 || this.countrySpent();
+  }
+
+  /**
+   * The share of the valley that still carries fuel a front could run in.
+   *
+   * Counted against the country as it was made -- every cell whose formation has a consumable
+   * load, whether or not this season has eaten it -- so the number says what the season has
+   * done to the map rather than what today happened to burn. Eight per cent is the line: below
+   * it the remaining fuel is scattered in patches too small and too broken to give a crew
+   * something to answer, which is the difference between a bad day and no day.
+   *
+   * A full pass of the grid, once per call and twice a frame at most, which is 33,000
+   * comparisons: cheap next to the fire's own eight-neighbour exchange, and the alternative --
+   * carrying the count on the fire and updating it at every transition -- would put a second
+   * copy of the fuel stock somewhere it can disagree with the first.
+   */
+  countrySpent() {
+    const { load, fuel } = this.world;
+    let standing = 0;
+    let burnable = 0;
+    for (let i = 0, n = load.length; i < n; i += 1) {
+      if (CONSUMABLE_LOAD[fuel[i]] <= 0) continue;
+      burnable += 1;
+      if (load[i] > 0) standing += 1;
+    }
+    return burnable > 0 && standing / burnable < COUNTRY_SPENT_FRACTION;
   }
 
   /**
@@ -554,7 +620,9 @@ export class Day {
     // the day's own outcome; repeating it here would be the same number in two voices.
     const why = this.standing() === 0
       ? 'Nothing in the valley is left to defend.'
-      : `Day ${this.number} is the last of the season.`;
+      : this.countrySpent()
+        ? 'The country is spent. There is not enough fuel left standing for another afternoon of fire.'
+        : `Day ${this.number} is the last of the season.`;
     // On a one-day season the season total and the day total are the same measurement, and
     // saying it twice reads as two facts. It is worth its own clause from day 2 onward.
     const total = this.number > 1
@@ -818,14 +886,6 @@ function onBlackEdge(fire, w, index) {
     }
   }
   return false;
-}
-
-/** The furthest a flame anywhere in the fire can throw ignition heat. */
-function radiantReach(fire, table) {
-  void table;
-  let biggest = 0;
-  for (const f of fire.flame) if (f > biggest) biggest = f;
-  return BREAK_FLAME_LENGTHS * biggest;
 }
 
 function minutes(seconds) {

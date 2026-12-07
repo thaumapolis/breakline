@@ -43,6 +43,25 @@ export const FUEL_CONSUMED = [0, 0.95, 0.8, 0.55];
  */
 export const CONSUMABLE_LOAD = FUEL_LOAD.map((load, fuel) => load * FUEL_CONSUMED[fuel]);
 
+/**
+ *  What a hand crew pays to open one metre of line in each fuel. The numbers are the ratio of
+ *  the work: grass is a swathe, heath is a machete, forest is a chain and a day. It sits with
+ *  the fuel definitions because the ground decides both -- `CONSUMABLE_LOAD` says how much fire
+ *  a formation carries and this says what it costs to take that fuel away -- and because
+ *  `pickHomesteads` has to price the work a site is asking for before any day exists.
+ */
+const CUT_COST = { 0: 0.35, 1: 1, 2: 1.9, 3: 3.4 };
+
+/** What one 15 m cell of this fuel costs the crew, in metres of line.
+ *
+ *  Exported because the key under the map prints the same list, and a price the player is
+ *  charged must not be restated somewhere else -- `MAP_COLOURS` in `paint.js` exists for the
+ *  same reason about colours.
+ */
+export function cutCostMetres(fuelType) {
+  return CUT_COST[fuelType] * CELL;
+}
+
 /** Rate of spread of a head fire at nil wind in dry fuel, m/s. */
 export const FUEL_ROS0 = [0, 0.025, 0.016, 0.010];
 
@@ -263,7 +282,16 @@ export function makeWorld(seed, cols, rows) {
     }
   }
 
-  const homesteads = pickHomesteads({ elev, fuel, cols, rows, creek });
+  const homesteads = pickHomesteads({ elev, fuel, cols, rows });
+
+  // A building stands on a yard, not on fuel. Left as grass, the section cell is the one
+  // piece of ground in the valley that a lightning strike may land on and no crew is allowed
+  // to cut: `pickStrike` reads it as standing fuel and the front reads it as fuel, and the day
+  // then reports that a place burned down with the flame 0 m from its door -- which is not
+  // ember attack, it is the model setting fire to a house to win an argument. Gravel, a tank,
+  // a mown yard, bare to the doorstep, which is also what the fire authorities tell people
+  // who actually have one. Ember attack on the building is `Day`'s rule, not the ground's.
+  for (const h of homesteads) fuel[h.y * cols + h.x] = FUEL.BARREN;
 
   // The standing crop, per cell. It starts at each fuel's full consumable load and only
   // ever goes down inside a season: a front takes it, and so does a line. `fuel` keeps
@@ -314,29 +342,57 @@ export function slopeOf(elev, cols, rows, i) {
 }
 
 /**
- * Where the houses are.
+ * Where the three places are, and roughly how much each is being asked to have cleared.
  *
- * Three, on the floor near the creek where a farm actually sits, and far enough apart
- * that one line cannot save all three. Chosen from the generated map rather than hard
- * coded, because the map comes from a seed and the seed is the only thing pinned.
+ * A building has to be worth defending. Put a section in the middle of a cured paddock and the
+ * honest answer is that nothing needs doing -- grass carrying four metres of flame cannot reach
+ * a wall from one cell away -- and a place that cannot burn is a place with nothing to decide.
+ * So each anchor asks for a definite amount of work at its own fence, priced in the units the
+ * day charges for it: `cutCostMetres` of the fuel that can actually reach the section. The
+ * cheap place is an hour of one crew; the dear place is more than a whole day of labour, and
+ * the three together are more than a day, which is the triage the season turns on.
+ *
+ * `SITING_REACH` is what each class throws at the top of this valley's wind band, measured
+ * from `spreadLaw` rather than remembered, and it is used only to *choose* ground before any
+ * day exists. What a place really has to fell is measured every minute by `Day.exposure` off
+ * the live table; `tests/day.test.mjs` holds the two together, so if the law or the weather
+ * ever moves the answer, the siting fails loudly instead of quietly making the game pointless.
  */
-function pickHomesteads({ elev, fuel, cols, rows, creek }) {
+const HOMESTEADS = [
+  { name: 'the lower farm', fx: 0.20, fy: 0.71, want: 57 },
+  { name: 'the mill', fx: 0.62, fy: 0.43, want: 200 },
+  { name: 'the ridge hut', fx: 0.69, fy: 0.78, want: 340 },
+];
+
+const SITING_REACH = [0, 7, 24, 28];
+
+function pickHomesteads({ elev, fuel, cols, rows }) {
   const found = [];
-  const names = ['the lower farm', 'the ridge hut', 'the mill'];
-  for (const [fx, fy] of [[0.18, 0.55], [0.5, 0.42], [0.82, 0.62]]) {
+  for (const spot of HOMESTEADS) {
+    const ax = cols * spot.fx;
+    const ay = rows * spot.fy;
     let best = null;
-    for (let y = 2; y < rows - 2; y += 1) {
-      for (let x = 2; x < cols - 2; x += 1) {
-        if (Math.abs(x - cols * fx) > 9 || Math.abs(y - rows * fy) > 9) continue;
+    for (let y = Math.max(2, Math.round(ay) - 11); y <= Math.min(rows - 3, Math.round(ay) + 11); y += 1) {
+      for (let x = Math.max(2, Math.round(ax) - 11); x <= Math.min(cols - 3, Math.round(ax) + 11); x += 1) {
         const i = y * cols + x;
-        if (fuel[i] === FUEL.BARREN) continue;
-        const s = slopeOf(elev, cols, rows, i);
-        // Flat, low, near water: a clearing a brigade would bother to defend.
-        const score = -s * 8 - Math.abs(elev[i] - 190) / 60 - Math.abs(y - creek[x]) / 40;
-        if (best === null || score > best.score) best = { x, y, i, score };
+        let job = 0;
+        for (let dy = -1; dy <= 1; dy += 1) {
+          for (let dx = -1; dx <= 1; dx += 1) {
+            if (dx === 0 && dy === 0) continue;
+            const fuelType = fuel[(y + dy) * cols + (x + dx)];
+            if (SITING_REACH[fuelType] >= Math.hypot(dx, dy) * CELL) job += cutCostMetres(fuelType);
+          }
+        }
+        // A crew works on ground, so a steep section is a worse section even when the fuel is
+        // the price the anchor asked for: 0.45 is above the 0.05-0.3 band most of the valley
+        // sits in and below the faces where `slopeFactor` has long since saturated.
+        const slope = slopeOf(elev, cols, rows, i);
+        if (slope > 0.45) continue;
+        const score = Math.abs(job - spot.want) + 150 * slope + Math.hypot(x - ax, y - ay);
+        if (best === null || score < best.score) best = { x, y, i, job, slope, score };
       }
     }
-    if (best !== null) found.push({ x: best.x, y: best.y, i: best.i, name: names[found.length], lost: false });
+    if (best !== null) found.push({ x: best.x, y: best.y, i: best.i, name: spot.name, lost: false });
   }
   return found;
 }
