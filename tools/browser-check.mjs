@@ -711,7 +711,7 @@ for (const viewport of VIEWPORTS) {
   const separable = await page.evaluate((names) => {
     const canvas = document.getElementById('map');
     const { cols, rows, fuel } = window.breakline.world;
-    const { fieldScale, style } = window.breakline.painter;
+    const { style } = window.breakline.painter;
     const bits = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
     // Device pixels per cell. The two scales are separate because the grid is square only when
     // the frame is the valley's own ratio, and reading one row past the buffer hands back
@@ -719,11 +719,16 @@ for (const viewport of VIEWPORTS) {
     // anything -- a check that fails as 0 per cent rather than as a suspicious 57.
     const cw = canvas.width / cols;
     const ch = canvas.height / rows;
-    // How far from a cell's centre a sample may sit and still clear the ink that is struck on
-    // the boundary, as a fraction of a cell: `fuelEdge` is in field px, and the worst case is a
-    // cell with a different class on both sides. Zero collapses every sample onto the centre,
-    // which the ink-area check below refuses rather than this one having to score.
-    const inset = Math.max(0, 0.5 - style.fuelEdge / fieldScale);
+    // How far from a cell's centre a sample may sit and still clear the boundary hairline, as a
+    // fraction of a cell: the stroke is `fuelEdgePx` device pixels wide, centred on the line, and
+    // the worst case is a cell with a different class on both sides. Below `fuelEdgeMinCell`
+    // device pixels per cell the painter draws no line at all, so nothing has to be kept clear.
+    // The narrower of the two cell edges gives the wider band, hence the min. Zero collapses
+    // every sample onto the centre, which the ink-area check below refuses rather than this one
+    // having to score.
+    const inked = Math.min(cw, ch) >= style.fuelEdgeMinCell;
+    const halfBand = inked ? style.fuelEdgePx / Math.min(cw, ch) / 2 : 0;
+    const inset = Math.max(0, 0.5 - halfBand);
     const offsets = [[0, 0], [inset, 0], [-inset, 0], [0, inset], [0, -inset]];
     const cells = [];
     for (let i = 0; i < cols * rows; i += 1) {
@@ -767,8 +772,9 @@ for (const viewport of VIEWPORTS) {
   // a cell whose middle is inside the band on both axes has no patch of its own colour left to
   // read, and the fuels that live in one- and two-cell bands -- heath, here -- are exactly the
   // ones a hairline can erase. Half a cell's width clear in each axis is the least a patch can
-  // be a patch, which at fieldScale 3 admits a `fuelEdge` up to 0.75 field px; the shipped value
-  // is 0.6, chosen below that floor against 0.75, 1.1 and no ink at all -- see `MAP_STYLE`.
+  // be a patch. The band is now one device pixel wide instead of 1.2 field pixels -- see
+  // `MAP_STYLE` -- so the floor has 4 device pixels per cell to live in, and this is the check
+  // that says so: on a 390 px phone the cells are 4.6 device pixels, one hairline per edge.
   check(`${viewport.name}: boundary ink leaves the middle of every cell its own colour`,
     separable.clear >= 50,
     `${separable.clear} per cent of a cell's width is clear of the ink band on both axes`);

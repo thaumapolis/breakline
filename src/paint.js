@@ -331,38 +331,70 @@ const ASH_GRAIN = 0.15;
  * painter's defaults and the seam the sweep uses.
  */
 const MAP_STYLE = {
-  /** Cells across which a fuel boundary is painted as a blend rather than a line.
+  /** Cells across which *standing fuel* is averaged at a class boundary. Zero.
    *
-   *  A class changes at a cell edge because the grid is 15 m and the spread law needs one
-   *  load per cell; vegetation does not change on a 15 m line. Painting the model's
-   *  boundary exactly where the model puts it claims a precision the model does not have,
-   *  and it is what made the valley read as a quilt of hard-edged patches. The blend is
-   *  colour only: the load, the labour price and the heat exchange all still change on the
-   *  cell, and the key under the map still prices the class a cell belongs to.
+   *  The argument for blending was made at length here, and it was a good one: a class
+   *  changes at a cell edge because the grid is 15 m and the spread law needs one load per
+   *  cell, vegetation does not change on a 15 m line, and painting the model's boundary
+   *  exactly where the model puts it claims a precision the model does not have. What the
+   *  argument missed is what a box blur of radius one cell actually does. It does not soften
+   *  the boundary; it repaints the inside of every bordered cell with its neighbour's
+   *  colour, up to a third of the map's area, and it does so symmetrically -- so a dark
+   *  forest cell touching pale heath is painted paler than forest. On the screen that is not
+   *  an edge, it is a glow, and every patch on the map wears one: the reason the valley read
+   *  as an airbrushed photograph rather than a map was never the step, it was the bleed.
    *
-   *  One cell of radius -- a step painted across three cells, 45 m -- was picked against
-   *  zero and two, at the full map and at the card. At zero the class edge is a staircase
-   *  of hard 15 m steps and the valley reads as a quilt; at two it reads as a photograph
-   *  out of focus. Contours, fire, smoke and labels are drawn above the blend and stay
-   *  crisp at device resolution, which is why a soft ground and a sharp map are not a
-   *  contradiction. */
-  ecotone: 1,
-  /** Fuel-class boundaries, struck on the true cell line in field pixels. `fieldScale` is 3, so
-   *  this is a fifth of a cell on either side of a boundary.
+   *  A one-cell blend also claims more indecision than the model has. The model says this
+   *  cell is heath and the next is forest; a blend painted across three cells (45 m) says the
+   *  boundary is somewhere in a 45 m band, which is a vaguer map than the one the fire is
+   *  actually running on -- and the front crosses that edge cell for cell, minute for minute.
    *
-   *  Tried against 0, 0.45, 0.75 and 1.1 at desktop and at the card, with the strength below.
-   *  Zero is what shipped until now, and at 1280 the valley reads as watercolour: the ecotone
-   *  blend spends most of a cell between two classes, so no class edge on the map can be placed,
-   *  which is the one feature this interface works on -- the line a front crosses and the width
-   *  a crew cuts. 0.45 loses the outline off the ridge top. 0.75 sits exactly on the floor the
-   *  browser check holds (half a cell's width clear of ink) and buys nothing over this. 1.1
-   *  claims three quarters of every bordered cell, which that check refuses outright, and it
-   *  draws the heath bands as dark rims of themselves.
+   *  So the fuel is painted as what it is, cell for cell, and the ambiguity the blend was
+   *  trying to express is handed to the boundary hairline below, which says *here*, in one
+   *  device pixel, the same way a cadastral map says it. Measured with the key-only reader in
+   *  `tools/browser-check.mjs` on the arrival frame: 85 per cent of cells land on their own
+   *  class mean on a desktop and 84 on a phone, against 80 and 79 with the blend on, and one
+   *  of the four classes moves 16 points. A box blur was costing the map the very legibility
+   *  it was painted for. */
+  fuelBlend: 0,
+  /** Cells across which *ash* is averaged at the edge of what has burnt. One.
    *
-   *  Struck this way the ink costs nothing to read and pays a little back: the nearest-class-mean
-   *  test in `tools/browser-check.mjs` goes 78 to 81 per cent, and bare rock -- the weakest of
-   *  the four -- from 35 to 50. */
-  fuelEdge: 0.6,
+   *  The blend stays where it was right. A fuel boundary is a fact the model holds cell for
+   *  cell; the edge of a fire is a curve the model reached by walking a front through the
+   *  grid, and the cells along it burnt minutes apart. Averaging the ash across one cell is
+   *  what makes that edge read as a scorched boundary rather than a staircase of tiles, and
+   *  there is no hairline to take over the job: what burnt is already legible in the classes
+   *  above it, and a burnt valley outlined in polygons is a map of last week. */
+  ashBlend: 1,
+  /** Fuel-class boundaries, struck as a hairline at device resolution.
+   *
+   *  This was a band painted into the ground bitmap, `fuelEdge` field pixels either side of the
+   *  cell line, dark on bright ground and pale on dark. The pale half is what it bought: at
+   *  `fieldScale` 3 and a device pixel ratio of 2 a ±0.6 band is 3.6 device pixels wide, so
+   *  every polygon -- the four fuels, and every one- and two-cell band among them -- wore a fat
+   *  light rim. At 1280 that is not an edge, it is a halo, and it is most of why the valley read
+   *  as a mosaic of tiles rather than as country.
+   *
+   *  So the boundary goes where the contours already live: one device pixel, stroked above the
+   *  ground and below the ash, which is the division this file already draws -- a soft surface
+   *  under crisp ink. The lattice stops being painted twice over, and the line that survives is
+   *  thinner than the blend it replaces, so the four colours keep their interiors to themselves.
+   *
+   *  What the rim bought, measured: nothing. The key-only reader scored 80 per cent on a desktop
+   *  and 79 on a phone with it, and 85 and 84 without it. The old note here claimed the rim
+   *  raised that reader's score, and the number it quoted was paid for by the mechanism -- a rim
+   *  of +140 red laid on pale rock sits *inside* the band that test samples for a pale class, so
+   *  it brightened the measurement rather than the patch.
+   *
+   *  `fuelEdgeMinCell` is the other half of the fix, and it is earned at the narrow end: at
+   *  320 px of glass a 15 m cell is 2.71 device pixels, and the hairlines on every boundary make
+   *  a net that buries the four colours -- that picture, not a guess, sets the floor. A 360 px
+   *  phone is 4.22 device pixels per cell and reads as a boundary line, and the 390 px one is
+   *  4.6. Below the floor the colour step is the boundary and no line is drawn: a line nobody can
+   *  resolve is noise laid over the country it describes. */
+  fuelEdgePx: 1,
+  fuelEdgeInk: [14, 12, 10, 0.42],
+  fuelEdgeMinCell: 4,
   /** The two terms of the hillshade: `floor + gain * (normal . sun)`.
    *
    *  Shallower than the 0.58/0.95 this shipped with, which cost 0.41x to 1.53x of the fuel's
@@ -647,6 +679,9 @@ export class Painter {
     // fire; the burnt/cut overlay changes on every step.
     this.terrainDirty = true;
     this.stateDirty = true;
+    /** Fuel-class boundaries as one stroked path, rebuilt with the terrain. See
+     *  `buildFuelEdges`; `null` means the cells are too small for a line to say anything. */
+    this.fuelEdges = null;
   }
 
   /** Show where a copy of this afternoon gets to. `wash` and `front` are the model's own
@@ -760,6 +795,43 @@ export class Painter {
     ctx.restore();
   }
 
+  /**
+   * Every place two neighbouring cells hold a different fuel, as one path in device pixels.
+   *
+   * The line goes on the cell edge, which is where the model says the change happens. Snapping
+   * each segment to a pixel centre is what a map renderer does with a hairline -- at 1 device
+   * pixel a coordinate landing between two rows paints both of them at half strength, which is
+   * a grey smear wearing the shape of a line -- and the snap moves a boundary by at most half a
+   * pixel, a twentieth of the cell it is inside of. Segment ends are floored and ceiled rather
+   * than rounded so that two segments meeting at a corner overlap by a hair instead of leaving
+   * a gap the ground shows through.
+   */
+  buildFuelEdges() {
+    const { cols, rows, fuel } = this.world;
+    const cell = this.cellPx * this.dpr;
+    if (cell < this.style.fuelEdgeMinCell) return null;
+    const path = new Path2D();
+    for (let y = 0; y < rows; y += 1) {
+      for (let x = 0; x < cols; x += 1) {
+        const i = y * cols + x;
+        const east = Math.round(this.ox * this.dpr + x * cell);
+        const north = Math.floor(this.oy * this.dpr + y * cell);
+        const south = Math.ceil(this.oy * this.dpr + (y + 1) * cell);
+        if (x > 0 && fuel[i] !== fuel[i - 1]) {
+          path.moveTo(east + 0.5, north);
+          path.lineTo(east + 0.5, south);
+        }
+        if (y > 0 && fuel[i] !== fuel[i - cols]) {
+          const west = Math.floor(this.ox * this.dpr + x * cell);
+          const eastEdge = Math.ceil(this.ox * this.dpr + (x + 1) * cell);
+          path.moveTo(west, north + 0.5);
+          path.lineTo(eastEdge, north + 0.5);
+        }
+      }
+    }
+    return path;
+  }
+
   /** Fit the whole valley into the element, and keep the backing store honest about the
    *  device pixel ratio. A canvas sized in CSS pixels and stretched by the browser is the
    *  usual source of blur, and blur is the complaint this project has been given twice. */
@@ -816,10 +888,13 @@ export class Painter {
         gradient[i * 2 + 1] = (u - d) / (2 * CELL) * RELIEF_EXAGGERATION;
       }
     }
-    // The ecotone blend goes across the fuel colours before the height tint is applied, so
-    // a blended cell keeps its own light: the valley floor stays gold into the heath rather
-    // than taking the heath's shading with it.
-    const tinted = blendCells(colour, cols, rows, this.style.ecotone);
+    // A fuel blend, if one is asked for, goes across the colours before the height tint is
+    // applied, so a blended cell keeps its own light: the valley floor stays gold into the
+    // heath rather than taking the heath's shading with it. Shipped at radius zero -- see
+    // `MAP_STYLE.fuelBlend` -- and zero is the identity, so the pass is skipped rather than
+    // paid for and thrown away on every terrain rebuild.
+    const tinted = this.style.fuelBlend > 0
+      ? blendCells(colour, cols, rows, this.style.fuelBlend) : colour;
     for (let i = 0; i < n; i += 1) {
       // Height cools the valley floor's gold and warms the ridges, which is what the
       // country does and what makes the ridge lines legible without contour lines.
@@ -866,9 +941,9 @@ export class Painter {
           + remnant[c] * charred) * this.style.ashGain[fuel[i]];
       }
     }
-    // Ash blends with the same radius as the standing country: the edge of a burn follows
-    // the ecotone the fire actually ran through, not a harder line than the vegetation had.
-    this.ashBase = blendCells(ash, cols, rows, this.style.ecotone);
+    // Ash keeps its blend: the edge of a burn is a curve the front walked through the grid,
+    // and it should not be a harder line than the vegetation the fire came through.
+    this.ashBase = blendCells(ash, cols, rows, this.style.ashBlend);
   }
 
   /**
@@ -888,7 +963,11 @@ export class Painter {
 
   paintField() {
     const contour = this.contourInterval();
-    this.paintLayer(this.base, contour, this.style.grain, this.fieldPixels, this.fieldCtx, true);
+    // The boundary belongs to the fuel, and the fuel only moves when a line is cut, so the
+    // path is built here -- on the same invalidation as the bitmap -- rather than walked over
+    // 33,000 cells on every frame that draws the day.
+    this.fuelEdges = this.buildFuelEdges();
+    this.paintLayer(this.base, contour, this.style.grain, this.fieldPixels, this.fieldCtx);
     // The scar keeps the sun, the contours and its own speckle, and deliberately not the fuel
     // boundaries: what burnt is already legible in the classes above it, and a burnt valley
     // outlined in polygons is a map of last week.
@@ -983,11 +1062,9 @@ export class Painter {
    * survive the burn, so both layers are drawn by this law and differ only in which colour
    * array is interpolated and which ink the contours are struck in.
    */
-  paintLayer(source, contour, grainAmplitude, pixels, ctx, classEdges = false) {
+  paintLayer(source, contour, grainAmplitude, pixels, ctx) {
     const { cols, rows } = this.world;
     const f = this.fieldScale;
-    const fuel = this.world.fuel;
-    const edgeWidth = classEdges ? this.style.fuelEdge : 0;
     const data = pixels.data;
     let o = 0;
     for (let fy = 0; fy < rows * f; fy += 1) {
@@ -1044,50 +1121,6 @@ export class Painter {
           cr *= 1 - ink;
           cg *= 1 - ink * 0.97;
           cb *= 1 - ink * 0.9;
-        }
-
-        // Fuel classes are polygons, not gradients: a cell is grass or it is forest, and the
-        // ecotone blend spends most of a cell blurring where one stops and the other starts.
-        // That blend is a large part of why the ground reads as a photograph rather than a
-        // map, and it blurs the one feature the interface works on -- the edge a front crosses
-        // and the width a crew cuts. So the boundary is struck back in at the true cell line.
-        //
-        // The ink goes against the surface instead of always down: a dark hairline on
-        // near-black forest says nothing and the same hairline on cured gold says everything,
-        // and a boundary visible on half the map is not a boundary. Width 0 turns this off.
-        if (edgeWidth > 0) {
-          // `tx` is a sawtooth: 0 at the centre of cell x0, 1 at the centre of x0 + 1, so the
-          // class boundary sits at 0.5 and the distance to it is |tx - 0.5| cells. Reading it
-          // as min(tx, 1 - tx) -- which is what this did -- measures distance from the cell's
-          // own centre, so the ink landed on the middle of the cells either side of a boundary
-          // and left the boundary itself unpainted.
-          const dX = Math.abs(tx - 0.5) * f;
-          const dY = Math.abs(ty - 0.5) * f;
-          let ink = 0;
-          if (dX < edgeWidth) {
-            const nb = tx < 0.5 ? x0 - 1 : x0 + 1;
-            if (nb >= 0 && nb < cols && fuel[a] !== fuel[y0 * cols + nb]) {
-              ink = Math.max(ink, 1 - dX / edgeWidth);
-            }
-          }
-          if (dY < edgeWidth) {
-            const nb = ty < 0.5 ? y0 - 1 : y0 + 1;
-            if (nb >= 0 && nb < rows && fuel[a] !== fuel[nb * cols + x0]) {
-              ink = Math.max(ink, 1 - dY / edgeWidth);
-            }
-          }
-          if (ink > 0) {
-            const strength = ink * 0.45;
-            if (cr * 0.2126 + cg * 0.7152 + cb * 0.0722 > 96) {
-              cr *= 1 - strength;
-              cg *= 1 - strength * 0.94;
-              cb *= 1 - strength * 0.86;
-            } else {
-              cr += 140 * strength;
-              cg += 128 * strength;
-              cb += 108 * strength;
-            }
-          }
         }
 
         // Grain, hashed from the pixel offset so it is the same grain every rebuild. The
@@ -1192,6 +1225,16 @@ export class Painter {
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(this.field, this.ox * this.dpr, this.oy * this.dpr, w, h);
+    // Above the ground and below the ash: what has burnt keeps its own speckle and deliberately
+    // takes no fuel boundaries back, because a burnt valley outlined in polygons is a map of
+    // last week. The path is only as fresh as the terrain layer it was built with, and the two
+    // are invalidated by the same cut.
+    if (this.fuelEdges !== null) {
+      const ink = this.style.fuelEdgeInk;
+      ctx.strokeStyle = `rgba(${ink[0]}, ${ink[1]}, ${ink[2]}, ${ink[3]})`;
+      ctx.lineWidth = this.style.fuelEdgePx;
+      ctx.stroke(this.fuelEdges);
+    }
     ctx.drawImage(this.ash, this.ox * this.dpr, this.oy * this.dpr, w, h);
     // The wind, read off the ground: under the lines somebody cut and under the fire, because
     // it is a property of the country and the hour rather than of where the front has got to.
