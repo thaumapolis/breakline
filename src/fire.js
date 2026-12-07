@@ -442,6 +442,19 @@ export class Fire {
     // at the line, fuel the line did not reach -- read differently on the page. `newDay` clears
     // it: a brand from yesterday is yesterday's sentence.
     this.caught = new Uint8Array(count);
+    // When each cell came into flame and when its flame came down, in seconds of this day's
+    // clock (`this.clock`). Two arrays rather than one because the question the page asks --
+    // "where was the fire at half past two?" -- is the difference between them: a cell that lit
+    // at 13:02 and cooled at 13:31 is ash by a quarter past two, and a cell that lit at 14:19 is
+    // flaming then. `NaN` is "never", which is what a Float32Array can hold and what
+    // `Number.isFinite` reads back; the review never has to guess.
+    this.litAt = new Float32Array(count).fill(Number.NaN);
+    this.coolAt = new Float32Array(count).fill(Number.NaN);
+    // Seconds of fire time this day, accumulated on the same ticks `Day.hour` advances by, so
+    // `day.startHour + clock / 3600` is the hour the stamps belong to. Kept here because these
+    // two arrays are written from inside the burn as well as from `Day.mopAt`, and a Fire that
+    // asked the Day what time it was would have to hold a pointer to it.
+    this.clock = 0;
     this.rng = makeRng(seed);
   }
 
@@ -457,6 +470,17 @@ export class Fire {
    */
   newDay(seed) {
     this.burntArea = 0;
+    // The arrival history belongs to a day. A front carried over the night entered this morning
+    // already burning, and ground burnt on an earlier day entered it already ash: stamp both at
+    // zero, which is the first instant this day can speak about, rather than leaving them
+    // `NaN` (which would read as "never burnt", contradicting the map) or inventing a time.
+    this.litAt.fill(Number.NaN);
+    this.coolAt.fill(Number.NaN);
+    for (let i = 0; i < this.state.length; i += 1) {
+      if (this.state[i] === BURNING) this.litAt[i] = 0;
+      else if (this.state[i] === BURNT) this.coolAt[i] = 0;
+    }
+    this.clock = 0;
     // `lastMaxROS` deliberately survives: it is the last rate measured *on this fire*, not a
     // figure the day owes. Zeroing it made a carried morning print "0.0 metres / minute" next
     // to a crown fire, which the map contradicted in the same glance; the first step of the
@@ -474,6 +498,9 @@ export class Fire {
    */
   extinguish() {
     this.state.fill(0);
+    this.litAt.fill(Number.NaN);
+    this.coolAt.fill(Number.NaN);
+    this.clock = 0;
     this.tickCarry = 0;
     this.pre.fill(0);
     this.age.fill(0);
@@ -493,6 +520,7 @@ export class Fire {
   ignite(i, table) {
     const w = this.world;
     if (isBlack(w, i) || this.state[i] !== UNBURNT) return false;
+    this.litAt[i] = this.clock;
     this.state[i] = BURNING;
     this.age[i] = 0;
     this.pre[i] = 0;
@@ -516,6 +544,7 @@ export class Fire {
    * day meets: the same forest, with nothing on the floor to carry a fire across it.
    */
   cool(i) {
+    this.coolAt[i] = this.clock;
     this.state[i] = BURNT;
     this.flame[i] = 0;
     this.world.load[i] = 0;
@@ -535,6 +564,9 @@ export class Fire {
     const { state, pre, age, flame } = this;
     this.justLit.length = 0;
     this.brandLands.length = 0;
+    // Stamped before anything burns, so a cell that comes down in this step is stamped with the
+    // hour this step ends on -- the same hour `Day.hour` now holds.
+    this.clock += dt;
 
     const burning = [];
     for (let i = 0, n = state.length; i < n; i += 1) {

@@ -268,6 +268,11 @@ export class Day {
     // about today's fire and start again every morning.
     this.houses = world.homesteads.map((h) => ({
       ...h, lost: h.lost, record: h, threat: false, flameMetres: null,
+      // The hour it came down *today*, or null for a place that was already down when the
+      // morning started. `lostHour` is what lets a read-back of an earlier hour draw the mill
+      // standing at one o'clock and gone at four, which is the difference between a replay and a
+      // picture of the present with a date stamped on it.
+      lostHour: null,
     }));
     this.labour = LABOUR_START;
     this.cutMetres = 0;
@@ -701,6 +706,7 @@ export class Day {
   /** Burn a building down, in the valley as well as in the day. */
   #loseHouse(house, how) {
     house.lost = true;
+    house.lostHour = this.hour;
     house.record.lost = true;
     house.threat = false;
     this.say(this.hour, `${house.name} is alight \u2014 ${how}`, TONES.BAD);

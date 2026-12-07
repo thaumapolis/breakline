@@ -17,7 +17,8 @@
  */
 
 import { CELL, CONSUMABLE_LOAD, FUEL, SUN, normalOf } from './world.js';
-import { BURNING } from './fire.js';
+import { BURNING, BURNT } from './fire.js';
+import { stateAt } from './readback.js';
 import { HAND_FLAME_MAX } from './day.js';
 import { airTravel } from './weather.js';
 
@@ -172,6 +173,21 @@ export const MAP_COLOURS = {
   forecast: `rgb(${FORECAST.join(' ')})`,
   tried: `rgb(${TRY_COLOUR.join(' ')})`,
 };
+
+/** Where a read-back puts the front: the page's own amber, `--ember`, laid on as a wash.
+ *
+ *  It used to be cream, and it was chosen so as not to look like fire. Both halves of that were
+ *  wrong in the same way. Measured on the settled day it is the only marker on the map, cream at
+ *  0.92 over standing grass comes out at about [240 230 210] against ash at about [235 232 222]
+ *  -- the marker for the front and the mark for the ground it had already eaten were the same
+ *  colour to within a couple of levels, so the picture the whole feature exists to show was
+ *  invisible. A flat amber at a third is unmistakably a tint rather than a flame, and it keeps
+ *  the one claim the replay is actually entitled to make: which cells stood alight at that hour,
+ *  and nothing whatever about how tall their flames were. The flame sprites, the ground they
+ *  light and the smoke they loft stay switched off, because those three are drawn from a figure
+ *  the history does not hold.
+ */
+export const REVIEW_COLOUR = [232, 161, 60];
 
 /** The ember: one low glow per cell of burnt-out-but-still-hot ground, with no hot core --
  *  a flame sprite dimmed is still a flame, and the whole point is that this one is not. */
@@ -579,6 +595,12 @@ export class Painter {
     this.uiFont = getComputedStyle(document.body).fontFamily;
     this.flames = [flameSprite(24), flameSprite(56), flameSprite(120)];
     this.ember = emberSprite(28);
+    // Reading an afternoon back. `null` is the present; a number is seconds into the day, and
+    // while it is set the map is painted from the fire's arrival history instead of from its
+    // live arrays -- see `src/readback.js`. `shown` is the scratch the history is written into,
+    // and `stateDirty` is forced on every change so leaving the review hands the live grid back.
+    this.reviewAt = null;
+    this.shown = new Uint8Array(world.count);
     this.smoke = smokeSprite(64);
     this.puffs = [];
     this.spawned = 0;
@@ -997,7 +1019,7 @@ export class Painter {
     ctx.putImageData(pixels, 0, 0);
   }
 
-  paintState(fire) {
+  paintState(fire, shown) {
     const { cols, rows, cut, fuel, load } = this.world;
     const scar = this.scarPixels.data;
     const line = this.linePixels.data;
@@ -1012,7 +1034,10 @@ export class Painter {
       // stock to lose. Only *where*, not what colour: the shade of ash is a property of the
       // ground and is built with it (see `buildBase`), and it is shaded at the field's own
       // resolution (see `paintLayer`).
-      if (load[i] <= 0 && fuel[i] !== FUEL.BARREN && cut[i] !== 1) {
+      const gone = shown === null
+        ? load[i] <= 0 && fuel[i] !== FUEL.BARREN && cut[i] !== 1
+        : shown[i] === BURNT && fuel[i] !== FUEL.BARREN && cut[i] !== 1;
+      if (gone) {
         burnt += 1;
         scar[o] = 255;
         scar[o + 1] = 255;
@@ -1071,7 +1096,11 @@ export class Painter {
       this.buildBase();
       this.paintField();
     }
-    if (this.stateDirty) this.paintState(fire);
+    // The arrival history *is* the state while the map is being read back, and rebuilding it is
+    // one pass over the grid, so it happens on every frame the slider is moving rather than being
+    // cached against an hour the slider may never come back to.
+    const review = this.reviewAt === null ? null : stateAt(fire, this.reviewAt, this.shown);
+    if (this.stateDirty || review !== null) this.paintState(fire, review === null ? null : this.shown);
 
     const w = this.world.cols * this.cellPx * this.dpr;
     const h = this.world.rows * this.cellPx * this.dpr;
@@ -1084,7 +1113,7 @@ export class Painter {
     ctx.imageSmoothingEnabled = true;
     // The light first, and under every mark: it falls on the ground, and the forecast and the
     // chalk are marks somebody drew on top of that ground.
-    this.#firelight(ctx, fire, w, h);
+    if (review === null) this.#firelight(ctx, fire, w, h);
     // The forecast under the fire and over the ground: the front's own glow has to stay the
     // brightest thing on the map, and the wash belongs under it.
     if (this.projection !== null) {
@@ -1101,6 +1130,24 @@ export class Painter {
     const px = (x) => (this.ox + x * this.cellPx + this.cellPx / 2) * this.dpr;
     const py = (y) => (this.oy + y * this.cellPx + this.cellPx / 2) * this.dpr;
 
+    // Reading the afternoon back replaces the front with a marker. The replay is exact about
+    // which cells were alight at the hour it stopped on and silent about how tall their flames
+    // were, and a flame sprite's size *is* a flame length -- so the sprites, the ground they
+    // light and the smoke they loft all stay off, rather than being drawn from a number the
+    // history does not hold.
+    if (review === null) {
+      this.#frontSprites(fire, px, py, cell);
+      this.#smoke(fire, game, px, py, cell);
+    } else {
+      this.#reviewFront(review, px, py, cell);
+    }
+    if (game) this.#houses(game, px, py, cell);
+    if (review === null) this.#findable(fire, px, py, cell);
+  }
+
+  /** The live front: flame sized by the model's own flame length, embers behind it. */
+  #frontSprites(fire, px, py, cell) {
+    const ctx = this.ctx;
     // A front has to read as one line of flame, not a row of lights. Cell centres are
     // five samples apart on a laptop, so a flame drawn at the size of its cell leaves dark
     // gaps the eye reads as separate fires: a head flame is drawn two and a half cells
@@ -1150,10 +1197,47 @@ export class Painter {
     }
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'source-over';
+  }
 
-    this.#smoke(fire, game, px, py, cell);
-    if (game) this.#houses(game, px, py, cell);
-    this.#findable(fire, px, py, cell);
+  /** The front at an hour that has already gone by: the alight cells painted flat, with a dark
+   *  casing on every edge the band exposes.
+   *
+   *  This used to be soft radial sprites, additively stacked, on the theory that a marker should
+   *  not look like a fire. What it actually looked like was weather: at three device pixels per
+   *  cell the blobs overlapped into a mottle with no edge, and over pale grass or old ash the
+   *  whole thing vanished. A flat tint is unmistakably a tint rather than a flame -- nothing about
+   *  it claims a height -- and the hairline is what carries the marker over ground the tint cannot
+   *  separate itself from, which on this map is standing grass.
+   *
+   *  The hairline goes on every exposed edge, not just the leading one: an hour whose band touches
+   *  yesterday's scar or a cut line has to be separable from that ground, and picking which edges
+   *  "count" would be the painter deciding what the player may tell apart. */
+  #reviewFront(burning, px, py, cell) {
+    const ctx = this.ctx;
+    const { cols } = this.world;
+    const shown = this.shown;
+    const rgb = REVIEW_COLOUR.join(',');
+    ctx.fillStyle = `rgba(${rgb},0.34)`;
+    for (const i of burning) {
+      const x = i % cols;
+      const y = (i / cols) | 0;
+      ctx.fillRect(px(x) - cell / 2, py(y) - cell / 2, cell + 0.5, cell + 0.5);
+    }
+    // Half a cell of casing on a three-pixel cell would be the whole band; one device pixel is
+    // the least the raster can do and is enough once the ribbon beside it is uniform.
+    const w = Math.max(1, Math.round(cell * 0.3));
+    const half = w / 2;
+    ctx.fillStyle = 'rgba(26,19,13,0.8)';
+    for (const i of burning) {
+      const x = i % cols;
+      const y = (i / cols) | 0;
+      const x0 = px(x) - cell / 2;
+      const y0 = py(y) - cell / 2;
+      if (x === 0 || shown[i - 1] !== BURNING) ctx.fillRect(x0 - half, y0 - half, w, cell + w);
+      if (x === cols - 1 || shown[i + 1] !== BURNING) ctx.fillRect(x0 + cell - half, y0 - half, w, cell + w);
+      if (y === 0 || shown[i - cols] !== BURNING) ctx.fillRect(x0 - half, y0 - half, cell + w, w);
+      if (shown[i + cols] !== BURNING) ctx.fillRect(x0 - half, y0 + cell - half, cell + w, w);
+    }
   }
 
   /** Refill the cell-sized light buffer from the burning cells and blit it additively.
@@ -1348,12 +1432,18 @@ export class Painter {
       ctx.textAlign = 'center';
       ctx.textBaseline = 'top';
     }
+    // Where a read-back has stopped, a place is drawn as it stood then: `lostHour` null means it
+    // was already down when the morning started, and a number is the hour today took it.
+    const at = this.reviewAt === null
+      ? Number.POSITIVE_INFINITY
+      : game.startHour + this.reviewAt / 3600;
     for (const house of game.houses) {
+      const lost = house.lost && (house.lostHour === null || house.lostHour <= at);
       const cx = px(house.x);
       const cy = py(house.y);
 
       // The clearing: opened, pale ground, and the widest thing about the place.
-      ctx.fillStyle = house.lost ? 'rgba(138,130,122,0.50)' : 'rgba(198,180,146,0.46)';
+      ctx.fillStyle = lost ? 'rgba(138,130,122,0.50)' : 'rgba(198,180,146,0.46)';
       ctx.beginPath();
       ctx.ellipse(cx, cy, size * 1.02, size * 0.8, 0, 0, Math.PI * 2);
       ctx.fill();
@@ -1365,7 +1455,7 @@ export class Painter {
       // Each place sits at the angle its own ground allows, taken from its cell index so
       // the same map always draws the same three roofs.
       ctx.rotate((((house.i * 2654435761) >>> 20) / 1048576 - 0.5) * 0.8);
-      if (house.lost) {
+      if (lost) {
         ctx.fillStyle = 'rgba(228,222,214,0.6)';
         ctx.beginPath();
         ctx.ellipse(0, 0, size * 0.5, size * 0.38, 0, 0, Math.PI * 2);

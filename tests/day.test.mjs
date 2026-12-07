@@ -336,6 +336,14 @@ console.log('a season: the valley keeps what the day spent');
     fire.spots > 0 && fire.spots <= 8 && fire.holds > 0 && fire.holds <= fire.spots,
     `${fire.spots} brands lifted in the day, ${fire.holds} of them caught, on `
       + `${fire.caught.reduce((a, v) => a + v, 0)} pieces of ground`);
+  // The hour each place came down is what lets the afternoon be read back with the buildings in
+  // their right places, so it has to be the hour the day actually took them -- not dusk, and not
+  // null for a place that stood. Read off a day that was stepped, not poked.
+  check('a place keeps the hour it came down, and a standing place keeps nothing',
+    first.houses.every((h) => (h.lost
+      ? Number.isFinite(h.lostHour) && h.lostHour >= first.strike.at && h.lostHour <= first.settled
+      : h.lostHour === null)),
+    first.houses.map((h) => `${h.name} ${h.lost ? clock(h.lostHour) : 'stood'}`).join(', '));
   check('the loss is written into the country, not just into the day',
     world.homesteads.filter((h) => h.lost).map((h) => h.name).join('|') === gone.join('|'),
     `day says ${gone.join(', ') || 'nothing'}; the valley says ${world.homesteads.filter((h) => h.lost).map((h) => h.name).join(', ') || 'nothing'}`);

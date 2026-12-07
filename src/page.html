@@ -162,9 +162,11 @@ canvas#map { display: block; width: 100%; height: auto; aspect-ratio: 22 / 15; t
      * legend takes the peek at the fold that says there is more to read. The first row of it --
      * "Colour is fuel; the number is the crew a cell costs" -- is what shows. */
     .stage > .map { order: 1; }
-    .stage > .verdict { order: 2; }
-    .stage > .key { order: 3; }
-    .stage > #defences { order: 4; }
+    /* The read-back is not in this list: it lives on the lower edge of the map's frame, which is
+     * the box whose contents it scrubs, so no reordering here can separate the two. */
+    .stage > .verdict { order: 3; }
+    .stage > .key { order: 4; }
+    .stage > #defences { order: 5; }
     /* The three verbs on one line rather than two, because a second line costs the verdict
      * its room: at 360x640 the box ended 44 px below the fold with the width row cut in half,
      * and 8 px above it with them together. The type stays at 13 px -- the row is what gives,
@@ -206,6 +208,38 @@ canvas#map { display: block; width: 100%; height: auto; aspect-ratio: 22 / 15; t
 .verdict p { margin: 0 0 3px; }
 .verdict p:last-child { margin-bottom: 0; }
 .verdict .hour { font-family: var(--mono); color: var(--ink-dimmer); font-size: 12.5px; letter-spacing: .04em; }
+
+/* Reading the afternoon back. The one pointer-driven control on the page, so it is sized for a
+ * thumb rather than for the row it sits in -- 34 px of slider over a 3 px track, which is a
+ * 26 px knob a finger can hold -- and it only ever appears on a day that has stopped, which is
+ * the only time there is a past to look at. The track is the hairline everything else uses; the
+ * knob is `--ember`, the amber the map lays the read-back front in, so the control is patently
+ * the thing that moves that colour. */
+/* The strip is inside the map's frame, so it takes the frame's width and needs no border of its
+ * own -- a second outline 1 px inside the first reads as a mistake. The hairline over it is the
+ * same one the frame uses; the 8 px of side padding is what `#pace-slot` and `#tool-slot` take,
+ * so the strip, the pace row and the tool row all hang off the same edge. */
+.review { padding: 8px 8px 10px; border-top: 1px solid var(--hair); background: var(--panel); }
+/* The one line that says what the slider is for. The strip sits on the picture's own edge and
+ * the hour sentence changes as you drag, which between them get across most of it; the verb is
+ * what turns "a read-out about the day" into "something I can move". The same kicker the rail's
+ * headings use, so it is the page's own voice rather than a new one. */
+.review__kicker { margin: 0 0 4px; font-size: 11.5px; letter-spacing: .14em; text-transform: uppercase;
+  color: var(--ember); font-weight: 700; }
+.review__head { margin: 0 0 3px; font-size: 13.5px; line-height: 1.45; color: var(--ink); }
+.review__head time { font-family: var(--mono); color: var(--ink-dimmer); font-size: 12.5px; margin-right: 7px; }
+.review input[type="range"] { -webkit-appearance: none; appearance: none; width: 100%; height: 34px;
+  margin: 0; background: transparent; }
+.review input[type="range"]::-webkit-slider-runnable-track { height: 3px; border-radius: 2px;
+  background: var(--hair); }
+.review input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; appearance: none;
+  width: 26px; height: 26px; margin-top: -11.5px; border-radius: 50%; background: var(--ember);
+  border: 2px solid #2b2622; }
+.review input[type="range"]::-moz-range-track { height: 3px; border-radius: 2px; background: var(--hair); }
+.review input[type="range"]::-moz-range-thumb { width: 22px; height: 22px; border-radius: 50%;
+  background: var(--ember); border: 2px solid #2b2622; }
+.review__scale { display: flex; justify-content: space-between; margin: 0; font-family: var(--mono);
+  font-size: 11.5px; color: var(--ink-dimmer); }
 
 /* The season's ledger, under the sentence that closes a season. Mono and dim because it is a
  * table of what happened and not another paragraph about it -- and because seven rows have to
@@ -370,6 +404,25 @@ footer a { color: var(--ember); }
           <span class="pill" id="pill-wind">calm</span>
           <span class="pill" id="pill-labour">crew 520 m</span>
         </div>
+        <!-- The afternoon, read back. Hidden until the day stops: while the fire is running the
+             present is the only interesting hour, and a control that offers the past during an
+             emergency is a control that steals your thumb. It is inside the map's frame rather
+             than a row of the page's flow, because it is the picture in that frame it scrubs, and
+             as a row after the frame it measured 786-902 of 844 held upright: the slider off the
+             bottom while the map it moves was off the top. It goes over the two slots, which are
+             empty on a wide window and so cost nothing there; upright, the price is that the pace
+             and tool rows drop by the strip's height the moment the day stops, which is a moment
+             the day is already announcing over the picture.
+             The right-hand end of the slider is the present, so sliding back is the only way in
+             and the way out of the past is the way you came. What the band does and does not
+             claim is in the explainer below. -->
+        <div class="review" id="review" hidden>
+          <p class="review__kicker">Drag to read the afternoon back</p>
+          <p class="review__head"><time id="review-hour">&mdash;</time><span id="review-line">&mdash;</span></p>
+          <input type="range" id="review-slider" min="0" max="1" step="30" value="0"
+                 aria-label="Hour of the afternoon to read back">
+          <p class="review__scale"><span id="review-from">09:00</span><span>now</span></p>
+        </div>
         <!-- The second home of the pace row, on the frame's lower edge under the readout: the
              speed of the afternoon belongs with the hour it speeds up. -->
         <div id="pace-slot"></div>
@@ -486,6 +539,7 @@ footer a { color: var(--ember); }
       <summary>How this works, and what is invented</summary>
       <h3>How the day goes</h3>
       <p>The day runs from 09:00 to 19:00 and starts with nothing alight: lightning finds the ridge around 10:18, and where it lands is the hand you are dealt. It also ends on its own terms &mdash; the moment the last flame is down &mdash; and the clock stops there rather than running out the afternoon over ground nothing can burn. Doing nothing on the valley this page was made with leaves the fire spent at <b>15:19</b>, with four hours and a half of daylight left, and the card under the clock tells you the hour it happened rather than leaving you to notice. The clock is under the map, <code>space</code> pauses, and <b>Next day</b> moves the season on &mdash; press it in the middle of a day if the forecast is bad and you would rather spend the crew on the next one.</p>
+      <p><b>The afternoon, read back.</b> When the day stops &mdash; at the last flame, or at dusk &mdash; a slider appears on the map's lower edge, and dragging it stands the afternoon back up at any hour it passed through. This is not an animation: every cell keeps the hour it caught and the hour its flame came down, so the map at half past two is the map the fire had actually made by half past two, cell for cell. The amber band is <i>where the fire stood</i>. It is deliberately not a flame: the model measures a cell's flame while it burns and throws the number away when the cell cools, so the review claims a position and nothing more. Ground behind the band had gone, ground in front of it was standing, and a place drawn with a roof on it was still standing at that hour &mdash; which is the part worth dragging for.</p>
       <p><b>Look ahead</b> answers the question the map cannot: where the fire will be if nobody does anything else. Press it and the day pauses while a copy of the valley &mdash; same ground, same fuel, same forecast hour by hour, same ember draw &mdash; runs the next half hour without you in it &mdash; or as much of it as the afternoon has left, because the copy stops when the fire does, and the sentence says whether it was dusk or the last flame that ended the look. The cold wash is ground that goes in that time; the bright line is where the front will be standing when it stops. This is not a rule of thumb painted on the map: it is the same model the fire is running now, run forward, which is why the page can name a distance &mdash; looked ahead at 13:30 on the day this valley was made, the head stands 535 m from the mill &mdash; and be wrong only about what you decide to do. Cut anything and the look ends by itself, because the answer just changed; press it again, or <code>L</code>, to come back to now.</p>
       <p><b>Try a line</b> is one decision taken twice: once in chalk, once in steel. Press it, or <code>T</code>, and the three verbs go quiet, because a drag now means one thing only &mdash; it marks the cells the saw <i>would</i> open, at the width set above, and spends nothing. The chip beside it counts them and prices them in the crew&rsquo;s own units, <code>10 cells &middot; 510 m</code>, and prices them honestly even when the shift cannot pay: <code>14 cells &middot; 714 m of 520 m</code>. With chalk on the map, <b>Look ahead</b> runs its copy of the afternoon <i>with your line already in it</i> and answers in one sentence: whether the front crosses the chalk, and what the fire does with the line in, against what it does without. <b>Cut it</b> then sends the crew through the same door a drag goes through and charges exactly what the chalk quoted &mdash; no more, and no discount for having asked.</p>
       <p>You have <b>one crew and one shift</b>: 520 metres of line, spent as you cut, and not regained today, and the saw only works on ground that is not burning. You cannot fell into a flame, and a line cut underneath a fire is not a line: the crowns reach across it and the ground beside it is already alight. Cutting is not the same price everywhere &mdash; a 15 m cell of grass costs 15 m of crew, heath costs 28.5, and forest costs 51, because felling a eucalypt by hand is what it is. So 520 m buys about 34 cells of grass line or 10 cells of forest line, and <i>where</i> you cut is a decision as much as <i>that</i> you cut. The green bar under the tools is what is left. Where forest is the problem, the torch is usually cheaper than the saw: burn the fuel off before the fire gets to it, and the fire that arrives has nothing to eat.</p>

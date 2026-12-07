@@ -16,6 +16,7 @@ import { CELL, FUEL, cutCostMetres, makeWorld } from './world.js';
 import { Fire, advance, moistureFactor } from './fire.js';
 import { Day, LABOUR_START, MOP, SEASON_DAYS, SMOTHERING_FLAME, TOOLS, TONES, cutRefusal, lineMetresUnderFire, standingSentence } from './day.js';
 import { Foresight, LOOK_AHEAD_MINUTES } from './foresight.js';
+import { readBack } from './readback.js';
 import { MAP_COLOURS, Painter } from './paint.js';
 import { clock, dayMoisture, forecast } from './weather.js';
 
@@ -338,6 +339,8 @@ export function boot() {
    * from what is left to burn.
    */
   function morning(number) {
+    // A new morning has no past on this clock, so the read-back goes with the day that made it.
+    painter.reviewAt = null;
     // Counted before anything is reset, because it is the measure of what the player is
     // bringing with them: a front left alight at dusk, or abandoned mid-afternoon.
     const inherited = fire.tally().alight;
@@ -473,6 +476,69 @@ export function boot() {
     return box;
   }
 
+  /**
+   * Reading the afternoon back.
+   *
+   * A settled day has hours left on its face and nothing left to do with them, and the map is
+   * holding the shape of a cost the card has only given a number for. The fire keeps when every
+   * cell caught and when its flame came down, so any hour of the afternoon can be stood back up
+   * exactly; this chooses the hour, paints it, and says what had happened by then.
+   *
+   * The right-hand end of the slider *is* the present: at that end the map is the live one, so
+   * the review has no mode to be lost in and no way to be mistaken for what is happening now.
+   */
+  const reviewScratch = new Uint8Array(world.count);
+
+  /** The hour's news, in the two figures the drag is really after: how much had gone, and how
+   *  near the closest door the fire had come. */
+  function reviewSentence(r) {
+    const ground = `${r.cells.toLocaleString('en-GB')} cells down (${Math.round(r.hectares)} ha)`;
+    let near = null;
+    for (const p of r.places) {
+      if (p.metres !== null && (near === null || p.metres < near.metres)) near = p;
+    }
+    if (r.cells === 0 && r.alight === 0) return 'nothing had caught yet';
+    const where = near === null
+      ? ''
+      : r.alight > 0
+        ? `, the front ${Math.round(near.metres)} m from ${near.name}`
+        : `, the burn had come within ${Math.round(near.metres)} m of ${near.name}`;
+    if (r.alight === 0) return `the fire was out by then \u2014 ${ground}${where}`;
+    return `${r.alight.toLocaleString('en-GB')} cells alight \u2014 ${ground}${where}`;
+  }
+
+  /** Stop the map at `seconds` into the afternoon, or hand it back to the present. */
+  function setReview(seconds) {
+    const end = Math.round(fire.clock);
+    const at = Math.max(0, Math.min(seconds, end));
+    painter.reviewAt = at >= end ? null : at;
+    el('review-slider').value = String(at);
+    el('review-hour').textContent = clock(day.startHour + at / 3600);
+    el('review-line').textContent = at >= end
+      ? 'now \u2014 the afternoon as it stands'
+      : reviewSentence(readBack(world, fire, at, reviewScratch));
+    painter.render(fire, day);
+  }
+
+  /** Open or close the panel as the day stops or starts. Called from `hud`, which is the one
+   *  place that already runs on both edges of that change. */
+  function reviewPanel() {
+    const panel = el('review');
+    const ended = day.outcome !== null;
+    if (ended && panel.hidden) {
+      const end = Math.max(1, Math.round(fire.clock));
+      const slider = el('review-slider');
+      slider.max = String(end);
+      slider.step = end > 600 ? '30' : '10';
+      el('review-from').textContent = clock(day.startHour);
+      panel.hidden = false;
+      setReview(end);
+    } else if (!ended && !panel.hidden) {
+      panel.hidden = true;
+      painter.reviewAt = null;
+    }
+  }
+
   function hud() {
     const advice = day.advisory(fire);
     const verdict = el('verdict');
@@ -502,6 +568,7 @@ export function boot() {
     // The card under the map tells the player to press this button by name, so the name is
     // the day's answer rather than a string in two places.
     el('reset').textContent = day.nextLabel();
+    reviewPanel();
 
     const clockPill = el('pill-clock');
     clockPill.textContent = advice.hour;
@@ -1083,6 +1150,7 @@ export function boot() {
   }
   el('reset').addEventListener('click', nextDay);
   el('look-ahead').addEventListener('click', () => { lookAhead(); });
+  el('review-slider').addEventListener('input', (event) => { setReview(Number(event.target.value)); });
   el('try-line').addEventListener('click', () => { selectTrying(!trying); });
   el('try-cut').addEventListener('click', cutChalk);
   el('try-clear').addEventListener('click', clearChalk);
@@ -1163,6 +1231,11 @@ export function boot() {
     cutChalk,
     /** What the current look says, or null when there is no look on the map. */
     get preview() { return preview; },
+    /** Stop the map at `seconds` into the afternoon, or hand it back with no argument. The
+     *  painter's own hour, which is null on the present. */
+    review(seconds = Number.POSITIVE_INFINITY) { setReview(seconds); return painter.reviewAt; },
+    /** Whether the panel a thumb needs is on the screen at all. */
+    get reviewOpen() { return !el('review').hidden; },
     /**
      * Back to 09:00 on day 1, on the valley as it was made.
      *

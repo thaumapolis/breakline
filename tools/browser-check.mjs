@@ -1444,6 +1444,134 @@ for (const viewport of VIEWPORTS) {
   await settleCtx.close();
 }
 
+// The afternoon, read back. The claim is the strong one: the map the slider paints at 13:00 is
+// the map the fire had actually made by 13:00, not a guess about it. So the check runs an
+// afternoon, keeps a hash of the live grid at an hour in the middle of it, lets the day settle,
+// drags the review back to that same hour and hashes the grid the painter was handed. Two numbers
+// agreeing over 33,000 cells is the whole feature; the rest of this is whether a player can find
+// it and tell what they are looking at.
+{
+  const backCtx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const backPage = await backCtx.newPage();
+  const backErrors = [];
+  backPage.on('pageerror', (e) => backErrors.push(String(e)));
+  await backPage.goto(pageUrl);
+  await backPage.waitForFunction(() => window.breakline !== undefined, { timeout: 20000 });
+  const replay = await backPage.evaluate(() => {
+    const b = window.breakline;
+    const hash = (array) => {
+      let h = 0;
+      for (let i = 0; i < array.length; i += 1) h = (h * 31 + array[i]) | 0;
+      return h;
+    };
+    b.reset();
+    // About 13:00, an hour with a front in it: 698 cells alight and 123 down on this valley. The
+    // hour asked for is the clock's own reading rather than the round number, because the stamps
+    // are written on the tick grid and a claim of equality has to be made at the same instant the
+    // live grid was copied -- not at a round second a tick either side of it.
+    const target = 4 * 3600;
+    while (b.fire.clock < target) b.step(60);
+    const at = b.fire.clock;
+    const live = hash(b.fire.state);
+    const alight = b.fire.tally().alight;
+    while (b.day.outcome === null) b.step(60);
+    const open = b.reviewOpen;
+    const atPresent = b.review();
+    const back = b.review(at);
+    return {
+      live, painted: hash(b.painter.shown), alight, open, atPresent, backAt: back,
+      burntAtBack: Array.prototype.filter.call(b.painter.shown, (v) => v === 2).length, at,
+      hour: document.getElementById('review-hour').textContent,
+      line: document.getElementById('review-line').textContent,
+    };
+  });
+  check('the hour the review stops on is the hour the fire was in',
+    replay.painted === replay.live && replay.alight > 100 && replay.backAt === replay.at,
+    `the grid painted at ${replay.hour} hashes to ${replay.painted}, against ${replay.live} for`
+      + ` the live grid at that second, with ${replay.burntAtBack.toLocaleString('en-GB')} cells`
+      + ` already in ash and ${replay.alight} alight`);
+  check('the day hands the read-back over when it stops, and the present is the end of the slider',
+    replay.open === true && replay.atPresent === null && replay.backAt !== null,
+    `open ${replay.open}; at the far end the painter holds ${replay.atPresent}, and at four hours it holds ${replay.backAt}`);
+  check('and the panel says what the hour cost, in cells and metres',
+    /^13:0\d$/.test(replay.hour) && /cells alight/.test(replay.line)
+      && / \d+ m from /.test(replay.line),
+    `${replay.hour} ${replay.line}`);
+
+  // An eight o'clock of the review has to be an unburnt valley: the same grid the player opened
+  // the day on, which is the other half of "this is the past" -- a replay that started already
+  // scorched would look convincing on the map and mean nothing.
+  const green = await backPage.evaluate(() => {
+    const b = window.breakline;
+    b.review(0);
+    const shown = b.painter.shown;
+    let burnt = 0;
+    for (let i = 0; i < shown.length; i += 1) if (shown[i] === 2) burnt += 1;
+    let dusk = 0;
+    for (let i = 0; i < b.fire.state.length; i += 1) if (b.fire.state[i] === 2) dusk += 1;
+    b.review();
+    return { burnt, dusk, cells: b.fire.tally().hectares };
+  });
+  check('nine in the morning is the whole valley still standing',
+    green.burnt === 0 && green.dusk > 5000,
+    `${green.burnt} cells read as burnt at the start of the slider against ${green.dusk}`
+      + ` at dusk, where the card says ${Math.round(green.cells)} ha`);
+
+  const wash = await backPage.evaluate(() => {
+    const b = window.breakline;
+    const p = b.painter;
+    const shot = () => {
+      const d = p.ctx.getImageData(0, 0, p.canvas.width, p.canvas.height).data;
+      let h = 0;
+      for (let i = 0; i < d.length; i += 4 * 977) h = (h * 33 + d[i] + d[i + 1] * 3 + d[i + 2] * 7) | 0;
+      return h;
+    };
+    b.review(0);
+    const start = shot();
+    b.review(Math.round(b.fire.clock * 0.62));
+    const middle = shot();
+    b.review();
+    return { start, middle };
+  });
+  check('dragging the afternoon moves the map it is showing',
+    wash.start !== wash.middle,
+    `nine in the morning against twenty-five minutes past two hashes ${wash.start} vs ${wash.middle}`);
+  // The strip is the one control on the page whose effect is a picture, so what is worth a check
+  // is not that it exists but that a thumb can reach it while the eye can still see the valley.
+  // As a row after the map's frame it measured 786-902 of 844 held upright -- in the DOM, off the
+  // screen -- and every assertion above stayed green the whole time.
+  {
+    const tall = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true,
+      isMobile: true, deviceScaleFactor: 2.75 });
+    const tallPage = await tall.newPage();
+    await tallPage.goto(pageUrl);
+    await tallPage.waitForFunction(() => window.breakline !== undefined, { timeout: 20000 });
+    const reach = await tallPage.evaluate(() => {
+      const b = window.breakline;
+      b.reset();
+      while (b.day.outcome === null) b.step(60);
+      const box = (sel) => {
+        const r = document.querySelector(sel).getBoundingClientRect();
+        return [Math.round(r.top), Math.round(r.bottom)];
+      };
+      return { fold: window.innerHeight, strip: box('#review'), slider: box('#review-slider'),
+               valley: box('#map'), next: box('#reset') };
+    });
+    check('held upright, the read-back sits on the valley\'s edge and both fit the first screen',
+      reach.valley[1] <= reach.fold && reach.strip[0] >= reach.valley[1] - 1
+        && reach.strip[1] <= reach.fold && reach.next[1] <= reach.fold
+        && reach.slider[1] - reach.slider[0] >= 30,
+      `valley ${reach.valley.join('-')}, strip ${reach.strip.join('-')}, slider`
+        + ` ${reach.slider.join('-')} (26 px of knob in a 34 px row), Next day`
+        + ` ${reach.next.join('-')}, of a fold at ${reach.fold}`);
+    await tall.close();
+  }
+
+  check('no console errors on the read-back', backErrors.length === 0,
+    backErrors.slice(0, 3).join(' | '));
+  await backCtx.close();
+}
+
 // The look-ahead, driven the way a thumb drives it. The model suite proves the copy of the
 // afternoon is the afternoon, cell for cell; this proves the *button* is the door to it -- that
 // it stops the clock while it looks, paints cold cyan over the ground the copy takes, says a
