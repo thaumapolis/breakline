@@ -645,9 +645,17 @@ export class Painter {
     // changes: it is an answer to a question somebody asked, not a permanent window.
     this.site = null;
     this.siteRect = null;
+    // The same window in the model's units -- which cells the plate is holding -- so a check can
+    // ask where the ground went instead of reverse-engineering a rectangle of pixels.
+    this.siteWindow = null;
     // Filled in by the page: boxes in map CSS pixels that the plate must not cover. The painter
     // is not allowed to know what a `#note-card` is, so it is given a question to ask.
     this.siteAvoid = null;
+    // The plate's ground, at the plate's own resolution: canvases plus the key of the window and
+    // the ground they were painted from. Null until somebody opens a plate; thrown away whenever
+    // the ground or the state changes. See `#plateGround`.
+    this.plateCanvases = null;
+    this.plateKey = null;
     this.assistField = new Float32Array(world.count);
     this.assistCanvas = document.createElement('canvas');
     this.assistCanvas.width = world.cols;
@@ -759,6 +767,7 @@ export class Painter {
     if (this.site === null) return;
     this.site = null;
     this.siteRect = null;
+    this.siteWindow = null;
     this.stateDirty = true;
   }
 
@@ -1022,11 +1031,16 @@ export class Painter {
     // path is built here -- on the same invalidation as the bitmap -- rather than walked over
     // 33,000 cells on every frame that draws the day.
     this.fuelEdges = this.buildFuelEdges();
-    this.paintLayer(this.base, contour, this.style.grain, this.fieldPixels, this.fieldCtx);
+    const view = { x: 0, y: 0, cols: this.world.cols, rows: this.world.rows,
+      scale: this.fieldScale };
+    this.paintLayer(this.base, contour, this.style.grain, this.fieldPixels, this.fieldCtx, view);
     // The scar keeps the sun, the contours and its own speckle, and deliberately not the fuel
     // boundaries: what burnt is already legible in the classes above it, and a burnt valley
     // outlined in polygons is a map of last week.
-    this.paintLayer(this.ashBase, contour, ASH_GRAIN, this.ashPixels, this.ashCtx);
+    this.paintLayer(this.ashBase, contour, ASH_GRAIN, this.ashPixels, this.ashCtx, view);
+    // The ground under any plate that is open has just been repainted from these arrays, so the
+    // plate's cached copy of it is a picture of the valley before this cut.
+    this.plateKey = null;
     this.terrainDirty = false;
   }
 
@@ -1116,19 +1130,31 @@ export class Painter {
    * surface, not the valley: the slope, the contours and the grain belong to the ground and
    * survive the burn, so both layers are drawn by this law and differ only in which colour
    * array is interpolated and which ink the contours are struck in.
+   *
+   * `view` says which patch of cells to draw and how many samples to take across a cell: the
+   * valley asks for `fieldScale` over the whole grid, and a plate asks for about fifty over the
+   * nine cells it is showing. One law with a window in it, rather than a second renderer for the
+   * magnifier -- a plate painted by different arithmetic would be a second opinion about what the
+   * ground looks like, and the plate is only worth having if it is recognisably the same.
    */
-  paintLayer(source, contour, grainAmplitude, pixels, ctx) {
+  paintLayer(source, contour, grainAmplitude, pixels, ctx, view) {
     const { cols, rows } = this.world;
-    const f = this.fieldScale;
+    const f = view.scale;
+    const field = this.fieldScale;
     const data = pixels.data;
+    // Rounded because `view.scale` is a quotient: 420 px over 9 cells is 46.6 recurring, and a
+    // bound of 9 × (420/9) is sometimes 420.00000000000006, which would run one pixel past the
+    // buffer and misalign every row after it.
+    const wpx = Math.round(view.cols * f);
     let o = 0;
-    for (let fy = 0; fy < rows * f; fy += 1) {
-      const gy = fy / f - 0.5;
+    for (let fy = 0; fy < Math.round(view.rows * f); fy += 1) {
+      const gy = view.y + fy / f - 0.5;
       const y0 = Math.max(0, Math.min(rows - 1, Math.floor(gy)));
       const y1 = Math.max(0, Math.min(rows - 1, y0 + 1));
       const ty = Math.max(0, Math.min(1, gy - y0));
-      for (let fx = 0; fx < cols * f; fx += 1) {
-        const gx = fx / f - 0.5;
+      const grainRow = Math.floor((view.y + fy / f) * field) * this.field.width;
+      for (let fx = 0; fx < wpx; fx += 1) {
+        const gx = view.x + fx / f - 0.5;
         const x0 = Math.max(0, Math.min(cols - 1, Math.floor(gx)));
         const x1 = Math.max(0, Math.min(cols - 1, x0 + 1));
         const tx = Math.max(0, Math.min(1, gx - x0));
@@ -1181,7 +1207,12 @@ export class Painter {
         // Grain, hashed from the pixel offset so it is the same grain every rebuild. The
         // amplitude belongs to the caller: standing fuel and ash are lit by the same sun and
         // speckled by different surfaces.
-        const grain = 1 + hash2(o)[1] * grainAmplitude;
+        // The offset is the *field* pixel the sample sits on, not the place in the caller's
+        // buffer: ground magnified into a plate carries the speckle it has on the map, rather
+        // than a fresh roll of dice at a size the map never showed. Over the whole valley at
+        // `fieldScale` this is the byte offset it was before.
+        const grain = 1 + hash2(4 * (grainRow + Math.floor((view.x + fx / f) * field)))
+          [1] * grainAmplitude;
         data[o] = clamp255(cr * grain * shade - cool);
         data[o + 1] = clamp255(cg * grain * shade);
         data[o + 2] = clamp255(cb * grain * shade + cool);
@@ -1354,6 +1385,78 @@ export class Painter {
     this.#sitePlate();
   }
 
+  /** What the ground inside the window is made of, as one number: fuel, whether it has been cut,
+   *  and whether it is burnt -- on the hour the picture is showing, which is the hour the plate is
+   *  a magnifier over. Reading-back an afternoon replaces the front with `shown`, so the burnt term
+   *  has to come from the same array `paintState` cut the ash mask out of, or scrubbing the clock
+   *  would leave the plate holding yesterday's scar. The plate is repainted when this moves, which is why a
+   *  front working across the far side of the valley costs it nothing. Measured on 2026-12-07,
+   *  rebuilding on every frame that the state moved anywhere cost 11 ms at the phone's 304 px plate
+   *  and 17.7 ms at 410 px, against 0.26 ms cached -- and the plate is up while somebody is reading
+   *  a place, which is exactly when the afternoon should still be running. A hundred cells hashed
+   *  once a frame is the whole price.
+   */
+  #plateSignature(x0, y0, n) {
+    const { cols, fuel, cut, load } = this.world;
+    const review = this.reviewAt !== null;
+    const shown = this.shown;
+    let h = 0;
+    for (let y = Math.floor(y0); y < y0 + n; y += 1) {
+      for (let x = Math.floor(x0); x < x0 + n; x += 1) {
+        const i = y * cols + x;
+        const gone = review ? shown[i] === BURNT : load[i] <= 0;
+        h = (31 * h + 3 * fuel[i] + (cut[i] === 1 ? 5 : 0) + (gone ? 7 : 0)) | 0;
+      }
+    }
+    return h;
+  }
+
+  /**
+   * The patch of ground a plate is about, painted at the plate's own resolution.
+   *
+   * The map blits the field -- three samples across a cell, then the browser's filter -- because
+   * it has to fit 220 × 150 cells into a few hundred pixels. A plate shows nine cells in four
+   * hundred, and the same three samples stretched that far is a blur with the contours missing
+   * from it. So the plate calls `paintLayer` with a window: the same law, sampled finer, not a
+   * second renderer with its own opinion about what the ground looks like.
+   *
+   * Cached against the window, the size, and what the ground inside it is made of -- see
+   * `#plateSignature` -- and dropped when `paintField` repaints the valley itself.
+   */
+  #plateGround(x0, y0, n, P) {
+    const key = `${x0}|${y0}|${n}|${P}|${this.#plateSignature(x0, y0, n)}`;
+    if (this.plateKey !== null && this.plateKey === key) return this.plateCanvases.ground;
+    let box = this.plateCanvases;
+    if (box === null || box.size !== P) {
+      const ground = document.createElement('canvas');
+      ground.width = P;
+      ground.height = P;
+      const ash = document.createElement('canvas');
+      ash.width = P;
+      ash.height = P;
+      const groundCtx = ground.getContext('2d');
+      const ashCtx = ash.getContext('2d');
+      box = { size: P, ground, groundCtx, ash, ashCtx,
+        groundPixels: groundCtx.createImageData(P, P), ashPixels: ashCtx.createImageData(P, P) };
+      this.plateCanvases = box;
+    }
+    const view = { x: x0, y: y0, cols: n, rows: n, scale: P / n };
+    const contour = this.contourInterval();
+    this.paintLayer(this.base, contour, this.style.grain, box.groundPixels, box.groundCtx, view);
+    this.paintLayer(this.ashBase, contour, ASH_GRAIN, box.ashPixels, box.ashCtx, view);
+    // The ash is cut out of the burnt mask the way the map cuts it -- see `cutAsh` -- so the
+    // plate's scar has the same soft edge as the scar it is a magnifier over.
+    const a = box.ashCtx;
+    a.globalCompositeOperation = 'destination-in';
+    a.imageSmoothingEnabled = true;
+    a.imageSmoothingQuality = 'high';
+    a.drawImage(this.scar, x0, y0, n, n, 0, 0, P, P);
+    a.globalCompositeOperation = 'source-over';
+    box.groundCtx.drawImage(box.ash, 0, 0);
+    this.plateKey = key;
+    return box.ground;
+  }
+
   /**
    * The ground about one place, magnified, somewhere clean on the map it came from.
    *
@@ -1364,10 +1467,12 @@ export class Painter {
    * decisions are smaller than a finger, so the page draws that window again at the size the
    * decision needs.
    *
-   * It is drawn by scaling up the layers the map has already painted -- ground, ash, lines,
-   * chalk, the fire's own light -- with the filter off, rather than by painting those cells a
-   * second time. A second renderer would be a second opinion about what the country looks
-   * like, and the plate is only worth having if it is recognisably the same ground.
+   * The marks -- the lines that were cut, the chalk, the fire's own light -- are blitted out of
+   * the cell-resolution layers with the filter off, because a cell is what the model has and a
+   * smoothed firebreak would lie about where it ends. The ground under them is *repainted* at the
+   * plate's own resolution, by the same `paintLayer` that paints the valley: scaling three samples
+   * per cell up to forty is a blur with the contours missing from it, and the plate is the one
+   * place the page is asked to show ground bigger than the finger.
    */
   #sitePlate() {
     const site = this.site;
@@ -1431,6 +1536,10 @@ export class Painter {
     // Where the plate ended up, in CSS pixels, so a check can ask the page where the picture
     // put a thing rather than measuring the pixels for a box it has to guess at.
     this.siteRect = { x: best.x, y: best.y, width: size, height: size };
+    // And which cells it is holding, in the model's own units, for the same reason: the two
+    // rectangles are the same fact at two resolutions and a check needs both to line one up
+    // with the other.
+    this.siteWindow = { x: x0, y: y0, cells: n };
     const P = Math.round(size * this.dpr);
     const strip = Math.round(19 * this.dpr);
 
@@ -1443,10 +1552,12 @@ export class Painter {
     ctx.beginPath();
     ctx.rect(dx, dy, P, P);
     ctx.clip();
+    // The ground first, painted at the plate's own resolution rather than magnified out of the
+    // field -- see `#plateGround`. It is a 1:1 blit of a raster built for exactly this size, so
+    // the filter has nothing to do with it either way.
+    ctx.drawImage(this.#plateGround(x0, y0, n, P), dx, dy);
     const smooth = ctx.imageSmoothingEnabled;
     ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(this.field, x0, y0, n, n, dx, dy, P, P);
-    ctx.drawImage(this.ash, x0, y0, n, n, dx, dy, P, P);
     ctx.drawImage(this.line, x0, y0, n, n, dx, dy, P, P);
     if (this.tried !== null) ctx.drawImage(this.proposal, x0, y0, n, n, dx, dy, P, P);
     ctx.globalCompositeOperation = 'lighter';

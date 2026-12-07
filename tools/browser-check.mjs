@@ -634,6 +634,97 @@ for (const viewport of VIEWPORTS) {
       + `, covered ${eaten.map((p) => p.covered).join(' and ')} px2, and ${Math.round(underChips)}`
       + ` px2 of the chips underneath (a chip is worth stepping back for; a name is not)`);
 
+  // A magnifier owes one thing above everything else: the ground inside it has to be the ground it
+  // is a magnifier over. The first plate did not pass this and passed every check above, which is
+  // the lesson -- "the picture changed" is not the question "the picture is the place". It took a
+  // cell-sized window out of the canvas that is three pixels to a cell, so it painted country a
+  // third of the way towards the corner of the map, its own caption claimed 135 m of a 45 m patch,
+  // and the ring and the chalk landed on ground they had nothing to do with.
+  //
+  // The reference is the shaded field canvas the map itself is blitted from, sampled at the same
+  // cells -- not the map's pixels. Measured, a cell on a phone map is 4.6 device pixels wide and
+  // the browser's filter reaches about 0.7 of a cell past them, so at the edge of a grass patch the
+  // map reads 49 units brighter than the ground it was drawn from: comparing a magnifier to a
+  // thumbnail measures the thumbnail. Against the field the plate lands at a mean gap of 4.9 units
+  // of 255 in all three viewports, where the ground across the same cells spans 32 luma; the ratio
+  // is the assertion, because it says how far the plate is from the right ground in units of how
+  // much ground there is to get wrong. The threshold is not arbitrary: offsetting the plate's own
+  // ground by 1.5 cells while leaving its reported window alone -- the same class of mistake as the
+  // original, a mismatch between the marks and what is under them -- puts the mean at 14.6 and the
+  // worst cell at 67, and all three viewports go red.
+  //
+  // The fixture is `reset()` at 09:00 with nothing burnt, so ground and plate differ only by the
+  // marks the plate adds, and the sampling stays away from the ring, the place's own glyph and the
+  // caption strip. Ash would need a third reference, because the field has none by design.
+  const alignedPlate = await page.evaluate(async () => {
+    const pt = window.breakline.painter;
+    const rect = pt.siteRect;
+    const win = pt.siteWindow;
+    if (rect === null || win === null || win === undefined) {
+      return { error: `the plate reported a rectangle of ${JSON.stringify(rect)} and a window of `
+        + `${JSON.stringify(win)}, so there is no way to say which ground it should be holding` };
+    }
+    const field = pt.fieldCtx;
+    const map = document.getElementById('map').getContext('2d');
+    const P = Math.round(rect.width * pt.dpr);
+    const strip = 19 * pt.dpr;
+    const avg = (ctx2d, x, y, r) => {
+      const d = ctx2d.getImageData(Math.round(x - r), Math.round(y - r), Math.max(1, Math.round(2 * r)),
+        Math.max(1, Math.round(2 * r))).data;
+      const rgb = [0, 0, 0];
+      for (let i = 0; i < d.length; i += 4) {
+        rgb[0] += d[i];
+        rgb[1] += d[i + 1];
+        rgb[2] += d[i + 2];
+      }
+      return rgb.map((v) => v / (d.length / 4));
+    };
+    const diff = (a, b) => Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1]),
+      Math.abs(a[2] - b[2]));
+    const luma = (rgb) => 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+    // The two arithmetic that have to agree, at two scales -- which is the promise. A cell's
+    // centre is half a cell along its own index in both pictures: the field is `fieldScale`
+    // pixels to a cell from its own origin, and the plate is `P` pixels over `win.cells` cells
+    // starting at the window.
+    const onField = (gx, gy) => [(gx + 0.5) * pt.fieldScale, (gy + 0.5) * pt.fieldScale];
+    const onPlate = (gx, gy) => [rect.x * pt.dpr + ((gx - win.x + 0.5) / win.cells) * P,
+      rect.y * pt.dpr + ((gy - win.y + 0.5) / win.cells) * P];
+    const rField = 0.4 * pt.fieldScale;
+    const rPlate = 0.4 * (P / win.cells);
+    const rows = [];
+    for (let gy = Math.ceil(win.y); gy < win.y + win.cells; gy += 1) {
+      for (let gx = Math.ceil(win.x); gx < win.x + win.cells; gx += 1) {
+        // Away from the ring the plate draws at the day's ask, and from the glyph of the place
+        // itself -- both are marks the plate adds, not ground.
+        const ring = Math.hypot(gx + 0.5 - (pt.site.x + 0.5), gy + 0.5 - (pt.site.y + 0.5));
+        if (ring < pt.site.reachCells + 1.6) continue;
+        const [plateX, plateY] = onPlate(gx, gy);
+        if (plateX - rPlate < 0 || plateX + rPlate > P) continue;
+        if (plateY - rPlate < 0 || plateY + rPlate > P - strip) continue;
+        const [fx, fy] = onField(gx, gy);
+        const ground = avg(field, fx, fy, rField);
+        const plate = avg(map, plateX, plateY, rPlate);
+        rows.push({ gap: diff(ground, plate), groundLuma: luma(ground) });
+      }
+    }
+    const mean = (list) => list.reduce((t, v) => t + v, 0) / list.length;
+    const spread = (list) => Math.max(...list) - Math.min(...list);
+    return { n: rows.length, P, cells: win.cells,
+      gap: rows.length === 0 ? null : mean(rows.map((r) => r.gap)),
+      spread: rows.length === 0 ? 0 : spread(rows.map((r) => r.groundLuma)) };
+  });
+  check(`${viewport.name}: the plate shows the ground the place is standing on`,
+    alignedPlate.error === undefined && alignedPlate.n >= 4 && alignedPlate.gap !== null
+      && alignedPlate.gap <= 12 && alignedPlate.spread >= 12
+      && alignedPlate.gap <= 0.4 * alignedPlate.spread,
+    alignedPlate.error
+      ?? `${alignedPlate.n} cells compared at ${alignedPlate.P} device px for a `
+      + `${alignedPlate.cells}-cell window: mean colour gap `
+      + `${alignedPlate.gap === null ? 'none' : alignedPlate.gap.toFixed(1)} of 255 against the `
+      + `shaded field, where the ground across those cells spans `
+      + `${alignedPlate.spread.toFixed(0)} luma (a plate over the wrong country sits at half the `
+      + `span or more, and one of a flat colour cannot be close to nineteen cells of hillside)`);
+
   // The same coordinate twice: once with the plate over it and once without. That is the whole
   // contract in one place -- the plate swallows a tap aimed at it, and the map gets the very
   // next one. The second tap may chalk the cell or explain why it cannot, which is what a live
