@@ -149,6 +149,28 @@ export const CUT = {
 };
 
 /**
+ * Why a crew could not open this cell with the saw, or `null` when it could.
+ *
+ * The ground half of `cutAt`'s refusals, in one place, because the page has to answer the
+ * same question *before* it spends anything: the "try a line" pencil marks only ground a
+ * crew would actually open, and a pencil that drew a cell the saw then declined to cut
+ * would be selling a line the model refuses. `NO_CREW` deliberately stays in `cutAt` --
+ * that is a fact about the shift, not about the ground, and a proposal is priced rather
+ * than afforded.
+ *
+ * An index that is not a cell, or a fuel the price list has no entry for, prices out as
+ * NaN -- and every comparison with NaN is false, so an affordability test alone would
+ * pass and then subtract NaN from the crew, which is the one number the whole day is
+ * measured in. Refuse it as the unaffordable ground it is.
+ */
+export function cutRefusal(world, fire, index) {
+  const cost = cutCostMetres(world.fuel[index]);
+  if (!Number.isFinite(cost) || isBlack(world, index)) return CUT.BARREN;
+  if (fire && fire.state[index] === BURNING) return CUT.ON_FIRE;
+  return null;
+}
+
+/**
  * What one cell of cooled edge costs the crew, in metres of line.
  *
  * Flat, and deliberately not `cutCostMetres`: that price list is the price of *felling* -- grass
@@ -665,13 +687,9 @@ export class Day {
    */
   cutAt(index, fire) {
     const w = this.world;
+    const refusal = cutRefusal(w, fire, index);
+    if (refusal !== null) return { reason: refusal, metres: 0 };
     const cost = cutCostMetres(w.fuel[index]);
-    // An index that is not a cell, or a fuel the price list has no entry for, prices out
-    // as NaN -- and every comparison with NaN is false, so the affordability test below
-    // would pass and then subtract NaN from the crew, which is the one number the whole
-    // day is measured in. Refuse it as the unaffordable ground it is.
-    if (!Number.isFinite(cost) || isBlack(w, index)) return { reason: CUT.BARREN, metres: 0 };
-    if (fire && fire.state[index] === BURNING) return { reason: CUT.ON_FIRE, metres: 0 };
     if (cost > this.labour) return { reason: CUT.NO_CREW, metres: 0 };
     w.cut[index] = 1;
     w.fuel[index] = FUEL.BARREN;
@@ -742,13 +760,13 @@ export class Day {
    * across the rock outcrops and back over yesterday's line is something a player does while
    * thinking, and the last thing that needs doing is telling them about it.
    */
-  reportCut(counts) {
+  reportCut(counts, label = 'cutting') {
     const parts = [];
     const hot = counts.get(CUT.ON_FIRE) ?? 0;
     if (hot > 0) parts.push(`${hot} ${hot === 1 ? 'cell was' : 'cells were'} alight, and a crew does not fell into a fire`);
     if ((counts.get(CUT.NO_CREW) ?? 0) > 0) parts.push('the crew has nothing left today');
     if (parts.length === 0) return false;
-    this.say(this.hour, `cutting: ${parts.join('; ')}`, TONES.WARN);
+    this.say(this.hour, `${label}: ${parts.join('; ')}`, TONES.WARN);
     return true;
   }
 

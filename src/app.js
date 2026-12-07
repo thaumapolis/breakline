@@ -14,7 +14,7 @@
 
 import { CELL, FUEL, cutCostMetres, makeWorld } from './world.js';
 import { Fire, advance, moistureFactor } from './fire.js';
-import { Day, LABOUR_START, MOP, SEASON_DAYS, SMOTHERING_FLAME, TOOLS, TONES, lineMetresUnderFire, standingSentence } from './day.js';
+import { Day, LABOUR_START, MOP, SEASON_DAYS, SMOTHERING_FLAME, TOOLS, TONES, cutRefusal, lineMetresUnderFire, standingSentence } from './day.js';
 import { Foresight, LOOK_AHEAD_MINUTES } from './foresight.js';
 import { MAP_COLOURS, Painter } from './paint.js';
 import { clock, dayMoisture, forecast } from './weather.js';
@@ -285,6 +285,11 @@ export function boot() {
     // Not a fuel and not a colour of the ground: a state the crew can act on. The mop only
     // works below the flame limit, so this swatch is the whole of the tool's target list.
     chip(MAP_COLOURS.ember, 'alight', null, 'with the flame down, the mop can work it');
+    // The chalk of the pencil, for the same reason: it is only ever on the map while somebody
+    // is planning, and it is one shade away from the line it is asking for.
+    if (chalkCells.length > 0) {
+      chip(MAP_COLOURS.tried, 'tried, not cut', null, 'chalk from the pencil; nothing spent yet');
+    }
     // A colour that is only ever on the map while the look-ahead is, so the key says what it
     // means exactly when it means something -- and does not cost a seventh row on a phone.
     if (preview !== null) {
@@ -341,6 +346,11 @@ export function boot() {
    */
   function nextDay() {
     endPreview();
+    // Tomorrow's country is not the country the chalk was drawn on: the fire has eaten across
+    // some of it and the crew has a new shift. A plan carried over would be a promise about
+    // ground that no longer exists. Turning the pencil off takes the chalk with it and gives
+    // the verbs back their click.
+    selectTrying(false);
     closeDay();
     if (day.seasonOver()) {
       world.reset();
@@ -570,6 +580,97 @@ export function boot() {
   }
 
   /**
+   * The pencil: chalk on the map, no crew spent.
+   *
+   * The one question the valley could not answer was whether a line you have not cut would
+   * hold, and the only way to find out was to spend a third of the shift finding out. The copy
+   * the look-ahead already runs can be given a line before it runs, so the page can show the
+   * answer first. This holds the cells the saw *would* open, asked of `cutRefusal` -- the same
+   * predicate `cutAt` refuses on, so the chalk can never promise ground the crew would decline
+   * to fell -- and the look then runs both futures over it.
+   *
+   * The three verbs are disabled while it is up, because a drag has to mean one thing: with
+   * the chalk on the map and the saw live, the difference between "planning this" and "cutting
+   * this" would be a rule nobody could see. Turning it off takes the chalk with it -- the plan
+   * has either been spent with `Cut it` or thrown away with `Erase`, and neither leaves a
+   * reason to keep drawing over the valley.
+   */
+  const chalkMask = new Uint8Array(world.count);
+  let chalkCells = [];
+  let trying = false;
+  let strokeMarked = 0;
+  const chalkAsk = () => chalkCells.reduce((m, i) => m + cutCostMetres(world.fuel[i]), 0);
+  const showAsk = () => {
+    const has = chalkCells.length > 0;
+    const ask = el('try-ask');
+    ask.hidden = !has;
+    el('try-gloss').hidden = has;
+    if (has) {
+      const askMetres = chalkAsk();
+      // Say so when the plan is bigger than the shift. The chalk is the one place the page
+      // quotes a price before it is paid, and a quote the crew cannot meet has to read as one
+      // rather than waiting to be refused cell by cell.
+      ask.textContent = `${chalkCells.length} ${chalkCells.length === 1 ? 'cell' : 'cells'}`
+        + ` · ${askMetres} m${askMetres > day.labour ? ` of ${day.labour} m` : ''}`;
+    }
+    el('try-cut').hidden = !has;
+    el('try-clear').hidden = !has;
+  };
+  const clearChalk = () => {
+    for (const i of chalkCells) chalkMask[i] = 0;
+    chalkCells = [];
+    strokeMarked = 0;
+    painter.hideProposal();
+    showAsk();
+  };
+  const selectTrying = (on) => {
+    trying = on;
+    press('try-line', on);
+    for (const value of Object.values(TOOLS)) el(`tool-${value}`).disabled = on;
+    // The pencil draws the saw's line at the saw's width, so the width row it is drawing with
+    // has to be the width row that is showing.
+    if (on && day.tool !== TOOLS.CUT) selectTool(TOOLS.CUT);
+    for (const node of document.querySelectorAll('.toolhelp')) {
+      node.hidden = node.dataset.tool !== (on ? 'try' : day.tool);
+    }
+    if (!on) clearChalk();
+    buildKey();
+  };
+
+  /**
+   * Spend the crew on the chalk.
+   *
+   * Every cell goes through `cutAt`, the door a drag goes through, so the price is the price
+   * list, ground the fire has reached in the meantime is refused, and a plan the shift cannot
+   * afford is refused in the crew's own words. The chalk is what the model agreed to open, not
+   * only what was asked for: `Foresight.propose` ran the same rules before the picture was
+   * drawn, and what it declined was never painted.
+   */
+  const cutChalk = () => {
+    const cells = chalkCells.slice();
+    const labour = day.labour;
+    const counts = new Map();
+    let opened = 0;
+    for (const i of cells) {
+      const r = day.cutAt(i, fire);
+      if (r.metres > 0) opened += 1;
+      else counts.set(r.reason, (counts.get(r.reason) ?? 0) + 1);
+    }
+    clearChalk();
+    selectTrying(false);
+    endPreview();
+    if (opened > 0) {
+      painter.terrainDirty = true;
+      painter.stateDirty = true;
+      const spent = Math.round((labour - day.labour) * 10) / 10;
+      day.say(day.hour, `cut the chalk: ${opened} ${opened === 1 ? 'cell' : 'cells'} opened, ${spent} m of crew spent`, TONES.INFO);
+    }
+    day.reportCut(counts);
+    hud();
+    return opened;
+  };
+
+  /**
    * Run a copy of this afternoon `LOOK_AHEAD_MINUTES` ahead and draw where it gets to.
    *
    * The day pauses while the picture is up, because a projection is a statement about the
@@ -600,15 +701,40 @@ export function boot() {
     speed = 0;
     for (const o of [0, 1, 4, 12]) press(`speed-${o}`, o === 0);
     foresight.take(world, day, fire);
-    const result = foresight.project(LOOK_AHEAD_MINUTES);
-    preview = result;
+    const alone = foresight.project(LOOK_AHEAD_MINUTES);
+    // With chalk on the map the player is not asking what the fire does; they are asking what
+    // their line does. That is two runs over the same country -- the same model, the same
+    // thirty minutes, once with the line and once without -- and the only place on this page
+    // entitled to the word "instead".
+    let withLine = null;
+    if (chalkCells.length > 0) {
+      foresight.take(world, day, fire);
+      const put = foresight.propose(chalkCells);
+      if (put.cells.length > 0) {
+        withLine = { ...foresight.project(LOOK_AHEAD_MINUTES), tried: put.cells.length, ask: put.metres };
+      }
+    }
+    preview = withLine ?? alone;
     painter.showProjection(foresight);
     press('look-ahead', true);
     buildKey();
-    day.say(day.hour, previewSentence(result), TONES.INFO);
+    day.say(day.hour, withLine === null ? previewSentence(alone) : trySentence(withLine, alone), TONES.INFO);
     hud();
-    return result;
+    return preview;
   };
+
+  /** How far the look actually ran, in the words a player is deciding on. */
+  const lookedWhen = (r) => (r.minutes >= LOOK_AHEAD_MINUTES
+    ? `in ${Math.round(r.minutes)} min`
+    : `to dusk, ${Math.round(r.minutes)} min`);
+  /** Ground, at the precision the figure is worth: a tenth of a hectare is a cell. */
+  const lookedHa = (v) => `${v < 10 ? v.toFixed(1) : Math.round(v)} ha`;
+  /** What the run did to the places, which is the part a player is defending against. */
+  const lookedTail = (r) => (r.lost.length > 0
+    ? `${r.lost.join(' and ')} ${r.lost.length > 1 ? 'come' : 'comes'} down`
+    : r.threat === null
+      ? 'nothing you hold is reached'
+      : `the head stands ${Math.round(r.threat.metres)} m from ${r.threat.house.name}`);
 
   /**
    * What the look says, in the two numbers a player is deciding on: ground, and minutes.
@@ -618,19 +744,29 @@ export function boot() {
    * otherwise leave them to explain to themselves.
    */
   const previewSentence = (r) => {
-    const when = r.minutes >= LOOK_AHEAD_MINUTES ? `in ${Math.round(r.minutes)} min` : `to dusk, ${Math.round(r.minutes)} min`;
-    const ground = r.extraHa < 0.05
-      ? 'nothing new burns'
-      : `${r.extraHa < 10 ? r.extraHa.toFixed(1) : Math.round(r.extraHa)} ha more goes`;
-    const parts = [ground];
+    const parts = [r.extraHa < 0.05 ? 'nothing new burns' : `${lookedHa(r.extraHa)} more goes`];
     if (r.struck !== null) parts.push('the lightning comes down in that time');
-    parts.push(r.lost.length > 0
-      ? `${r.lost.join(' and ')} ${r.lost.length > 1 ? 'come' : 'comes'} down`
-      : r.threat === null
-        ? 'nothing you hold is reached'
-        : `the head stands ${Math.round(r.threat.metres)} m from ${r.threat.house.name}`);
-    return `looked ahead ${when} with nothing changed: ${parts.slice(0, -1).join(', ')}, and `
-      + `${parts[parts.length - 1]}`;
+    parts.push(lookedTail(r));
+    return `looked ahead ${lookedWhen(r)} with nothing changed: ${parts.slice(0, -1).join(', ')}, `
+      + `and ${parts[parts.length - 1]}`;
+  };
+
+  /**
+   * What the chalked line did. Both halves are the same model over the same country, so the
+   * comparison is a measurement rather than a promise -- and "the front crosses none of them"
+   * is the model's own cell set, not a verdict this page is entitled to reach on its own.
+   */
+  const trySentence = (withLine, alone) => {
+    // The two runs are the same fire over the same country, so their difference *is* the
+    // line's contribution -- and when it is nothing, the sentence has to say that rather than
+    // print the same figure twice and let the player hunt for the difference.
+    const ground = alone.extraHa - withLine.extraHa < 0.05
+      ? `${lookedHa(withLine.extraHa)} more goes either way`
+      : `${lookedHa(withLine.extraHa)} more goes instead of ${lookedHa(alone.extraHa)}`;
+    return `tried ${withLine.tried} cells of line (${Math.round(withLine.ask)} m) and looked `
+      + `ahead ${lookedWhen(withLine)}: the front crosses ${withLine.crossed === 0
+        ? 'none of them'
+        : `${withLine.crossed} of them`}, ${ground}, and ${lookedTail(withLine)}`;
   };
 
   // One pointer vocabulary for a finger and a mouse. Dragging cuts; tapping with the
@@ -650,9 +786,19 @@ export function boot() {
     gestureCounts.set(reason, (gestureCounts.get(reason) ?? 0) + 1);
   };
   const flushGesture = () => {
-    if (gestureCounts.size === 0) return;
-    if (day.tool === TOOLS.CUT) day.reportCut(gestureCounts);
-    else if (day.tool === TOOLS.MOP) day.reportMop(gestureCounts);
+    if (strokeMarked > 0) {
+      // The chalk is its own feedback, so the sentence is for the one thing the map cannot
+      // show: what the whole plan would cost, and that it has not been charged yet.
+      day.say(day.hour, `trying: ${chalkCells.length} ${chalkCells.length === 1 ? 'cell' : 'cells'} of chalk, ${chalkAsk()} m to cut for real — nothing spent`, TONES.INFO);
+      strokeMarked = 0;
+    }
+    if (gestureCounts.size > 0) {
+      // The pencil's refusals are the saw's refusals, in the saw's words -- the reason not to
+      // write a second sentence about a crew that does not fell into a fire.
+      if (trying) day.reportCut(gestureCounts, 'trying');
+      else if (day.tool === TOOLS.CUT) day.reportCut(gestureCounts);
+      else if (day.tool === TOOLS.MOP) day.reportMop(gestureCounts);
+    }
     gestureCounts.clear();
     // Now, rather than on the next simulated frame: the clock is pauseable, and a refusal that
     // only appears once the day starts moving again is a refusal the player never sees.
@@ -671,6 +817,22 @@ export function boot() {
         const y = cell.y + dy;
         if (x < 0 || y < 0 || x >= world.cols || y >= world.rows) continue;
         const i = y * world.cols + x;
+        if (trying) {
+          // `cutRefusal` is the predicate `cutAt` refuses on, so the chalk cannot promise a
+          // cell the crew would decline to open. A drag that marks nothing still says why,
+          // through `flushGesture`, for the same reason the saw does.
+          const refusal = cutRefusal(world, fire, i);
+          if (refusal === null && chalkMask[i] === 0) {
+            chalkMask[i] = 1;
+            chalkCells.push(i);
+            strokeMarked += 1;
+            painter.showProposal(chalkMask);
+            showAsk();
+          } else if (refusal !== null) {
+            countReason(refusal);
+          }
+          continue;
+        }
         if (day.tool === TOOLS.CUT) {
           const r = day.cutAt(i, fire);
           countReason(r.reason);
@@ -799,6 +961,9 @@ export function boot() {
   }
   el('reset').addEventListener('click', nextDay);
   el('look-ahead').addEventListener('click', () => { lookAhead(); });
+  el('try-line').addEventListener('click', () => { selectTrying(!trying); });
+  el('try-cut').addEventListener('click', cutChalk);
+  el('try-clear').addEventListener('click', clearChalk);
 
   window.addEventListener('keydown', (e) => {
     if (e.key === 'l' || e.key === 'L') {
@@ -853,6 +1018,18 @@ export function boot() {
     speed: (s) => { speed = s; },
     /** The look-ahead button, through the same handler the button uses. */
     lookAhead,
+    /** The pencil, on or off, through the same handler its button uses. */
+    tryLine(on = true) { selectTrying(on); },
+    /** One chalk stroke at a cell, through the door a pointer goes through. */
+    chalk(cellX, cellY) {
+      day.brush = 1;
+      applyAt({ x: cellX, y: cellY });
+      flushGesture();
+    },
+    /** What the chalk holds: the cells marked, and the metres the price list would ask. */
+    get chalked() { return { cells: chalkCells.length, metres: chalkAsk() }; },
+    /** Spend the crew on the chalk, through the same door a drag goes through. */
+    cutChalk,
     /** What the current look says, or null when there is no look on the map. */
     get preview() { return preview; },
     /**
@@ -874,6 +1051,7 @@ export function boot() {
       diary.length = 0;
       morning(1);
       endPreview();
+      selectTrying(false);
       speed = 0;
       painter.render(fire, day);
     },

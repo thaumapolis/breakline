@@ -1383,6 +1383,12 @@ for (const viewport of VIEWPORTS) {
   await lookPage.waitForFunction(() => window.breakline !== undefined, { timeout: 20000 });
   await lookPage.evaluate(() => {
     const b = window.breakline;
+    // `reset()` before `step()`, because the animation clock starts when the page boots: a
+    // fixture that only steps arrives at 13:30 plus however long the machine took to get there.
+    // Measured on this one, that drift was 0.14 ha and 5 m of threat distance -- small, and
+    // exactly the two figures the page's own prose quotes (535 m, 73 ha), which is why every
+    // block that prints a number takes the pinned zero rather than the boot one.
+    b.reset();
     b.speed(0);
     b.step(4.5 * 3600);
   });
@@ -1492,6 +1498,160 @@ for (const viewport of VIEWPORTS) {
     `looked ${looked}, preview after the cut ${afterCut}, ${forecastLeft} forecast pixels left`);
   check('no console errors from the look-ahead', lookErrors.length === 0, lookErrors.join(' | '));
   await lookCtx.close();
+}
+
+// The pencil, driven the way a thumb drives it. The model suite proves the copy takes a
+// proposal and that the valley it was drawn over pays nothing; this proves the *controls* are the
+// door to it -- that chalk appears where the drag went, that the three verbs go inert while
+// somebody is planning so a drag cannot mean two things, that the answer is the comparison rather
+// than the plain forecast, and that `Cut it` spends exactly the metres the chalk offered. That
+// last pair is the feature: a price quoted and the same price charged, with the model's own
+// verdict on the line in between.
+{
+  const tryCtx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const tryPage = await tryCtx.newPage();
+  const tryErrors = [];
+  tryPage.on('pageerror', (e) => tryErrors.push(String(e)));
+  await tryPage.goto(pageUrl);
+  await tryPage.waitForFunction(() => window.breakline !== undefined, { timeout: 20000 });
+  await tryPage.evaluate(() => {
+    const b = window.breakline;
+    b.reset(); // the pinned zero, for the reason given above the look block
+    b.speed(0);
+    b.step(4.5 * 3600);
+  });
+  // Standing ground with no fire on it, in one column and of one fuel: the pencil's own
+  // subject, chosen off the map rather than hard-coded, so a different valley cannot quietly
+  // turn this into a test of refusals. One fuel keeps the price a single number, which is what
+  // makes "quoted and charged" checkable below.
+  const run = await tryPage.evaluate(() => {
+    const b = window.breakline;
+    const w = b.world;
+    const x = Math.round(w.cols * 0.5);
+    const cells = [];
+    let fuel = null;
+    for (let y = Math.round(w.rows * 0.16); cells.length < 30 && y < w.rows * 0.6; y += 1) {
+      const i = y * w.cols + x;
+      if (w.cut[i] !== 0 || w.load[i] <= 0 || b.fire.state[i] !== 0) continue;
+      if (fuel === null) fuel = w.fuel[i];
+      if (w.fuel[i] !== fuel) continue;
+      cells.push({ x, y });
+    }
+    return cells;
+  });
+  const heldBefore = await tryPage.evaluate(() => {
+    const canvas = document.getElementById('map');
+    window.__plain = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
+    return document.querySelectorAll('.toolhelp:not([hidden])').length;
+  });
+  const inert = await tryPage.evaluate(() => {
+    window.breakline.tryLine();
+    return {
+      pressed: document.getElementById('try-line').getAttribute('aria-pressed') === 'true',
+      verbsDisabled: ['tool-cut', 'tool-light', 'tool-mop']
+        .every((id) => document.getElementById(id).disabled),
+      helper: document.querySelector('.toolhelp[data-tool="try"]:not([hidden])') !== null,
+      // What the button means, said on screen rather than in a `title`: with nothing chalked
+      // yet, this is the only place the pencil explains itself to a thumb.
+      gloss: !document.getElementById('try-gloss').hidden,
+    };
+  });
+  // One cell first, to read the price off the page rather than from a copy of the price list,
+  // then as many more as the shift could actually afford.
+  const chalked = await tryPage.evaluate((cells) => {
+    const b = window.breakline;
+    b.chalk(cells[0].x, cells[0].y);
+    const price = b.chalked.metres;
+    const room = Math.max(1, Math.min(cells.length, Math.floor(b.day.labour / price)));
+    for (let k = 1; k < room; k += 1) b.chalk(cells[k].x, cells[k].y);
+    return {
+      ...b.chalked,
+      room,
+      ask: document.getElementById('try-ask').textContent,
+      glossGone: document.getElementById('try-gloss').hidden,
+    };
+  }, run);
+  const painted = await tryPage.evaluate(() => {
+    const canvas = document.getElementById('map');
+    const now = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+    const was = window.__plain.data;
+    let n = 0;
+    for (let i = 0; i < now.length; i += 4) {
+      if (Math.abs(now[i] - was[i]) + Math.abs(now[i + 1] - was[i + 1])
+          + Math.abs(now[i + 2] - was[i + 2]) > 30) n += 1;
+    }
+    return n;
+  });
+  check('the pencil says what it is, marks the cells it was dragged over, offers a price, '
+    + 'and takes the verbs away',
+    inert.pressed && inert.verbsDisabled && inert.helper && inert.gloss
+      && chalked.cells === chalked.room && chalked.metres > 0
+      && painted > 200 && heldBefore === 1 && chalked.glossGone,
+    `${chalked.cells} cells chalked for "${chalked.ask}", ${painted.toLocaleString()} canvas pixels `
+      + `drawn against the same paused minute; verbs inert ${inert.verbsDisabled}, helper `
+      + `swapped ${inert.helper}, gloss handed the row to the price ${chalked.glossGone}`);
+
+  // The refusal has to be visible too: a pencil that marked a burning cell would be promising a
+  // cell the crew would decline to fell into.
+  const refused = await tryPage.evaluate(() => {
+    const b = window.breakline;
+    const alight = b.fire.burningCells[0];
+    const before = b.chalked.cells;
+    b.chalk(alight % b.world.cols, Math.floor(alight / b.world.cols));
+    return {
+      added: b.chalked.cells - before,
+      said: document.getElementById('notes').textContent.includes('trying'),
+    };
+  });
+  check('and it will not mark ground a crew would not fell into, and says why',
+    refused.added === 0 && refused.said,
+    `${refused.added} cells added by chalking a burning one, refusal said ${refused.said}`);
+
+  const look = await tryPage.evaluate(() => {
+    const r = window.breakline.lookAhead();
+    return {
+      tried: r?.tried ?? null,
+      crossed: r?.crossed ?? null,
+      // The card over the map, not the hour's verdict: the look answers a question, and the
+      // answer is said where every other tool answer is said.
+      sentence: document.getElementById('note-card').textContent.replace(/\s+/g, ' '),
+      keySaysChalk: [...document.querySelectorAll('#key span')]
+        .some((s) => s.textContent.includes('tried, not cut')),
+    };
+  });
+  // The comparison has two honest forms, and which one a given minute gets is a fact about the
+  // map, not a choice the page gets to make: a line the fire never reaches changes nothing in
+  // the half hour and must be said as "either way" rather than with a difference invented for
+  // it. This fixture chalks a forest column a kilometre from where the afternoon is actually
+  // going, so the form it must produce is the flat one -- and the flatness is the answer the
+  // player needed, which is the point of the button.
+  check('looked ahead over chalk, the answer is a comparison, and an honest one about this line',
+    look.tried === chalked.room && look.crossed === 0 && look.sentence.includes('tried')
+      && /instead of|either way/.test(look.sentence) && look.keySaysChalk,
+    `${look.tried} cells tried, front crossing ${look.crossed}: ${look.sentence.slice(0, 140)}`);
+
+  // The price offered and the price charged, read off the page's own two numbers.
+  const spent = await tryPage.evaluate(() => {
+    const b = window.breakline;
+    const asked = b.chalked.metres;
+    const marked = b.chalked.cells;
+    const labour = b.day.labour;
+    const opened = b.cutChalk();
+    return {
+      asked, marked, opened, spent: labour - b.day.labour,
+      chalked: b.chalked.cells,
+      off: document.getElementById('try-line').getAttribute('aria-pressed') === 'false',
+      live: ['tool-cut', 'tool-light', 'tool-mop'].every((id) => !document.getElementById(id).disabled),
+      glossBack: !document.getElementById('try-gloss').hidden,
+    };
+  });
+  check('Cut it spends exactly what the chalk offered, and gives the valley and the verbs back',
+    spent.spent === spent.asked && spent.opened === spent.marked && spent.chalked === 0
+      && spent.off && spent.live && spent.glossBack,
+    `${spent.asked} m offered, ${spent.spent} m spent, ${spent.opened} cells opened for real; `
+      + `chalk gone ${spent.chalked === 0}, pencil off ${spent.off}, verbs back ${spent.live}`);
+  check('no console errors from the pencil', tryErrors.length === 0, tryErrors.join(' | '));
+  await tryCtx.close();
 }
 
 // The narrowest phone the page promises to work on, measured for the one thing its layout

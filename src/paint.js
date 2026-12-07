@@ -86,6 +86,17 @@ const CUT_COLOUR = [154, 126, 92];
 // band is the bright one because those cells are the set the run actually reached.
 const FORECAST = [214, 251, 255];
 const FORECAST_WASH = [96, 190, 220];
+// Chalk, not line. A proposed line is the saw's geometry with none of the crew behind it yet,
+// so it borrows neither the line's tan (that means *cut*) nor the forecast's cyan (that means
+// *burnt*): it takes the colour of a mark somebody made on the map, dithered one cell in two so
+// that a pencil line and a cut line cannot be confused at a glance -- which is the one mistake
+// this layer could get away with making, and must not.
+const TRY_COLOUR = [240, 238, 226];
+// The other half of the hatch. Chalk alone is a pale mark, and the two fuels a line gets
+// planned across are pale grass and dark forest: drawn in one tone, the mark disappears into
+// whichever of them it is standing on. So a chalked cell alternates bright and dark, and the
+// boundary of the whole proposal is stroked at screen resolution on top.
+const TRY_SHADE = [22, 20, 17];
 // Ash, not charcoal. Ground that has burnt is a pale grey-brown, and painting it near-black
 // turned the aftermath into a silhouette: at the old [52 45 40] the whole burnt bank sat
 // within 20 of 255 of the page's own background, so the country the fire had spared -- the
@@ -159,6 +170,7 @@ export const MAP_COLOURS = {
   ember: `rgb(${EMBER_COLOUR.join(' ')})`,
   // In this table rather than inline in the key so the swatch is the colour the map draws.
   forecast: `rgb(${FORECAST.join(' ')})`,
+  tried: `rgb(${TRY_COLOUR.join(' ')})`,
 };
 
 /** The ember: one low glow per cell of burnt-out-but-still-hot ground, with no hot core --
@@ -493,6 +505,16 @@ export class Painter {
     this.foreCtx = this.fore.getContext('2d');
     this.forePixels = this.foreCtx.createImageData(world.cols, world.rows);
     this.projection = null;
+    // The pencil layer: ground a crew has not touched, marked because somebody is thinking
+    // about it. Its own canvas for the same reason the forecast has one -- it is not part of
+    // the state the terrain or the state layers are painted from, and it has to survive a
+    // dozen repaints of both without being re-derived.
+    this.tried = null;
+    this.proposal = document.createElement('canvas');
+    this.proposal.width = world.cols;
+    this.proposal.height = world.rows;
+    this.proposalCtx = this.proposal.getContext('2d');
+    this.proposalPixels = this.proposalCtx.createImageData(world.cols, world.rows);
     this.base = null;
     this.gradient = null;
     this.style = MAP_STYLE;
@@ -527,6 +549,92 @@ export class Painter {
     if (this.projection === null) return;
     this.projection = null;
     this.stateDirty = true;
+  }
+
+  /** Show the chalk: `mask` is the page's own cell array, and the painter adds no judgement
+   *  to it -- a cell is either marked or it is not, exactly as the stroke left it. */
+  showProposal(mask) {
+    this.tried = mask;
+    this.paintProposal();
+    this.stateDirty = true;
+  }
+
+  hideProposal() {
+    if (this.tried === null) return;
+    this.tried = null;
+    this.stateDirty = true;
+  }
+
+  /** The pencil's fill, in one pass over the cell grid. See `TRY_COLOUR` for why it hatches. */
+  paintProposal() {
+    const { cols, rows } = this.world;
+    const mask = this.tried;
+    const data = this.proposalPixels.data;
+    let o = 0;
+    for (let y = 0; y < rows; y += 1) {
+      for (let x = 0; x < cols; x += 1) {
+        const marked = mask[y * cols + x] === 1;
+        const bright = (x + y) % 2 === 0;
+        const tone = marked && bright ? TRY_COLOUR : TRY_SHADE;
+        data[o] = tone[0];
+        data[o + 1] = tone[1];
+        data[o + 2] = tone[2];
+        data[o + 3] = marked ? (bright ? 235 : 165) : 0;
+        o += 4;
+      }
+    }
+    this.proposalCtx.putImageData(this.proposalPixels, 0, 0);
+  }
+
+  /**
+   * The chalk's boundary, stroked at screen resolution.
+   *
+   * A 15 m cell is about four CSS pixels on a laptop, so a mark made one cell at a time has no
+   * edge worth looking at: the fill says *somewhere around here*, and what the player is asking
+   * is *where exactly, and how wide*. Two strokes of the same path because a pale line over dry
+   * grass is the same mistake as a dark one over forest, and the pencil gets planned across
+   * both. The dark pass goes underneath at nearly the full width, the chalk over it at one
+   * device pixel less.
+   */
+  strokeProposal(ctx) {
+    const { cols, rows } = this.world;
+    const mask = this.tried;
+    const cell = this.cellPx * this.dpr;
+    const x0 = this.ox * this.dpr;
+    const y0 = this.oy * this.dpr;
+    ctx.save();
+    ctx.lineCap = 'butt';
+    ctx.beginPath();
+    for (let y = 0; y < rows; y += 1) {
+      for (let x = 0; x < cols; x += 1) {
+        if (mask[y * cols + x] !== 1) continue;
+        const left = x0 + x * cell;
+        const top = y0 + y * cell;
+        if (x === 0 || mask[y * cols + x - 1] !== 1) {
+          ctx.moveTo(left, top);
+          ctx.lineTo(left, top + cell);
+        }
+        if (x === cols - 1 || mask[y * cols + x + 1] !== 1) {
+          ctx.moveTo(left + cell, top);
+          ctx.lineTo(left + cell, top + cell);
+        }
+        if (y === 0 || mask[(y - 1) * cols + x] !== 1) {
+          ctx.moveTo(left, top);
+          ctx.lineTo(left + cell, top);
+        }
+        if (y === rows - 1 || mask[(y + 1) * cols + x] !== 1) {
+          ctx.moveTo(left, top + cell);
+          ctx.lineTo(left + cell, top + cell);
+        }
+      }
+    }
+    ctx.strokeStyle = 'rgba(16, 14, 12, 0.8)';
+    ctx.lineWidth = Math.max(2, 2.4 * this.dpr);
+    ctx.stroke();
+    ctx.strokeStyle = `rgb(${TRY_COLOUR.join(' ')})`;
+    ctx.lineWidth = Math.max(1, 1.1 * this.dpr);
+    ctx.stroke();
+    ctx.restore();
   }
 
   /** Fit the whole valley into the element, and keep the backing store honest about the
@@ -670,10 +778,15 @@ export class Painter {
    * is standing now, and a brighter band where its front ends up standing.
    *
    * Cold cyan, deliberately: everything the fire has actually done on this map is warm, and
-   * the one thing a player must not confuse with the front is a prediction of it. The wash is
-   * feathered one cell out so a forecast edge is not a staircase, while the front band is
-   * left hard -- it is the model's own cell set, and softening it would claim less precision
-   * than the run has.
+   * the one thing a player must not confuse with the front is a prediction of it.
+   *
+   * The wash is stippled -- every second cell, at a heavier hand than the flat sheet it
+   * replaced -- because a translucent sheet over the valley turned the fuel colours into a
+   * fog the player still had to read through, and it looked like weather rather than like an
+   * argument. A screen of dots carries the same area at a lower cost to the ground underneath
+   * and says "this is drawn, not there" in the language of an old map. The front band stays
+   * solid: those cells are the set the run reached, and softening them would claim less
+   * precision than the model has.
    */
   paintProjection() {
     const { cols, rows } = this.world;
@@ -685,20 +798,8 @@ export class Painter {
       for (let x = 0; x < cols; x += 1) {
         const i = y * cols + x;
         const standing = front[i] === 1;
-        let tone = standing ? 0.88 : 0;
-        if (!standing) {
-          if (wash[i] === 1) {
-            tone = 0.21;
-          } else {
-            // One cell of halo, so the edge of a prediction is drawn as an edge.
-            for (let d = 0; d < 4 && tone === 0; d += 1) {
-              const nx = x + [0, 1, 0, -1][d];
-              const ny = y + [-1, 0, 1, 0][d];
-              if (nx < 0 || ny < 0 || nx >= cols || ny >= rows) continue;
-              if (wash[ny * cols + nx] === 1) tone = 0.09;
-            }
-          }
-        }
+        const dotted = wash[i] === 1 && (x + y) % 2 === 0;
+        const tone = standing ? 0.88 : dotted ? 0.34 : 0;
         const toneRgb = standing ? FORECAST : FORECAST_WASH;
         data[o] = toneRgb[0];
         data[o + 1] = toneRgb[1];
@@ -929,6 +1030,12 @@ export class Painter {
     // brightest thing on the map, and the wash belongs under it.
     if (this.projection !== null) {
       ctx.drawImage(this.fore, this.ox * this.dpr, this.oy * this.dpr, w, h);
+    }
+    // The chalk goes over the forecast: what the player is thinking about has to stay legible
+    // on top of the future it is being thought about.
+    if (this.tried !== null) {
+      ctx.drawImage(this.proposal, this.ox * this.dpr, this.oy * this.dpr, w, h);
+      this.strokeProposal(ctx);
     }
 
     const cell = this.cellPx * this.dpr;

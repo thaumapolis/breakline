@@ -9,9 +9,9 @@
  * this goes red at the first differing cell instead of quietly showing a player a future that
  * was never theirs.
  */
-import { CELL, CONSUMABLE_LOAD, FUEL, makeWorld } from '../src/world.js';
+import { CELL, CONSUMABLE_LOAD, FUEL, cutCostMetres, makeWorld } from '../src/world.js';
 import { advance, BURNING, BURNT, Fire } from '../src/fire.js';
-import { Day } from '../src/day.js';
+import { Day, LABOUR_START } from '../src/day.js';
 import { Foresight, LOOK_AHEAD_MINUTES } from '../src/foresight.js';
 
 let failures = 0;
@@ -180,6 +180,65 @@ console.log('a line you have already cut is in the look');
     `${cut.beyond} cells east of the break, front at x ${cut.farthest}, `
       + `${cut.said.extraHa.toFixed(1)} ha, ${cut.opened} m of crew -- the same minute, `
       + 'one line different');
+}
+
+console.log('');
+console.log('a chalked line is cut in the copy, and nowhere else');
+{
+  // The same forest wall the pencil exists for: the question is "would a line here hold", so
+  // one minute has to answer twice -- the copy with the proposal in it, the copy without -- and
+  // the difference between the two answers has to be the line and nothing else. The proposal is
+  // three columns, which is the width the page offers, across the front.
+  const X = 25;
+  const build = (proposal) => {
+    const world = makeWorld(11, 60, 40);
+    for (let i = 0; i < world.count; i += 1) {
+      world.fuel[i] = FUEL.FOREST;
+      world.load[i] = CONSUMABLE_LOAD[FUEL.FOREST];
+    }
+    const day = new Day(world, { seed: 7, strike: { at: 99, cell: null } });
+    const fire = new Fire(world, { seed: 13 });
+    for (let y = 4; y < 36; y += 1) fire.ignite(y * world.cols + 3, day.table);
+    advance(day, fire, 2 * 3600);
+    const cells = [];
+    for (let y = 4; y < 36; y += 1) {
+      for (let x = X; x < X + 3; x += 1) cells.push(y * world.cols + x);
+    }
+    const foresight = new Foresight(world, { fireSeed: 13 });
+    foresight.take(world, day, fire);
+    const put = proposal ? foresight.propose(cells) : { cells: [], metres: 0 };
+    const said = foresight.project(LOOK_AHEAD_MINUTES);
+    // The forecast's own picture east of the line: ground the copy takes (the wash) and the
+    // front standing on it, since a projection that ends with its head on a cell has still
+    // reached that cell.
+    let east = 0;
+    for (let y = 0; y < world.rows; y += 1) {
+      for (let x = X + 3; x < world.cols; x += 1) {
+        const i = y * world.cols + x;
+        if (foresight.wash[i] === 1 || foresight.front[i] === 1) east += 1;
+      }
+    }
+    return { day, world, put, said, east, ask: cells.length * cutCostMetres(FUEL.FOREST) };
+  };
+  const none = build(false);
+  const line = build(true);
+  check('the copy takes the proposal whole and prices it off the crew\'s own list',
+    line.put.cells.length === 96 && line.put.metres === line.ask,
+    `${line.put.cells.length} cells taken, ${line.put.metres} m against ${line.ask} m `
+      + `at the forest price of ${cutCostMetres(FUEL.FOREST)} m a cell`);
+  check('and the pencil spends nothing on the valley it was drawn over',
+    line.day.labour === LABOUR_START && line.world.cut[line.put.cells[0]] === 0
+      && line.day.cutMetres === 0,
+    `crew ${line.day.labour} of ${LABOUR_START} left, ${line.day.cutMetres / CELL} m of line opened `
+      + `on the live day, first chalked cell cut=${line.world.cut[line.put.cells[0]]}`);
+  check('with the line in the copy the front crosses none of it, and none of the ground east of it goes',
+    line.said.crossed === 0 && line.said.proposed === 96 && line.east === 0 && none.east > 0,
+    `${line.said.crossed} of ${line.said.proposed} chalked cells crossed, ${line.east} forecast `
+      + `cells reached east of the line against ${none.east} with nothing cut, `
+      + `${line.said.extraHa.toFixed(1)} ha against ${none.said.extraHa.toFixed(1)} ha`);
+  check('and a look with no chalk says nothing about a line it was never given',
+    none.said.crossed === null && none.said.proposed === null,
+    `crossed ${none.said.crossed}, proposed ${none.said.proposed}`);
 }
 
 console.log('');

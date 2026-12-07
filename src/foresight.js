@@ -11,7 +11,7 @@
  * the claim is pinned by a test in `tests/foresight.test.mjs`: run the shadow thirty minutes,
  * run the real day the same thirty minutes, and the two fronts are the same cells.
  */
-import { makeWorld } from './world.js';
+import { cutCostMetres, makeWorld } from './world.js';
 import { advance, BURNT, BURNING, Fire } from './fire.js';
 import { Day, nearestThreat } from './day.js';
 
@@ -40,6 +40,10 @@ export class Foresight {
     // Whether the lightning still had to come down when the copy was made, so the run can
     // say if it came down *inside* the picture rather than before it.
     this.strikePending = false;
+    // The line the player is only thinking about, as the copy's own cell list -- cells the
+    // shadow day agreed to open. Null when there is no proposal, which is a different answer
+    // from a proposal of zero cells.
+    this.proposed = null;
   }
 
   /** Copy the live afternoon across: the ground, the fire, the clock, and the ember draw. */
@@ -96,9 +100,45 @@ export class Foresight {
       this.already[i] = fire.state[i] === BURNT || fire.state[i] === BURNING ? 1 : 0;
     }
     this.strikePending = day.stuck;
+    this.proposed = null;
     this.stoodAt = this.day.houses.filter((h) => !h.lost).map((h) => h.name);
     this.haAt = fire.burntArea / 10000;
     return this;
+  }
+
+  /**
+   * Cut a line the player is only *thinking about* into the copy, before it runs.
+   *
+   * The shadow cuts with `Day.cutAt` and a crew that can afford it, so the legality is the
+   * model's own -- alight ground and bare rock are refused there for the same reasons they
+   * are refused live -- and nothing in this file decides by itself what a line is. That is
+   * what makes the answer mean "what that line would do" rather than "what a guess about
+   * that line would do".
+   *
+   * Returns the cells the copy took and what they would ask of the live crew, which is the
+   * number the page then offers to spend. Refused cells are in neither.
+   */
+  propose(cells) {
+    const day = this.day;
+    if (day === null) {
+      throw new Error('Foresight.propose before Foresight.take: there is no copied afternoon to cut');
+    }
+    const bank = day.labour;
+    day.labour = Number.POSITIVE_INFINITY;
+    const took = [];
+    let metres = 0;
+    for (const i of cells) {
+      // Priced before the cut, because a cell that has been opened has no fuel left to price.
+      const price = cutCostMetres(this.world.fuel[i]);
+      const r = day.cutAt(i, this.fire);
+      if (r.metres > 0) {
+        took.push(i);
+        metres += price;
+      }
+    }
+    day.labour = bank;
+    this.proposed = took;
+    return { cells: took, metres };
   }
 
   /**
@@ -133,6 +173,13 @@ export class Foresight {
       threat: nearestThreat(this.fire, day),
       crowning: this.fire.tally().crowning,
       struck: this.strikePending && day.stuck === false ? day.strike.cell : null,
+      // How many cells of the proposed line the copy's own fire ended up standing on or
+      // having eaten. Zero is the line holding everywhere; anything else is the fire having
+      // reached across it, cell by cell, which is the claim the pencil is asking about.
+      proposed: this.proposed === null ? null : this.proposed.length,
+      crossed: this.proposed === null
+        ? null
+        : this.proposed.reduce((n, i) => n + (state[i] === BURNT || state[i] === BURNING ? 1 : 0), 0),
     };
     this.day = null;
     return this.result;

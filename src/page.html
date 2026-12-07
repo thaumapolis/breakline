@@ -228,12 +228,18 @@ button[aria-pressed="true"] { border-color: #8a6a2c; background: #3a2c17; color:
    is why it is a figure and not a sentence; the dimming is the comparison made for you, and
    it stays a *dim* rather than a lock, because a narrow line is still worth cutting when the
    crew cannot afford anything else and half a line beats none. */
-/* A chip rather than bare text: the row wraps whenever the rail is narrow -- a phone on its
-   side, a 1024-wide laptop -- and bare text on the wrapped line read as the opening words of
-   the paragraph under it, which is a different sentence about a different number. Enclosed, it
-   stays with the two buttons whatever width they are laid out at. */
-#line-need { font-size: 12.5px; color: var(--ember); font-variant-numeric: tabular-nums;
+/* Three chips under one rule, because they are the same object: a figure that belongs to the
+   row it sits in. A row wraps whenever the rail is narrow -- a phone on its side, a 1024-wide
+   laptop -- and bare text on a wrapped line reads as the opening words of the helper paragraph
+   under it, which is a sentence about something else. Enclosed, a chip stays with its buttons at
+   any width. `#line-need` and `#try-ask` are prices in the crew's own metres, amber because a
+   price can be a warning; `#try-gloss` is what **Try a line** does, dim because it is a promise
+   and not a number, and on screen rather than in a `title` because a title is invisible under a
+   thumb. */
+.need, #try-gloss { font-size: 12.5px; font-variant-numeric: tabular-nums;
   border: 1px solid var(--hair); border-radius: 999px; background: var(--panel-2); padding: 5px 11px; }
+#line-need, #try-ask { color: var(--ember); }
+#try-gloss { color: var(--ink-dimmer); }
 #brush-row button.dimmed { color: var(--ink-dimmer); border-color: #4a3c2a; }
 button.big { min-height: 50px; font-weight: 600; }
 button:disabled { opacity: .55; cursor: default; }
@@ -402,6 +408,26 @@ footer a { color: var(--ember); }
                wrong. -->
           <span id="line-need" class="need" hidden></span>
         </div>
+        <!-- The pencil. A line is the one thing on this map that can cost a third of the shift
+             and still be wrong, and until now the only way to learn whether one would hold was
+             to spend the crew and watch it fail. This marks the cells the saw would open, at the
+             width set above, and spends nothing; **Look ahead** then runs the copy of the
+             afternoon with the line already in it and says whether the front crosses it and what
+             the fire does instead. Its own row rather than a fourth chip in the tool row, because
+             it is not a fourth thing you do to the valley -- it is the saw's decision, taken
+             twice. The controls after it appear only once there is chalk on the map to spend or
+             to wipe off. -->
+        <div class="row" id="try-row" style="margin-top:7px">
+          <button id="try-line" aria-pressed="false"
+            title="Mark a line with chalk, without cutting it, to see what it would do">Try a line</button>
+          <!-- On only while the map is clean. Once there is chalk the price chip takes this
+               slot, so the row never carries two of them and the space under the width row is
+               never empty in either state. -->
+          <span id="try-gloss">drawn in chalk &middot; nothing spent</span>
+          <span id="try-ask" class="need" hidden></span>
+          <button id="try-cut" hidden>Cut it</button>
+          <button id="try-clear" hidden>Erase</button>
+        </div>
         <!-- One helper for the tool that is actually pressed. The mop's paragraph used to sit
              under all three buttons, which told a first-timer that the saw works from a fire
              scar and that a mop has a line width. The scar is two tones now -- pale ash where
@@ -409,6 +435,10 @@ footer a { color: var(--ember); }
              contradicts the rest: the sentence has to match the picture, so it names the thing
              the three have in common instead. -->
         <p class="toolhelp" data-tool="cut">Drag across the country to open line. What a cell costs is what grows on it &mdash; <b>15 m</b> of crew through grass, <b>28.5 m</b> through heath, <b>51 m</b> through forest &mdash; and how wide the line has to be comes from the flame in front of it, at <b>1.5 flame lengths</b>: the amber figure beside <b>Line width</b> is that number now, and a button dimmed under it will not hold.</p>
+        <!-- The pencil's own sentence, shown in place of the tool's while the chalk is up: what
+             it marks, what it will ask for, and -- the thing a real cut cannot promise -- that
+             none of it has been spent. -->
+        <p class="toolhelp" data-tool="try" hidden>Nothing is spent while the chalk is up. Drag to mark the cells the saw would open, at the width set above &mdash; the pencil will not mark ground a crew would refuse to fell into. Press <b>Look ahead</b> and a copy of the afternoon runs with your line already in it: the sentence then says whether the front crosses your chalk and what the fire does instead. <b>Cut it</b> spends the crew for real; <b>Erase</b> gives you the afternoon as it was.</p>
         <p class="toolhelp" data-tool="light" hidden>Tap to put fire on the ground yourself, so that when the wind turns there is nothing left for it to eat. It runs with the wind you have rather than the one you are waiting for, and it spends only fuel &mdash; the crew does not work it.</p>
         <p class="toolhelp" data-tool="mop" hidden>Work the edge where it leans on ground with nothing left on it &mdash; your line, yesterday&rsquo;s scar, bare rock &mdash; and only where the flame stands under <b>1.2 m</b>, which is as close as a person with hand tools can stand. A cell of edge costs <b>15 m</b> of crew whatever it grows, so every cell cooled is a cell of line not cut.</p>
         <div class="meter" style="margin-top:8px" aria-hidden="true"><i id="labour-bar" style="width:100%"></i></div>
@@ -452,6 +482,7 @@ footer a { color: var(--ember); }
       <h3>How the day goes</h3>
       <p>The day runs from 09:00 to 19:00 and starts with nothing alight: lightning finds the ridge around 10:18, and where it lands is the hand you are dealt. The clock is under the map, <code>space</code> pauses, and <b>Next day</b> moves the season on &mdash; press it in the middle of a day if the forecast is bad and you would rather spend the crew on the next one.</p>
       <p><b>Look ahead</b> answers the question the map cannot: where the fire will be if nobody does anything else. Press it and the day pauses while a copy of the valley &mdash; same ground, same fuel, same forecast hour by hour, same ember draw &mdash; runs the next half hour without you in it. The cold wash is ground that goes in that time; the bright line is where the front will be standing when it stops. This is not a rule of thumb painted on the map: it is the same model the fire is running now, run forward, which is why the page can name a distance &mdash; looked ahead at 13:30 on the day this valley was made, the head stands 535 m from the mill &mdash; and be wrong only about what you decide to do. Cut anything and the look ends by itself, because the answer just changed; press it again, or <code>L</code>, to come back to now.</p>
+      <p><b>Try a line</b> is one decision taken twice: once in chalk, once in steel. Press it and the three verbs go quiet, because a drag now means one thing only &mdash; it marks the cells the saw <i>would</i> open, at the width set above, and spends nothing. The chip beside it counts them and prices them in the crew&rsquo;s own units, <code>10 cells &middot; 510 m</code>, and prices them honestly even when the shift cannot pay: <code>14 cells &middot; 714 m of 520 m</code>. With chalk on the map, <b>Look ahead</b> runs its copy of the afternoon <i>with your line already in it</i> and answers in one sentence: whether the front crosses the chalk, and what the fire does with the line in, against what it does without. <b>Cut it</b> then sends the crew through the same door a drag goes through and charges exactly what the chalk quoted &mdash; no more, and no discount for having asked.</p>
       <p>You have <b>one crew and one shift</b>: 520 metres of line, spent as you cut, and not regained today, and the saw only works on ground that is not burning. You cannot fell into a flame, and a line cut underneath a fire is not a line: the crowns reach across it and the ground beside it is already alight. Cutting is not the same price everywhere &mdash; a 15 m cell of grass costs 15 m of crew, heath costs 28.5, and forest costs 51, because felling a eucalypt by hand is what it is. So 520 m buys about 34 cells of grass line or 10 cells of forest line, and <i>where</i> you cut is a decision as much as <i>that</i> you cut. The green bar under the tools is what is left. Where forest is the problem, the torch is usually cheaper than the saw: burn the fuel off before the fire gets to it, and the fire that arrives has nothing to eat.</p>
       <p><b>The third tool is the mop.</b> A line stops the flame, but the ground along the inside of it is still alight, and alight ground goes on lighting the ground next to it even after its flame has dropped. That is how a fire gets round the end of a line, and how it is still going when you wake up tomorrow. <b>Cool the edge</b> puts that ground out: the cells a crew can reach from black ground &mdash; your line, yesterday&rsquo;s scar, bare rock &mdash; with a flame under <b>1.2 m</b>, which is the US wildland fire service&rsquo;s limit for a direct attack by people using hand tools. Four feet of flame radiates enough to injure a person standing in the open, in the <a href="https://npshistory.com/publications/fire/wildland-fire-suppression-tactics-ref-guide-1996.pdf" rel="noopener">suppression tactics guide</a> and in the <a href="https://www.nifc.gov/sites/default/files/redbook/archive/2000redbook.pdf" rel="noopener">standards that followed it</a>. A cell of edge costs <b>15 m</b> of crew whatever it grows, because the mop fells nothing: pricing it at the felling rate left a crew able to afford 10 cells of the 106 it could reach, all of them in the forest where lines are the problem. The limit is what gives the tool its shape. At nine o&rsquo;clock, in the damp, a freshly lit grass cell stands a flame under the limit and you can work it; by fourteen hundred the same fuel lights at 4.5 m, and you cannot. Both halves are measured in <code>tests/day.test.mjs</code>, because the whole tool is the gap between them. What the mop cannot do is touch a head fire or the leading edge of one &mdash; there is no black ground to stand on there, and that is not the game being mean, it is what a mop is.</p>
       <p><b>So: you cannot put out an afternoon fire, and the mop is not a way to fight a big one.</b> Measured on the valley exactly as it ships, a crew that cools every cell it can reach from nine o&rsquo;clock onward &mdash; 34 cells, 510 m of its 520 m, the whole shift on the swatter &mdash; ends the day at the same 283 hectares as a crew that never touches it. That is the honest size of one hand crew against a crowning front, and this page would rather tell you so than dress the tool up. What the mop <i>is</i> for is ground that is still small: the cell you lit yourself with the torch ten minutes ago, the inside edge of a line you have already held, the ground that would otherwise still be alight when you wake up tomorrow. It is a way of being early, and the forecast strip tells you when early is.</p>
