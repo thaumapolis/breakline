@@ -8,7 +8,7 @@ A valley, a hot afternoon forecast, and the firebreaks you cut before the wind t
 
 **▶ [Play it now](https://thaumapolis.github.io/breakline/)** — no install, no network, nothing to build. That link and [`index.html`](index.html) are the same committed file; opening it from disk behaves identically and asks for nothing at all.
 
-![12:30 on the shipped day. The bright ring is a fire lit by the torch ninety minutes earlier -- 23 ha gone, a 10.3 m flame that wants 15 m of line, a head at 23.5 m/min, wind 25 km/h with the grass at 8% -- and the mill stands at its inner edge with its amber ring on. None of the crew's 520 m has been spent, and the two numbers under the other two names are what they still have to fell: 2 cells and 8. The map is 3.3 km across](docs/thumb.png)
+![12:30 on the shipped day. The bright ring is a fire lit by the torch ninety minutes earlier -- 23 ha gone, a 10.3 m flame that wants 15 m of line, a head at 23.5 m/min, wind 25 km/h with the grass at 8% -- and the mill stands at its inner edge with its amber ring on. None of the crew's 520 m has been spent, and the other two places price what they still owe in the crew's own units: `2 to clear · 57 m` at the lower farm, `8 to clear · 341 m` at the ridge hut. The map is 3.3 km across](docs/thumb.png)
 
 ![The same fire half an hour later, 57 ha in: the column lies the way the air is moving, its dense end stands over the head, and the contours still read through it. The mill is inside it, because nothing was ever cut there, while the lower farm across the grass belt still has 2 cells to clear and its ring on -- head fire 32.8 m/min, flame 12.1 m, 18 m of line wanted, and still no crew spent](docs/plume.jpg)
 
