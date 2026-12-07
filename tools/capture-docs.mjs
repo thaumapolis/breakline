@@ -86,7 +86,7 @@ const CHALK_CELLS = 34;
 
 // `note` is what each figure does with the answer line over the map.
 //
-// The documentary three and the thumbnail are `quiet`: that line is a five-second answer to a
+// The documentary three and the thumbnail are `quiet`: that line is a timed answer to a
 // gesture nobody made in a figure, so leaving it up would make the picture a fact about how
 // long the run had taken since the day last spoke. `refusal` is the opposite -- the answer is
 // the subject -- and it is the one gesture the page refuses in front of you, because the
