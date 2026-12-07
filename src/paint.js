@@ -391,7 +391,14 @@ const MAP_STYLE = {
    *  a net that buries the four colours -- that picture, not a guess, sets the floor. A 360 px
    *  phone is 4.22 device pixels per cell and reads as a boundary line, and the 390 px one is
    *  4.6. Below the floor the colour step is the boundary and no line is drawn: a line nobody can
-   *  resolve is noise laid over the country it describes. */
+   *  resolve is noise laid over the country it describes.
+   *
+   *  Read that as a density, not as a device, because it costs the plain laptop its line too. At
+   *  a ratio of 1 the valley is 3.32 device pixels per cell and no hairline is drawn there, and
+   *  that is the judgement off the two pictures rather than an oversight: at 3.32 the lines make
+   *  the country busier without making one patch easier to place, and the one- and two-cell pale
+   *  specks -- bare rock, the narrow heath bands -- go from colour to dark grit. A ratio of 2 on
+   *  the same window is 6.65 and takes the line gladly. */
   fuelEdgePx: 1,
   fuelEdgeInk: [14, 12, 10, 0.42],
   fuelEdgeMinCell: 4,
