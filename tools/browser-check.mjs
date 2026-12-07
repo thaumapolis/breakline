@@ -1686,6 +1686,78 @@ for (const viewport of VIEWPORTS) {
   await tryCtx.close();
 }
 
+// Where the answer sits. The pencil's comparison is the longest thing the page says and it is
+// about chalk on the map, so a card pinned to the bottom of the picture spent fourteen seconds
+// on a phone covering the very line it was describing -- the answer hid its own subject. The
+// rule is that the card takes the edge that hides fewer chalked cells, and these three screens
+// are the three ways that can go wrong: upright, where the card is half the valley; sideways;
+// and wide, where the hour bar floats over the top edge the card would move to.
+{
+  for (const vp of VIEWPORTS) {
+    const placeCtx = await browser.newContext({
+      viewport: { width: vp.width, height: vp.height }, deviceScaleFactor: vp.dpr,
+      hasTouch: vp.touch, isMobile: vp.touch,
+    });
+    const placePage = await placeCtx.newPage();
+    await placePage.goto(pageUrl);
+    await placePage.waitForFunction(() => window.breakline !== undefined, { timeout: 20000 });
+    const place = await placePage.evaluate(() => {
+      const b = window.breakline;
+      const w = b.world;
+      b.reset();
+      b.speed(0);
+      b.step(4.5 * 3600);
+      b.tryLine();
+      // A level line low on the map: the shape a player chalks along a front. The lowest row
+      // in the bottom half that will hold fourteen cells, so this is the placement's hardest
+      // case on whatever valley the seeds made, not a row chosen by eye.
+      let best = [];
+      for (let y = Math.round(w.rows * 0.9); y >= Math.round(w.rows * 0.5) && best.length < 14; y -= 1) {
+        const row = [];
+        for (let x = Math.round(w.cols * 0.05); row.length < 16 && x < w.cols * 0.45; x += 1) {
+          const i = y * w.cols + x;
+          if (w.cut[i] !== 0 || w.load[i] <= 0 || b.fire.state[i] !== 0) continue;
+          row.push([x, y]);
+        }
+        if (row.length > best.length) best = row;
+      }
+      for (const [x, y] of best) b.chalk(x, y);
+      b.lookAhead();
+      const card = document.getElementById('note-card');
+      const scene = card.parentElement.getBoundingClientRect();
+      const box = card.getBoundingClientRect();
+      const bar = document.querySelector('.clockbar').getBoundingClientRect();
+      const cv = document.getElementById('map').getBoundingClientRect();
+      const kx = cv.width / w.cols;
+      const ky = cv.height / w.rows;
+      const inX = best.filter(([x]) => cv.left + (x + 1) * kx > box.left
+        && cv.left + x * kx < box.right).length;
+      const under = best.filter(([x, y]) => cv.left + (x + 1) * kx > box.left
+        && cv.left + x * kx < box.right && cv.top + (y + 1) * ky > box.top
+        && cv.top + y * ky < box.bottom).length;
+      return {
+        cells: best.length, row: best.length > 0 ? best[0][1] : -1,
+        visible: !card.hidden,
+        text: card.textContent.replace(/\s+/g, ' ').slice(0, 60),
+        inX, under,
+        edge: box.top - scene.top < scene.bottom - box.bottom ? 'high' : 'low',
+        barOverlap: Math.round(Math.max(0, Math.min(box.bottom, bar.bottom) - Math.max(box.top, bar.top))
+          * Math.max(0, Math.min(box.right, bar.right) - Math.max(box.left, bar.left))),
+        inside: box.left >= scene.left - 1 && box.right <= scene.right + 1
+          && box.top >= scene.top - 1 && box.bottom <= scene.bottom + 1,
+      };
+    });
+    check(`the answer leaves the chalk it is talking about in sight (${vp.name})`,
+      place.cells >= 14 && place.visible && place.inX === place.cells && place.under === 0
+        && place.edge === 'high' && place.barOverlap === 0 && place.inside
+        && /tried/.test(place.text),
+      `${place.cells} cells along row ${place.row}, all ${place.inX} of them in the card's own `
+        + `column: card ${place.edge}, ${place.under} of them under it, hour bar overlap `
+        + `${place.barOverlap} px squared, inside the picture ${place.inside}, "${place.text}"`);
+    await placeCtx.close();
+  }
+}
+
 // The narrowest phone the page promises to work on, measured for the one thing its layout
 // trades away: room above the fold. Six buttons do not share 322 px at 13 px mono, so the
 // pace row here is deliberately two lines -- 465-558, measured -- and what has to survive is

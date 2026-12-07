@@ -85,6 +85,11 @@ canvas#map { display: block; width: 100%; height: auto; aspect-ratio: 22 / 15; t
 .notecard.warn { border-left-color: var(--flame); }
 .notecard.bad { border-left-color: var(--bad); }
 .notecard time { font-family: var(--mono); font-size: 12.5px; color: var(--ink-dimmer); margin-right: 7px; }
+/* The card can sit on either edge of the country. The bottom is where it belongs -- an answer
+ * to a gesture appears where the finger just was -- and the top is for the case where the
+ * sentence is about chalk you drew: `app.js` lays out both edges, counts the chalked cells each
+ * one covers, and keeps the bottom unless the top hides fewer of them. */
+.notecard.high { top: 8px; bottom: auto; }
 
 /* A phone in either orientation. These sit after the rules they undo -- a media query adds
  * no specificity of its own, and the same declarations written above the base rules simply

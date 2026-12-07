@@ -559,7 +559,72 @@ export function boot() {
   }
 
   /**
-   * Put the newest thing the day said on the map, for a few seconds.
+   * How many chalked cells the answer card, as it is laid out right now, would be covering.
+   *
+   *  Both counts and both positions are measured off boxes the page has really laid out, so no
+   *  inset, card height or bar height is copied out of the stylesheet to live here as a number
+   *  that can disagree with it. A hidden card has no box and covers nothing, which is the right
+   *  answer for the many notes said with no chalk on the map.
+   */
+  function chalkUnderCard(card) {
+    if (chalkCells.length === 0 || card.hidden) return 0;
+    const scene = card.parentElement.getBoundingClientRect();
+    const box = card.getBoundingClientRect();
+    const kx = scene.width / world.cols;
+    const ky = scene.height / world.rows;
+    let under = 0;
+    for (const i of chalkCells) {
+      const x = i % world.cols;
+      const y = (i - x) / world.cols;
+      const cx = (x + 0.5) * kx;
+      const cy = (y + 0.5) * ky;
+      if (cx >= box.left - scene.left && cx <= box.right - scene.left
+        && cy >= box.top - scene.top && cy <= box.bottom - scene.top) under += 1;
+    }
+    return under;
+  }
+
+  /**
+   * Push a card sitting on the top edge clear of the hour bar.
+   *
+   *  On a wide window the bar floats over the picture; on a phone it has gone below it. The
+   *  stylesheet already says which of the two it is doing -- `absolute` there, `static` here --
+   *  so that is what this reads, instead of a second copy of the breakpoint that would have to
+   *  be kept in step with the first.
+   */
+  function clearHourBar(card) {
+    const bar = document.querySelector('.clockbar');
+    if (getComputedStyle(bar).position !== 'absolute') return;
+    const cardBox = card.getBoundingClientRect();
+    const barBox = bar.getBoundingClientRect();
+    if (cardBox.bottom <= barBox.top) return;
+    card.style.top = `${card.offsetTop + Math.round(barBox.bottom - cardBox.top)}px`;
+  }
+
+  /**
+   * Put the answer on the edge of the country that leaves the chalk in sight.
+   *
+   *  The pencil's comparison is the longest sentence the page says, and on a phone held upright
+   *  the card is about half the height of the valley: pinned to the bottom it covered the very
+   *  line it was describing. So both edges are laid out and counted and the better one kept,
+   *  with the bottom winning a tie -- a card that changed sides for no reason would cost more
+   *  than one that covers a little of a plan you can already see the ends of.
+   */
+  function placeNoteCard(card) {
+    const settle = (high) => {
+      card.classList.toggle('high', high);
+      card.style.top = '';
+      if (high) clearHourBar(card);
+    };
+    settle(false);
+    if (chalkCells.length === 0) return;
+    const coveredLow = chalkUnderCard(card);
+    settle(true);
+    settle(chalkUnderCard(card) < coveredLow);
+  }
+
+  /**
+   * Put the newest thing the day said on the map, on the edge of the country that leaves your chalk in sight.
    *
    * The log holds it either way, but the log is below the map on a phone and below the fold in
    * the rail on a laptop, so on the machine with the least spare height the player never sees
@@ -577,6 +642,7 @@ export function boot() {
     time.textContent = clock(note.hour);
     card.append(time, document.createTextNode(note.text));
     card.hidden = false;
+    placeNoteCard(card);
     clearTimeout(noteTimer);
     noteUpForMs = Math.round(noteSeconds(note.text) * 1000);
     noteTimer = setTimeout(() => { card.hidden = true; }, noteUpForMs);
