@@ -1127,6 +1127,66 @@ for (const viewport of VIEWPORTS) {
         + `${ledger.played} ha) -- ${ledger.rows.join(' / ')}`);
   }
 
+  // What each place still has to have cleared is the one number on the map that answers a
+  // question the player is actually asking, and it comes out of the model rather than off a
+  // dial: the list beside the map, the line under the name, and the arithmetic have to be the
+  // same fact. Then the two behaviours that make it worth reading: it falls as the crew cuts,
+  // and it widens as the afternoon dries the fuel out.
+  await fresh();
+  const clearance = await page.evaluate(() => {
+    const b = window.breakline;
+    const w = b.world;
+    const read = () => [...document.querySelectorAll('#houses .house')].map((row) => row.querySelector('.s').textContent);
+    const model = () => b.day.houses.map((h) => b.day.exposure(h));
+    const rows = read();
+    const dry = model();
+    // The narrowest ask in the valley, ringed to the width it asks for.
+    let target = null;
+    for (const h of b.day.houses) {
+      const need = b.day.exposure(h);
+      if (target === null || need.standing < target.need.standing) target = { h, need };
+    }
+    const before = target.need.standing;
+    const opened = [];
+    for (let dy = -target.need.cells; dy <= target.need.cells; dy += 1) {
+      for (let dx = -target.need.cells; dx <= target.need.cells; dx += 1) {
+        if (dx === 0 && dy === 0) continue;
+        const x = target.h.x + dx;
+        const y = target.h.y + dy;
+        if (x < 0 || y < 0 || x >= w.cols || y >= w.rows) continue;
+        const i = y * w.cols + x;
+        if (w.cut[i] === 1 || w.load[i] <= 0 || w.fuel[i] === 0) continue;
+        b.cut(x, y);
+        if (w.cut[i] === 1) opened.push(i);
+      }
+    }
+    const after = b.day.exposure(target.h);
+    const rowsAfter = read();
+    b.step(4.5 * 3600);
+    const afternoon = b.day.houses.map((h) => b.day.exposure(h).cells);
+    return {
+      rows, model: dry.map((e) => e.standing), widths: dry.map((e) => e.cells),
+      before, opened: opened.length, afterStanding: after.standing,
+      rowAfter: rowsAfter[b.day.houses.indexOf(target.h)], name: target.h.name,
+      morning: dry.map((e) => e.cells), afternoon,
+    };
+  });
+  const agrees = clearance.rows.every((text, i) => text === (clearance.model[i] === 0
+    ? 'bare' : `${clearance.model[i]} to clear`));
+  check(`${viewport.name}: every place's clearance is the model's own count`,
+    agrees && clearance.widths.every((c) => c >= 1),
+    `${clearance.rows.join(' / ')} against the model's ${clearance.model.join(' / ')}, at `
+      + `${clearance.widths.join('/')} cells wide`);
+  check(`${viewport.name}: the count falls as the crew works, and the place reads bare`,
+    clearance.before > 0 && clearance.opened === clearance.before
+      && clearance.afterStanding === 0 && clearance.rowAfter === 'bare',
+    `${clearance.name}: ${clearance.before} cells asked for, ${clearance.opened} opened, `
+      + `${clearance.afterStanding} left, the row says "${clearance.rowAfter}"`);
+  check(`${viewport.name}: the same place asks for more ground as the air dries`,
+    clearance.afternoon.some((c, i) => c > clearance.morning[i]),
+    `morning ${clearance.morning.join('/')} cells against half past one `
+      + `${clearance.afternoon.join('/')} cells`);
+
   // A line is worth what the fire came up to it for, and the close card prints both numbers,
   // so both are tested here. The country makes this awkward on purpose, and the fixture has to
   // be built around it: a hand crew cannot fell into flame, and no cell of standing fuel ever

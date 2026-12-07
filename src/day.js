@@ -11,7 +11,7 @@
  * something the simulation is not doing.
  */
 
-import { CELL, FUEL } from './world.js';
+import { CELL, CONSUMABLE_LOAD, FUEL } from './world.js';
 import { BREAK_FLAME_LENGTHS, BURNING, FMC_DRIEST, buildTable, isBlack, metresPerMinute, moistureFactor } from './fire.js';
 import { clock, dayMoisture, weatherAt } from './weather.js';
 
@@ -84,6 +84,15 @@ export function lineMetresUnderFire(world) {
   }
   return cells * CELL;
 }
+
+/** Cells around a building that are asked about when its clearance is worked out.
+ *
+ *  Four, which is sixty metres -- the same distance the ember rule uses, and deliberately so:
+ *  the ground that decides what a place needs is the ground a fire could be standing on when it
+ *  is close enough to matter to that place. Wider, and a place on the edge of the forest would
+ *  ask for a line no hand crew could ever afford, which the model already says in the price.
+ */
+const CLEARANCE_YARD = 4;
 
 /** How far ahead of the reach a ring appears, as a multiple of that reach. Twenty is the
  *  distance the front can cross in the time it takes a crew to finish a line: at the top
@@ -275,10 +284,76 @@ export class Day {
     this.noteSeq = 0;
     this.outcome = null;
     this.fire = null;
+    // Clearance per place, kept for one simulated minute. It is a reading of the weather and
+    // the country, not of anything that changes within a minute, and the readout asks for it on
+    // every frame.
+    this.clearCache = new Map();
   }
 
   get wind() {
     return this.weather;
+  }
+
+  /**
+   * What one place has to have cleared around it today, and how much of that is still standing.
+   *
+   * This is the question the map cannot answer by looking at it, and it is the question a crew
+   * has to answer before it spends anything: the width a building needs is set by the flame the
+   * country around it would carry in today's air, and the ground is either bare to that width
+   * or it is not. `cells` is the model's own width -- 1.5 flame lengths, the figure the tool
+   * panel quotes for a line -- taken over the fuel within `CLEARANCE_YARD` of the door, against
+   * each class's full crop rather than what is left of it. That last choice matters: a measure
+   * that read what remains would fall every time you cut, so the bar would lower itself to meet
+   * whatever you had got round, which is not a standard.
+   *
+   * `standing` counts the cells inside that width that still carry something: not opened, not
+   * burnt to ash, not rock. It is a statement about ground, not a prediction. A place can be
+   * ringed and still go up to a brand over the top of the line, which the day says out loud
+   * when it happens, and a place can stand with fuel inside the width because the fire never
+   * came that way.
+   */
+  exposure(house) {
+    const cells = this.clearanceCells(house);
+    const w = this.world;
+    let standing = 0;
+    for (let dy = -cells; dy <= cells; dy += 1) {
+      for (let dx = -cells; dx <= cells; dx += 1) {
+        // The building's own yard is not fuel you can fell, and the corners of the box are: a
+        // front reaches a place along the eight neighbours, so the square is the shape that has
+        // to be bare, not the disc.
+        if (dx === 0 && dy === 0) continue;
+        const x = house.x + dx;
+        const y = house.y + dy;
+        if (x < 0 || y < 0 || x >= w.cols || y >= w.rows) continue;
+        const j = y * w.cols + x;
+        if (w.cut[j] === 1 || w.load[j] <= 0 || w.fuel[j] === FUEL.BARREN) continue;
+        standing += 1;
+      }
+    }
+    return { cells, standing };
+  }
+
+  /** `exposure`'s width, recomputed when the hour moves. */
+  clearanceCells(house) {
+    const minute = Math.round(this.hour * 60);
+    const cached = this.clearCache.get(house);
+    if (cached !== undefined && cached.minute === minute) return cached.cells;
+    const w = this.world;
+    let flame = 0;
+    for (let dy = -CLEARANCE_YARD; dy <= CLEARANCE_YARD; dy += 1) {
+      for (let dx = -CLEARANCE_YARD; dx <= CLEARANCE_YARD; dx += 1) {
+        const x = house.x + dx;
+        const y = house.y + dy;
+        if (x < 0 || y < 0 || x >= w.cols || y >= w.rows) continue;
+        const j = y * w.cols + x;
+        if (w.fuel[j] === FUEL.BARREN) continue;
+        const v = this.table.at(w.fuel[j], w.site[j], CONSUMABLE_LOAD[w.fuel[j]]).flame;
+        if (v > flame) flame = v;
+      }
+    }
+    const cells = Math.max(1, Math.ceil((BREAK_FLAME_LENGTHS * flame) / CELL));
+    this.clearCache.set(house, { minute, cells });
+    return cells;
   }
 
   say(hour, text, tone = TONES.INFO) {

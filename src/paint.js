@@ -1104,6 +1104,25 @@ export class Painter {
         ctx.strokeText(house.name, cx, ty);
         ctx.fillStyle = house.lost ? 'rgba(206,196,184,0.72)' : 'rgba(241,231,214,0.96)';
         ctx.fillText(house.name, cx, ty);
+
+        // What this door still has to do, in cells, under its own name. The width a place needs
+        // is not something an eye can judge -- 15 m is one cell and 30 m is two, and both are
+        // smaller than the roof -- so the map says the count instead, where you are already looking
+        // at the place. It moves while you cut: 24, then 12, then nothing, because a place whose
+        // ground is bare stops asking.
+        if (!house.lost) {
+          const need = game.exposure(house);
+          if (need.standing > 0) {
+            ctx.font = `500 ${Math.round(9.5 * this.dpr)}px ${this.uiFont}`;
+            const say = `${need.standing} to clear`;
+            ctx.lineWidth = 3 * this.dpr;
+            ctx.strokeStyle = 'rgba(16,13,11,0.9)';
+            ctx.strokeText(say, cx, ty + 11.5 * this.dpr);
+            ctx.fillStyle = 'rgba(232,161,60,0.98)';
+            ctx.fillText(say, cx, ty + 11.5 * this.dpr);
+            ctx.font = `600 ${Math.round(11 * this.dpr)}px ${this.uiFont}`;
+          }
+        }
       }
     }
   }

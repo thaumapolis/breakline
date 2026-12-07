@@ -479,7 +479,20 @@ export function boot() {
       const row = houseRows.get(house);
       if (row === undefined) continue;
       row.row.className = `house ${house.lost ? 'lost' : ''}`;
-      row.status.textContent = house.lost ? 'lost' : 'standing';
+      if (house.lost) {
+        row.status.textContent = 'lost';
+        row.status.removeAttribute('title');
+        continue;
+      }
+      // Not "standing", which is a fact the player already has, and not a forecast, which the
+      // model cannot give. What the row answers is the next question: is this place's ground
+      // bare to the width today's air asks for, and if not, how much of it is left to fell.
+      const need = day.exposure(house);
+      const metres = need.cells * CELL;
+      row.status.textContent = need.standing === 0 ? 'bare' : `${need.standing} to clear`;
+      row.status.title = need.standing === 0
+        ? `nothing living within ${metres} m of ${house.name}`
+        : `${need.standing} ${need.standing === 1 ? 'cell' : 'cells'} of fuel still standing within ${metres} m of ${house.name}`;
     }
 
     const notes = el('notes');
