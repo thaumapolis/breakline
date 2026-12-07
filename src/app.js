@@ -208,12 +208,16 @@ export function boot() {
       g.fillText(label, left, h - 13);
     }
 
-    const now = Math.max(0, Math.min(1, (day.hour - day.startHour) / (day.endHour - day.startHour)));
+    // The cursor marks the hour in view, which is the day's hour until the strip takes the map
+    // back -- and then it has to go with the map, or the forecast is drawn with a line through the
+    // wrong afternoon while the pill beside it names the hour being read.
+    const seen = reviewState === null ? day.hour : reviewState.hour;
+    const cursor = Math.max(0, Math.min(1, (seen - day.startHour) / (day.endHour - day.startHour)));
     g.strokeStyle = 'rgba(241,231,214,0.95)';
     g.lineWidth = 1;
     g.beginPath();
-    g.moveTo(now * w, 0);
-    g.lineTo(now * w, h);
+    g.moveTo(cursor * w, 0);
+    g.lineTo(cursor * w, h);
     g.stroke();
 
     g.fillStyle = 'rgba(147,133,111,0.95)';
@@ -554,10 +558,11 @@ export function boot() {
       ? 'now \u2014 the afternoon as it stands'
       : reviewSentence(reviewState.read);
     painter.render(fire, day);
-    // The readout follows the thumb in the same breath. `hud` otherwise runs on a fifth of a
-    // second, which is long enough for the hour under the map to have visibly moved on while the
-    // pills beside it still said fifteen nineteen.
+    // The readout follows the thumb in the same breath -- `hud` otherwise runs on a fifth of a
+    // second, long enough for the hour under the map to have moved on while the pills beside it
+    // still said fifteen nineteen -- and so does the forecast strip, whose cursor is the same hour.
     hud();
+    drawStrip();
   }
 
   /** Open or close the panel as the day stops or starts. Called from `hud`, which is the one
