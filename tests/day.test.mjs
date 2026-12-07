@@ -18,7 +18,7 @@
  *   node tests/day.test.mjs
  */
 import { CELL, FUEL, makeWorld } from '../src/world.js';
-import { clock, dayMoisture } from '../src/weather.js';
+import { clock, dayMoisture, REGIMES } from '../src/weather.js';
 import { advance, BURNING, BURNT, Fire, isBlack, moistureFactor, SIM_TICK_SECONDS, UNBURNT } from '../src/fire.js';
 import { CUT, Day, HAND_FLAME_MAX, LABOUR_START, MOP, MOP_COST_METRES, SEASON_DAYS, TONES, standingSentence } from '../src/day.js';
 
@@ -186,7 +186,7 @@ console.log('the day says when the morning stops holding the fire back');
     return { day, fire };
   };
 
-  const factor = (hour) => moistureFactor(dayMoisture(hour));
+  const factor = (hour) => moistureFactor(dayMoisture(hour, REGIMES.BLUE));
   const morning = at(9.4);
   const afternoon = at(15);
   const dryAt = morning.day.dryAt;

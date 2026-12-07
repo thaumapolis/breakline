@@ -135,7 +135,7 @@ export function boot() {
     const w = rect.width;
     const h = rect.height;
     g.clearRect(0, 0, w, h);
-    const samples = forecast(DAY_SEED);
+    const samples = forecast(day.regime, DAY_SEED);
     const at = (i) => (i / (samples.length - 1)) * w;
 
     g.beginPath();
@@ -244,7 +244,7 @@ export function boot() {
   function forecastNotes() {
     el('dry-hour').textContent = day.dryAt === null ? 'never' : clock(day.dryAt);
     el('dry-hour-from').textContent = clock(day.startHour);
-    el('dry-early').textContent = Math.round(moistureFactor(dayMoisture(day.startHour)) * 100);
+    el('dry-early').textContent = Math.round(moistureFactor(dayMoisture(day.startHour, day.regime)) * 100);
     el('strike-hour').textContent = clock(day.strike.at);
   }
 

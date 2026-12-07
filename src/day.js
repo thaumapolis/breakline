@@ -13,7 +13,7 @@
 
 import { CELL, CONSUMABLE_LOAD, FUEL, cutCostMetres } from './world.js';
 import { BREAK_FLAME_LENGTHS, BURNING, FMC_DRIEST, buildTable, isBlack, metresPerMinute, moistureFactor } from './fire.js';
-import { clock, dayMoisture, weatherAt } from './weather.js';
+import { clock, dayMoisture, REGIMES, weatherAt } from './weather.js';
 
 export const TOOLS = { CUT: 'cut', LIGHT: 'light', MOP: 'mop' };
 
@@ -235,9 +235,9 @@ function named(list) {
  * `dayMoisture` moves every sentence and marker that quotes it. `null` when the day never
  * gets there -- a morning that stays damp has no such hour and the page must not invent one.
  */
-export function dryHour(startHour, endHour) {
+export function dryHour(startHour, endHour, regime) {
   for (let hour = startHour; hour <= endHour; hour += 5 / 60) {
-    if (moistureFactor(dayMoisture(hour)) >= 1) return hour;
+    if (moistureFactor(dayMoisture(hour, regime)) >= 1) return hour;
   }
   return null;
 }
@@ -249,9 +249,14 @@ export function dryHour(startHour, endHour) {
 const DAMP_IS_NEWS = 0.75;
 
 export class Day {
-  constructor(world, { seed = 4, number = 1, seasonDays = SEASON_DAYS, inherited = 0, startHour = 9, endHour = 19, strike = { at: 10.3, cell: null } } = {}) {
+  constructor(world, { seed = 4, number = 1, seasonDays = SEASON_DAYS, inherited = 0, startHour = 9, endHour = 19, strike = { at: 10.3, cell: null }, regime = REGIMES.BLUE } = {}) {
     this.world = world;
     this.seed = seed;
+    // Which kind of air the day is made of. It is held here rather than passed to each call
+    // because the day is the thing that owns the weather: the pill, the strip, the plume, the
+    // hour the damp lifts and the side of the valley the lightning lands on all have to be the
+    // same regime, and a Day that carried two would print both.
+    this.regime = regime;
     // Which day of the season this is. 1 is the day the page opens on, and every
     // sentence and seed in the game is chosen so that day 1 is the same day for everyone.
     this.number = number;
@@ -259,8 +264,8 @@ export class Day {
     this.startHour = startHour;
     this.endHour = endHour;
     this.hour = startHour;
-    this.weather = weatherAt(startHour, seed);
-    this.dryAt = dryHour(startHour, endHour);
+    this.weather = weatherAt(startHour, regime, seed);
+    this.dryAt = dryHour(startHour, endHour, regime);
     this.table = buildTable(this.weather.fmc, this.weather);
     // A place that burned down yesterday is still down. The building belongs to the
     // valley (`world.homesteads`) and the day only borrows it: `lost` is read from the
@@ -336,7 +341,7 @@ export class Day {
     const hour = this.startHour + at / 3600;
     return {
       hour,
-      weather: weatherAt(Math.min(hour, this.endHour + 0.5), this.seed),
+      weather: weatherAt(Math.min(hour, this.endHour + 0.5), this.regime, this.seed),
       labour: this.crewAt(hour),
     };
   }
@@ -391,7 +396,7 @@ export class Day {
     let worst = this.table;
     let top = -1;
     for (let hour = this.startHour; hour <= this.endHour + 0.5; hour += 0.25) {
-      const w = weatherAt(hour, this.seed);
+      const w = weatherAt(hour, this.regime, this.seed);
       const table = buildTable(w.fmc, w);
       let biggest = 0;
       for (let k = 0; k < table.flame.length; k += 1) if (table.flame[k] > biggest) biggest = table.flame[k];
@@ -459,12 +464,12 @@ export class Day {
     this.fire = fire;
     const before = this.hour;
     this.hour += dt / 3600;
-    this.weather = weatherAt(Math.min(this.hour, this.endHour + 0.5), this.seed);
+    this.weather = weatherAt(Math.min(this.hour, this.endHour + 0.5), this.regime, this.seed);
     this.table = buildTable(this.weather.fmc, this.weather);
 
     if (this.stuck && this.hour >= this.strike.at) {
       this.stuck = false;
-      const cell = this.strike.cell === null ? pickStrike(this.world) : this.strike.cell;
+      const cell = this.strike.cell === null ? pickStrike(this.world, this.regime) : this.strike.cell;
       this.strike.cell = cell;
       if (fire.ignite(cell, this.table)) {
         this.say(this.hour, `lightning ${metresFrom(cell, this.world)} \u2014 the day starts`, TONES.WARN);
@@ -1060,8 +1065,11 @@ function metresFrom(cell, world) {
  * condition is the game: a strike the wind carries away from every farm is a day with
  * nothing in it, and a strike on top of a farm is not a decision.
  */
-function pickStrike(world) {
-  const afternoon = weatherAt(16, 1);
+function pickStrike(world, regime) {
+  // The afternoon wind of *this* regime: a strike chosen against a blue day's southwesterly
+  // would sit on the wrong shoulder of the valley on a norsequaller, which is the one condition
+  // the placement exists to satisfy.
+  const afternoon = weatherAt(16, regime, 1);
   let best = null;
   for (let y = 4; y < world.rows - 4; y += 1) {
     for (let x = 4; x < world.cols - 4; x += 1) {

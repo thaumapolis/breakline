@@ -1483,7 +1483,7 @@ export class Painter {
       const one = PUFF_PEAK * rise * rise * (3 - 2 * rise) * left ** 1.3 * (p.steam ? 1.4 : 1);
       const alpha = Math.min(0.92, 1 - (1 - one) ** bundle);
       if (alpha < 0.012) continue;
-      const run = airTravel(p.birth, hour, game.seed);
+      const run = airTravel(p.birth, hour, game.regime, game.seed);
       const east = run.x / CELL;
       const south = run.y / CELL;
       const across = cell * (PUFF_BIRTH + (p.steam ? 1.5 : PUFF_CROSS) * t) * p.size;
