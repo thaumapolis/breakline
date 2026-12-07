@@ -1536,6 +1536,33 @@ for (const viewport of VIEWPORTS) {
   check('dragging the afternoon moves the map it is showing',
     wash.start !== wash.middle,
     `nine in the morning against twenty-five minutes past two hashes ${wash.start} vs ${wash.middle}`);
+  // The API reaching the present is not the same claim as the *control* reaching it. A range
+  // input can only stop on `min + n x step` and `max` is not automatically one of those stops, so
+  // a settled day ending at 22,730 s on a 30 s step gives a track whose far end is 22,710 -- a
+  // thumb against the right-hand edge, twenty seconds in the past, with the map still replaying.
+  // Drive the element and read what the painter believes.
+  const driven = await backPage.evaluate(() => {
+    const b = window.breakline;
+    const slider = document.getElementById('review-slider');
+    const move = (v) => {
+      slider.value = String(v);
+      slider.dispatchEvent(new Event('input', { bubbles: true }));
+      return { at: b.painter.reviewAt, line: document.getElementById('review-line').textContent };
+    };
+    const max = Number(slider.max);
+    const step = Number(slider.step);
+    const far = move(max);
+    const middle = move(Math.round(max * 0.6 / step) * step);
+    const back = move(max);
+    return { max, step, far, middle, back, remainder: max % step };
+  });
+  check('the far end of the strip is the present, and coming back along it is the way out',
+    driven.remainder === 0 && driven.far.at === null && /^now/.test(driven.far.line)
+      && driven.middle.at !== null && driven.back.at === null && /^now/.test(driven.back.line),
+    `max ${driven.max} on a step of ${driven.step} (remainder ${driven.remainder}): the far end hands`
+      + ` the painter ${JSON.stringify(driven.far.at)} and says "${driven.far.line}", two thirds out`
+      + ` holds ${driven.middle.at}, and the far end again says "${driven.back.line}"`);
+
   // The strip is the one control on the page whose effect is a picture, so what is worth a check
   // is not that it exists but that a thumb can reach it while the eye can still see the valley.
   // As a row after the map's frame it measured 786-902 of 844 held upright -- in the DOM, off the

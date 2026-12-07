@@ -74,6 +74,16 @@ let noteTimer = 0;
 // not a copy of it that can drift.
 let noteUpForMs = NOTE_FLOOR_SECONDS * 1000;
 
+/** A count of cells, said out loud. The strip reads two of them aloud every time the thumb moves,
+ *  and the first hour after the strike has exactly one of each: "1 cells alight" is the kind of
+ *  thing a page says once, in the one sentence nobody re-reads. */
+const cellCount = (n) => `${n.toLocaleString('en-GB')} cell${n === 1 ? '' : 's'}`;
+
+/** The strip's smallest stop, in seconds. Thirty is fine granularity for a hand and coarse
+ * enough that a whole afternoon is a few hundred stops; the end of the day is floored onto it --
+ * see `reviewEnd`. */
+const REVIEW_STEP = 30;
+
 export function boot() {
   const world = makeWorld(WORLD_SEED, COLS, ROWS);
   // The season: seven hot days over one valley. A day is `Day` plus `Fire`; the season is
@@ -492,7 +502,7 @@ export function boot() {
   /** The hour's news, in the two figures the drag is really after: how much had gone, and how
    *  near the closest door the fire had come. */
   function reviewSentence(r) {
-    const ground = `${r.cells.toLocaleString('en-GB')} cells down (${Math.round(r.hectares)} ha)`;
+    const ground = `${cellCount(r.cells)} down (${Math.round(r.hectares)} ha)`;
     let near = null;
     for (const p of r.places) {
       if (p.metres !== null && (near === null || p.metres < near.metres)) near = p;
@@ -504,12 +514,27 @@ export function boot() {
         ? `, the front ${Math.round(near.metres)} m from ${near.name}`
         : `, the burn had come within ${Math.round(near.metres)} m of ${near.name}`;
     if (r.alight === 0) return `the fire was out by then \u2014 ${ground}${where}`;
-    return `${r.alight.toLocaleString('en-GB')} cells alight \u2014 ${ground}${where}`;
+    return `${cellCount(r.alight)} alight \u2014 ${ground}${where}`;
+  }
+
+  /** The last stop of the strip, which is the present.
+   *
+   *  A range input can only stop on `min + n x step`, and `max` is not automatically one of those
+   *  stops. This afternoon settles at 22,730 s, which is not a multiple of 30, so a strip told
+   *  `max = 22730, step = 30` ends its track at 22,710: a thumb hard against the right-hand edge
+   *  -- tapped, dragged, or left there by the keyboard -- is still twenty seconds in the past, and
+   *  the map never comes back to now. The strip's one promise is that the far end *is* the present
+   *  and the way out of the past is the way you came in, so the end gets floored onto the step
+   *  grid rather than the thumb being asked to miss it. What is given up is under half a minute,
+   *  which a minute-rounded clock cannot show and a settled fire cannot spend.
+   */
+  function reviewEnd() {
+    return Math.max(REVIEW_STEP, Math.floor(fire.clock / REVIEW_STEP) * REVIEW_STEP);
   }
 
   /** Stop the map at `seconds` into the afternoon, or hand it back to the present. */
   function setReview(seconds) {
-    const end = Math.round(fire.clock);
+    const end = reviewEnd();
     const at = Math.max(0, Math.min(seconds, end));
     painter.reviewAt = at >= end ? null : at;
     el('review-slider').value = String(at);
@@ -526,10 +551,10 @@ export function boot() {
     const panel = el('review');
     const ended = day.outcome !== null;
     if (ended && panel.hidden) {
-      const end = Math.max(1, Math.round(fire.clock));
+      const end = reviewEnd();
       const slider = el('review-slider');
       slider.max = String(end);
-      slider.step = end > 600 ? '30' : '10';
+      slider.step = String(REVIEW_STEP);
       el('review-from').textContent = clock(day.startHour);
       panel.hidden = false;
       setReview(end);
