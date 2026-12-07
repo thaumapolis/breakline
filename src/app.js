@@ -321,8 +321,12 @@ export function boot() {
     }
     const tail = document.createElement('span');
     tail.className = 'tail';
+    // Three facts and two lines at 1280x800: the tail used to end 23 px clear of the fold, and
+    // the first version of the light sentence put a third line 2 px from it. The graded version
+    // -- crown run versus grass fire, with the metres -- is in the explainer below the map.
     tail.textContent = 'Shading is the ground itself, lit from the north-west; thin lines are contours every 20 m. '
-      + 'Smoke leans the way the air is moving, and the thickest column is over the head.';
+      + 'Smoke leans the way the air is moving, thickest over the head. '
+      + 'The warm ground is the fire\u2019s own light.';
     box.append(tail);
   }
 

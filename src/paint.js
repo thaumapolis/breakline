@@ -360,6 +360,51 @@ const MAP_STYLE = {
   fuelColour: FUEL_COLOUR,
 };
 
+/**
+ * The light a front puts on the ground around it.
+ *
+ * A 16 m crown run is a bright object and a 4 m grass fire is not, and until now the map said
+ * that only inside the flame sprites: the grass one cell from a crown fire was exactly as dark
+ * as the grass on the far side of the valley, which is the one thing a fire does that the
+ * picture left out. This is one additive pass at cell resolution -- every burning cell
+ * contributes the flame length the model computed, spread over its neighbourhood with an
+ * inverse-square falloff, blitted up with the filter on so what arrives is a field rather than
+ * a grid of tiles.
+ *
+ * One quantity goes in, and it is not the painter's: `fire.flame`, in metres, the same number
+ * the readout quotes and the flame sprite is sized by. The two knobs below are how far that
+ * light is drawn and how bright it lands, and the browser layer asserts both halves of the
+ * claim -- that a front lifts the ground beside it at all, and that a crown run lifts it more
+ * than a grass fire does.
+ */
+const FIRELIGHT = {
+  /** Cells: the neighbourhood one flame is drawn across. Two cells is 30 m of ground, which is
+   *  roughly how far the light of a crown run reaches a person standing next to it. */
+  reach: 2,
+  /** 8-bit per metre of flame, before the falloff and before neighbouring flames add up.
+   *
+   *  Measured on the 14:00 head, on unburnt ground one cell (15 m) from a flame: a crown run
+   *  lifts it by a median of 12 luma and a grass fire by nothing worth naming, the lift is 5 by
+   *  30 m and gone by 45 m. Two considerations set the number. Low enough that the cured-gold
+   *  belt -- already near 180 luma in the sun -- does not clip into a pale blob where the front
+   *  runs through it, which is what a first try at 3.2 did; high enough that the effect is
+   *  several times the ~5 luma the eye notices, so the front is the warm thing on the map. */
+  gain: 2.0,
+  /** Warm, and deliberately not the flame's own white: light spilled on grass is amber. */
+  warm: [255, 150, 62],
+};
+
+/** `FIRELIGHT.reach` cells of inverse-square taps, built once: light is a sum over sources, so
+ *  a flame near two others is brighter than a flame on its own and the buffer adds. */
+const FIRELIGHT_TAPS = (() => {
+  const r = FIRELIGHT.reach;
+  const taps = [];
+  for (let dy = -r; dy <= r; dy += 1) {
+    for (let dx = -r; dx <= r; dx += 1) taps.push([dx, dy, 1 / (1 + dx * dx + dy * dy)]);
+  }
+  return taps;
+})();
+
 /** One radial flame sprite per decade of size, so a frame of 400 flames is 400
  *  `drawImage` calls of three cached bitmaps rather than 400 gradients. */
 function flameSprite(radius) {
@@ -495,6 +540,17 @@ export class Painter {
     this.line.height = world.rows;
     this.lineCtx = this.line.getContext('2d');
     this.linePixels = this.lineCtx.createImageData(world.cols, world.rows);
+    // Firelight: a cell-sized buffer refilled from `fire.flame` every frame it has a fire in,
+    // and blitted with `lighter`. The knobs are copied onto the instance so a page -- or a
+    // check measuring how much ground a front lights -- can put the light out and take the same
+    // frame again. See `FIRELIGHT`.
+    this.firelight = { ...FIRELIGHT };
+    this.light = new Float32Array(world.count);
+    this.glow = document.createElement('canvas');
+    this.glow.width = world.cols;
+    this.glow.height = world.rows;
+    this.glowCtx = this.glow.getContext('2d');
+    this.glowPixels = this.glowCtx.createImageData(world.cols, world.rows);
     // The look-ahead: where a copy of the afternoon gets to if nothing changes. Cell
     // resolution like the line, because the cells are what the model reached, but blitted
     // with the filter on (see `render`) so a forecast reads as a forecast and not as a fact
@@ -1026,6 +1082,9 @@ export class Painter {
     ctx.imageSmoothingEnabled = false;
     ctx.drawImage(this.line, this.ox * this.dpr, this.oy * this.dpr, w, h);
     ctx.imageSmoothingEnabled = true;
+    // The light first, and under every mark: it falls on the ground, and the forecast and the
+    // chalk are marks somebody drew on top of that ground.
+    this.#firelight(ctx, fire, w, h);
     // The forecast under the fire and over the ground: the front's own glow has to stay the
     // brightest thing on the map, and the wash belongs under it.
     if (this.projection !== null) {
@@ -1097,6 +1156,58 @@ export class Painter {
     this.#findable(fire, px, py, cell);
   }
 
+  /** Refill the cell-sized light buffer from the burning cells and blit it additively.
+   *
+   *  Cost is proportional to the fire, not to the map: with nothing alight the pass writes
+   *  nothing and draws nothing, so a calm morning and a spent afternoon cost what they did
+   *  before. A frame with the 14:00 head on it -- 4,027 cells alight -- sums 45 taps into a
+   *  33k-cell buffer and does one scaled `drawImage`.
+   */
+  #firelight(ctx, fire, w, h) {
+    const { cols, rows } = this.world;
+    const buf = this.light;
+    let lit = false;
+    for (let i = 0; i < fire.state.length; i += 1) {
+      if (fire.state[i] !== BURNING) continue;
+      const metres = fire.flame[i];
+      if (metres <= 0) continue;
+      lit = true;
+      const x0 = i % cols;
+      const y0 = (i / cols) | 0;
+      for (let k = 0; k < FIRELIGHT_TAPS.length; k += 1) {
+        const tap = FIRELIGHT_TAPS[k];
+        const x = x0 + tap[0];
+        const y = y0 + tap[1];
+        if (x < 0 || y < 0 || x >= cols || y >= rows) continue;
+        buf[y * cols + x] += metres * tap[2];
+      }
+    }
+    if (!lit) return;
+    const data = this.glowPixels.data;
+    const [wr, wg, wb] = this.firelight.warm;
+    const gain = this.firelight.gain;
+    for (let i = 0, p = 0; i < buf.length; i += 1, p += 4) {
+      const v = buf[i] * gain;
+      data[p] = wr;
+      data[p + 1] = wg;
+      data[p + 2] = wb;
+      data[p + 3] = v >= 255 ? 255 : v;
+    }
+    this.glowCtx.putImageData(this.glowPixels, 0, 0);
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = 1;
+    // Bilinear, not the bicubic the ground layers ask for: this buffer is light, already a
+    // smooth field at cell resolution, and the sharper filter costs 2.5 ms a frame on the
+    // 14:00 head to take the same ramp from 220 cells to the screen.
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'low';
+    ctx.drawImage(this.glow, this.ox * this.dpr, this.oy * this.dpr, w, h);
+    ctx.imageSmoothingQuality = 'high';
+    ctx.globalCompositeOperation = 'source-over';
+    buf.fill(0);
+  }
+
+
   /**
    * The plume.
    *
@@ -1127,6 +1238,7 @@ export class Painter {
    * point at, so the sprite, its two constants and the composite switches are gone and smoke
    * is one pale tone again.
    */
+
   #smoke(fire, game, px, py, cell) {
     const hour = game.hour;
     const puffs = this.puffs;

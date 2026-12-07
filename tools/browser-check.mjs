@@ -1758,6 +1758,91 @@ for (const viewport of VIEWPORTS) {
   }
 }
 
+// The fire's own light on the ground. The painter used to draw the flames and nothing else:
+// the grass one cell from a 16 m crown run was exactly as dark as the grass on the far side of
+// the valley. The claim being pinned here is not "there is a glow" -- it is that the glow is
+// the flame the model computed, in three parts: a big flame lifts the ground beside it, a small
+// one does not, and the lift has a reach, so it stops rather than washing the map. All three
+// are measured by putting the light out and taking the same minute again.
+{
+  const lightCtx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const lightPage = await lightCtx.newPage();
+  const lightErrors = [];
+  lightPage.on('pageerror', (e) => lightErrors.push(String(e)));
+  await lightPage.goto(pageUrl);
+  await lightPage.waitForFunction(() => window.breakline !== undefined, { timeout: 20000 });
+  const light = await lightPage.evaluate(() => {
+    const b = window.breakline; const w = b.world; const f = b.fire; const pt = b.painter;
+    b.reset();
+    b.speed(0);
+    b.step(5 * 3600); // 14:00: 4,041 cells alight, mean flame 15.1 m, the crown head running
+    const cv = document.getElementById('map');
+    const grab = () => cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data;
+    const luma = (d, i) => 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2];
+    const lit = grab();
+    const gain = pt.firelight.gain;
+    pt.firelight.gain = 0;
+    pt.render(f, b.day);
+    const dark = grab();
+    pt.firelight.gain = gain;
+    pt.render(f, b.day);
+    const { cols, rows } = w;
+    const liftAt = (x, y) => {
+      const py = Math.min(cv.height - 1, Math.round((y + 0.5) * (cv.height / rows)));
+      const px = Math.min(cv.width - 1, Math.round((x + 0.5) * (cv.width / cols)));
+      const i = (py * cv.width + px) * 4;
+      return luma(lit, i) - luma(dark, i);
+    };
+    // Every unburnt cell within 45 m of a flame, sorted by the biggest flame in reach and by
+    // its distance, plus a control population that no flame reaches at all.
+    const group = {};
+    const push = (k, v) => { (group[k] ??= []).push(v); };
+    for (let y = 4; y < rows - 4; y += 1) {
+      for (let x = 4; x < cols - 4; x += 1) {
+        if (f.state[y * cols + x] !== 0) continue;
+        let near = 4;
+        let hi = -1;
+        for (let dy = -3; dy <= 3; dy += 1) {
+          for (let dx = -3; dx <= 3; dx += 1) {
+            if (f.state[(y + dy) * cols + (x + dx)] !== 1) continue;
+            const d = Math.max(Math.abs(dx), Math.abs(dy));
+            if (d < near) near = d;
+            hi = Math.max(hi, f.flame[(y + dy) * cols + (x + dx)]);
+          }
+        }
+        const lift = liftAt(x, y);
+        if (near > 3) { push('none', lift); continue; }
+        if (hi >= 13) push(`crown${near}`, lift);
+        else if (hi <= 6) push(`grass${near}`, lift);
+      }
+    }
+    const median = (k) => {
+      const a = (group[k] ?? []).slice().sort((m, n) => m - n);
+      return { n: a.length, v: a.length ? +a[Math.floor(a.length / 2)].toFixed(1) : null };
+    };
+    return {
+      alight: f.burningCells.length, flame: +f.tally().flame.toFixed(1), gain,
+      crown1: median('crown1'), crown2: median('crown2'), crown3: median('crown3'),
+      grass1: median('grass1'), none: median('none'),
+    };
+  });
+  check('the front lights the ground beside it, and only beside it',
+    light.crown1.v >= 8 && light.crown2.v > 0 && light.crown2.v < light.crown1.v
+      && light.crown3.v <= 2 && light.none.v !== null && Math.abs(light.none.v) <= 0.5,
+    `a crown run lifts unburnt ground ${light.crown1.v} luma at 15 m (n=${light.crown1.n}), `
+      + `${light.crown2.v} at 30 m and ${light.crown3.v} at 45 m, while the country no flame `
+      + `reaches moves ${light.none.v} (n=${light.none.n}) -- the light has a reach and does `
+      + `not wash the map`);
+  check('the light is the flame the model computed, not a band painted on the front',
+    light.grass1.v <= 4 && light.crown1.v >= 3 * Math.max(light.grass1.v, 0.3),
+    `${light.alight} cells alight at a mean flame of ${light.flame} m: ground next to a flame `
+      + `under 6 m moves ${light.grass1.v} luma (n=${light.grass1.n}) against `
+      + `${light.crown1.v} next to one over 13 m, because the light is summed from `
+      + `fire.flame and nothing else`);
+  check('no console errors from the light', lightErrors.length === 0, lightErrors.join(' | '));
+  await lightCtx.close();
+}
+
 // The narrowest phone the page promises to work on, measured for the one thing its layout
 // trades away: room above the fold. Six buttons do not share 322 px at 13 px mono, so the
 // pace row here is deliberately two lines -- 465-558, measured -- and what has to survive is
