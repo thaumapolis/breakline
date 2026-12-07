@@ -74,6 +74,8 @@ Whatever you do with a tool, the valley answers where you did it: a line sits ov
 
 ![The same minute with the pencil instead of the saw: 34 cells chalked across the grass belt, priced by the page at `34 cells · 510 m` of the crew's 520 m, and **Look ahead** run over the chalk. The answer over the map is the model's own — the front crosses none of it, and the next half hour comes out 73 ha either way. Nothing has been spent: the hatch is a drawing, and **Cut it** is what would spend it](docs/try.jpg)
 
+![The other end of the pencil: **`mark it`** on the mill's row chalks exactly the 7 cells its `7 to clear · 200 m` is counting, and opens a **plate** over them — the same ground the map is painted from, drawn again at 210 device pixels for a 9-cell window, with the ring today's air asks for, the roof at the centre and `135 m across` written on it. 09:00 on a blue day: wind 6 km/h, grass at 21%, none of the crew's 520 m spent, and the three rows reading `2 to clear · 57 m`, `7 to clear · 200 m`, `8 to clear · 341 m`. The plate is not decoration: those 7 cells are 3.4 CSS pixels each on this framing and 1.6 on a 390 px phone, with the place's own name printed over the top, so the ground you are being asked to pay for is otherwise invisible](docs/plate.jpg)
+
 ## What to look for
 
 1. **The strip under "The day" is the forecast the fire is actually given**, not decoration: wind speed, wind direction and dead-fuel moisture, with a vertical line at the hour you are in and a dashed one at the hour the grass gets dry enough that damp stops slowing the fire. Watch the amber line climb after noon and the blue line fall, then watch the head fire's number on the board climb with it. The line you could get away with at 09:30 is not the line that holds at 14:00.

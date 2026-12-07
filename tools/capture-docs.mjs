@@ -109,6 +109,13 @@ const FIGURES = [
   // 15 m across: at dpr 1 on this framing a chalked cell is three pixels and the line reads as
   // a smudge, which is the difference between a picture of the feature and a picture of a bug.
   { file: 'docs/try.jpg', width: 1600, height: 800, dpr: 2, touch: false, note: 'chalk' },
+  // The ground one place is asking for, chalked and magnified, map alone. This is the figure the
+  // feature needs rather than another paragraph: a two-cell clearance is 3.4 CSS px per cell on
+  // a laptop and 1.6 on a phone, so every description of it in prose is a description of
+  // something the reader cannot check. 09:00, nothing alight, nothing spent -- and two device
+  // pixels for the same reason `try.jpg` takes them.
+  { file: 'docs/plate.jpg', width: 1280, height: 800, dpr: 2, touch: false, element: '#map',
+    note: 'quiet', mark: 'the mill', seconds: 0, lit: null },
   // The map alone, because what it shows is a column of smoke and the page around it would
   // only say "a browser window". Same fire as the card, an hour later, for the reason on
   // `PLUME_MINUTE`; the two of them are the only figures that are not 13:30.
@@ -129,7 +136,7 @@ for (const figure of FIGURES) {
   const page = await context.newPage();
   await page.goto(pageUrl);
   await page.waitForFunction(() => window.breakline !== undefined, { timeout: 20000 });
-  await page.evaluate(({ seconds, note, lit, chalk }) => {
+  await page.evaluate(({ seconds, note, lit, chalk, mark }) => {
     const b = window.breakline;
     b.reset();
     if (lit !== null) {
@@ -158,6 +165,10 @@ for (const figure of FIGURES) {
       }
       b.lookAhead();
     }
+    // The row's own verb, on the place the figure is about. It makes the page speak, which is
+    // why this runs before the `quiet` line below takes the sentence away again: a plate whose
+    // figure also carries a transient answer is a picture of when the run happened.
+    if (mark !== null) b.markPlace(mark);
     if (note === 'quiet') document.getElementById('note-card').hidden = true;
   // `LIT_AT` and `LIT_CELL` are this file's constants; the page has never heard of them, so
   // the whole instruction travels in the argument rather than being read off the scope. The
@@ -165,11 +176,16 @@ for (const figure of FIGURES) {
   // `ReferenceError` inside the page, where no stack reaches the file that wrote it.
   }, { seconds: figure.seconds ?? MINUTE, note: figure.note,
     lit: figure.lit === true ? { at: LIT_AT, cell: LIT_CELL } : null,
-    chalk: { row: CHALK_ROW, cells: CHALK_CELLS } });
+    chalk: { row: CHALK_ROW, cells: CHALK_CELLS }, mark: figure.mark ?? null });
   const readout = await page.evaluate(() => {
     const text = (id) => document.getElementById(id).textContent.trim();
+    const plate = window.breakline.painter.siteRect;
+    const ask = [...document.querySelectorAll('#houses .house')]
+      .map((r) => r.innerText.replace(/\s+/g, ' ').trim()).join(' / ');
     return ['pill-clock', 'pill-wind', 'pill-labour', 'st-ros', 'st-flame', 'st-need', 'st-ha']
-      .map((id) => text(id).replace(/\s+/g, ' ')).join(' | ');
+      .map((id) => text(id).replace(/\s+/g, ' ')).join(' | ')
+      + (plate === null ? '' : ` | plate ${Math.round(plate.width)} px at `
+        + `${Math.round(plate.x)},${Math.round(plate.y)} | rows ${ask}`);
   });
   const shot = path.resolve(root, figure.file);
   const encoding = figure.file.endsWith('.png') ? { type: 'png' } : { type: 'jpeg', quality: 80 };
