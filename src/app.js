@@ -971,6 +971,14 @@ export function boot() {
       lookAhead();
       return;
     }
+    if (e.key === 't' || e.key === 'T') {
+      // The pencil's own key, because the two belong together and the pairing is the
+      // explanation: mark, then ask. Touch does not need it -- the button is on the card --
+      // but a keyboard player who has learned `L` should not have to hunt for the other half.
+      e.preventDefault();
+      selectTrying(!trying);
+      return;
+    }
     if (e.key === ' ') {
       e.preventDefault();
       // Time does not start up underneath a forecast: the pause key takes the picture off

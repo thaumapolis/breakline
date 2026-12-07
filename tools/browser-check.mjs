@@ -1651,6 +1651,21 @@ for (const viewport of VIEWPORTS) {
     `${spent.asked} m offered, ${spent.spent} m spent, ${spent.opened} cells opened for real; `
       + `chalk gone ${spent.chalked === 0}, pencil off ${spent.off}, verbs back ${spent.live}`);
   check('no console errors from the pencil', tryErrors.length === 0, tryErrors.join(' | '));
+  // The key, pressed rather than called: the pairing with `L` is most of the pencil's
+  // explanation on a keyboard, and a handler nobody wired to a keypress would otherwise ship
+  // claiming one.
+  await tryPage.keyboard.press('t');
+  const keyed = await tryPage.evaluate(() => ({
+    on: document.getElementById('try-line').getAttribute('aria-pressed') === 'true',
+    inert: document.getElementById('tool-cut').disabled,
+  }));
+  await tryPage.keyboard.press('t');
+  const keyedOff = await tryPage.evaluate(() =>
+    document.getElementById('try-line').getAttribute('aria-pressed') === 'false');
+  check('T is the pencil\'s key, and it toggles both ways',
+    keyed.on && keyed.inert && keyedOff,
+    `t pressed the pencil ${keyed.on} and took the saw's click ${keyed.inert}; a second press `
+      + `let it go ${keyedOff}`);
   await tryCtx.close();
 }
 
