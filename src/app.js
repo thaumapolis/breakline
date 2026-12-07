@@ -779,7 +779,37 @@ export function boot() {
   }
 
   /**
-   * Put the answer on the edge of the country that leaves the chalk in sight.
+   * How much of the country's own writing a card would sit on: chalk you are aiming at counts
+   * double, a place's name once.
+   *
+   *  Measured on a phone held upright, where the valley is about 250 px tall and a two-line card
+   *  is a third of it: with nothing chalked the card went to the bottom edge and put itself over
+   *  the lower farm and the ridge hut -- the two places the sentence was about. Counting only
+   *  the chalk made that possible, because the chalk is not the only thing on the picture worth
+   *  looking at. The places come from `painter.placeBoxes`, which is where the label pass writes
+   *  what it drew, so this cannot drift from the map's own idea of where a name is.
+   */
+  function underCard(card) {
+    return 2 * chalkUnderCard(card) + placesUnderCard(card);
+  }
+
+  function placesUnderCard(card) {
+    if (card.hidden) return 0;
+    const scene = card.parentElement.getBoundingClientRect();
+    const box = card.getBoundingClientRect();
+    const canvas = painter.canvas.getBoundingClientRect();
+    let under = 0;
+    for (const p of painter.placeBoxes ?? []) {
+      const cx = canvas.left - scene.left + p.x + p.width / 2;
+      const cy = canvas.top - scene.top + p.y + p.height / 2;
+      if (cx >= box.left - scene.left && cx <= box.right - scene.left
+        && cy >= box.top - scene.top && cy <= box.bottom - scene.top) under += 1;
+    }
+    return under;
+  }
+
+  /**
+   * Put the answer on the edge of the country that leaves the most of it in sight.
    *
    *  The pencil's comparison is the longest sentence the page says, and on a phone held upright
    *  the card is about half the height of the valley: pinned to the bottom it covered the very
@@ -794,10 +824,9 @@ export function boot() {
       if (high) clearHourBar(card);
     };
     settle(false);
-    if (chalkCells.length === 0) return;
-    const coveredLow = chalkUnderCard(card);
+    const coveredLow = underCard(card);
     settle(true);
-    settle(chalkUnderCard(card) < coveredLow);
+    settle(underCard(card) < coveredLow);
   }
 
   /**

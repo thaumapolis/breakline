@@ -690,14 +690,50 @@ for (const viewport of VIEWPORTS) {
       `the blue day's card ends "${calm.blue.card.slice(-46)}" and the inversion's reads `
       + `"${calm.morning.card.slice(-58)}" (still: ${calm.still})`);
     check(`${viewport.name}: the hours after a strike that went out are spent on the torch`,
-      calm.after.includes('a still afternoon is the one you can use')
-        && !calm.after.includes('about 8 hours before dusk'),
+      // Fragments that do not care where in the sentence they sit: "the air never got dry" is
+      // the reason, "burn off today" is the instruction, and the absence of the early-dusk
+      // framing is the point -- a still afternoon did not finish early.
+      calm.after.includes('the air never got dry today')
+        && calm.after.includes('burn off today')
+        && !calm.after.includes('hours before dusk'),
       `at ${calm.hour.toFixed(2)} with ${calm.ha} ha gone the card reads "${calm.after.slice(-64)}"`);
     check(`${viewport.name}: the day count stops promising days the valley cannot deal`,
       !calm.blue.pill.includes(' of ') && calm.morning.pill.includes('day 2')
         && calm.morning.pill.includes('inversion'),
       `"${calm.blue.pill}" on the first morning and "${calm.morning.pill}" on the second`);
   }
+
+  // The transient answer card picks an edge, and the thing it must not do is stand on the map's
+  // own writing. This asks it with the longest sentence the page says -- the look-ahead's -- and
+  // counts the place labels underneath, because "09:00 looked ahead... and nothing you hold is
+  // reached" over the two places it is talking about is a card hiding its own subject. Measured
+  // before the fix: on a 390x844 phone it covered the lower farm and the ridge hut, both of them.
+  const noteHome = await page.evaluate(async () => {
+    const b = window.breakline;
+    b.reset();
+    b.speed(0);
+    b.lookAhead();
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const card = document.getElementById('note-card');
+    const scene = card.parentElement.getBoundingClientRect();
+    const canvas = document.getElementById('map').getBoundingClientRect();
+    const box = card.getBoundingClientRect();
+    const on = (p) => {
+      const cx = canvas.left - scene.left + p.x + p.width / 2;
+      const cy = canvas.top - scene.top + p.y + p.height / 2;
+      return cx >= box.left - scene.left && cx <= box.right - scene.left
+        && cy >= box.top - scene.top && cy <= box.bottom - scene.top;
+    };
+    return { hidden: card.hidden, high: card.classList.contains('high'),
+      cardHeight: Math.round(box.height), mapHeight: Math.round(scene.height),
+      covered: b.painter.placeBoxes.filter(on).map((q) => Math.round(q.y)),
+      said: card.textContent.slice(0, 44) };
+  });
+  check(`${viewport.name}: the answer card does not stand on a place's name`,
+    !noteHome.hidden && noteHome.covered.length === 0,
+    `the ${noteHome.cardHeight} px card took the ${noteHome.high ? 'top' : 'bottom'} edge of a `
+    + `${noteHome.mapHeight} px map and covers ${noteHome.covered.length} of three names `
+    + `("${noteHome.said}...")`);
 
   // The third tool, driven the way a finger drives it: press the button, press the ground the
   // fire is on, and that ground stops. The state is built with the page's own doors -- a line cut
