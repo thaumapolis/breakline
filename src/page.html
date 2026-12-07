@@ -54,8 +54,9 @@ main { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); align-it
  * row of gap: with the slot added, the legend sat 8 px further from the map on a wide window and
  * the rail's first heading 12 px further down its card on a phone held upright. The end the box
  * is not on collapses. */
-#tool-slot, #pace-slot { --place-in: rail; }
-#tool-slot:empty, #pace-slot:empty, #tool-home:empty, #pace-home:empty { display: none; }
+#tool-slot, #pace-slot, #verdict-slot { --place-in: rail; }
+#tool-slot:empty, #pace-slot:empty, #verdict-slot:empty,
+#tool-home:empty, #pace-home:empty, #verdict-home:empty { display: none; }
 .map { position: relative; border: 1px solid var(--hair); border-radius: var(--r); background: #0b0a09; overflow: hidden; }
 /* The picture and nothing but the picture, so that "pinned to the bottom of this" means the
  * bottom of the country rather than the bottom of a frame that also carries the readout and, on
@@ -112,9 +113,23 @@ canvas#map { display: block; width: 100%; height: auto; aspect-ratio: 22 / 15; t
    * facts that can disagree, and a phone on its side is exactly where they would: the rail is
    * beside the map there, so the buttons belong in it. */
   #tool-slot, #pace-slot { --place-in: rail; }
+  /* Its own query, and its own threshold: named separately from the block below so it cannot
+   * lose a tie with `#tool-slot, #pace-slot` on the strength of source order alone. The verdict
+   * joins the frame only on glass tall enough for it -- the three verbs end at y=820 of a
+   * 390x844 screen once the card is in the frame, which is the whole budget, and on a 360x640
+   * the same row finished at 821. The card above the fold was being bought with the buttons
+   * below it; a control nobody reaches is not a control, and the sentence is. Short glass gets
+   * the flow the wide window gets, where the card is one swipe down. */
+  @media (max-width: 999px) and (orientation: portrait) and (min-height: 820px) {
+    #verdict-slot { --place-in: stage; }
+  }
   @media (max-width: 999px) and (orientation: portrait) {
     #tool-slot, #pace-slot { --place-in: stage; }
-    #tool-slot { padding: 0 8px 8px; }
+    #tool-slot, #verdict-slot { padding: 0 8px 8px; }
+    /* Inside the frame the verdict is one row among four, and the heading it sits under in the
+     * rail names a box whose buttons are already labelled by their own verbs. */
+    #verdict-slot .verdict { margin: 0; }
+    #tool-box > h2 { display: none; }
     /* Upright only -- sideways the text has room to breathe and the line box is left alone.
      * Five lines of intro at 1.5 leading cost the same as a control row, and the sentence the
      * bar gave up was not enough on its own. */
@@ -164,7 +179,7 @@ canvas#map { display: block; width: 100%; height: auto; aspect-ratio: 22 / 15; t
     .stage > .map { order: 1; }
     /* The read-back is not in this list: it lives on the lower edge of the map's frame, which is
      * the box whose contents it scrubs, so no reordering here can separate the two. */
-    .stage > .verdict { order: 3; }
+    .stage > #verdict-home { order: 3; }
     .stage > .key { order: 4; }
     .stage > #defences { order: 5; }
     /* The three verbs on one line rather than two, because a second line costs the verdict
@@ -431,17 +446,29 @@ footer a { color: var(--ember); }
         <!-- The second home of the pace row, on the frame's lower edge under the readout: the
              speed of the afternoon belongs with the hour it speeds up. -->
         <div id="pace-slot"></div>
+        <!-- The hour's verdict, held upright. In the flow it began at y=830 of an 844 px screen
+             -- a card that existed and showed 14 px of itself -- because 234 px of buttons sit
+             above it there. Here it costs no height the frame was not already paying for: the
+             same 172 px, between the pace row and the verbs, where reading the situation comes
+             before choosing what to do about it. Wide windows leave it empty, as the two slots
+             beside it do; short glass too, one query up. -->
+        <div id="verdict-slot"></div>
         <!-- And the tool box's second home, same reasoning: inside the frame it costs no card,
              no heading and no border of its own, which is the height the hour's verdict needs. -->
         <div id="tool-slot"></div>
       </div>
       <!-- Where the tool box lives when the window is held upright; `app.js` moves the one node
            between here and its place in the rail, so there is never a second set of buttons. -->
-      <div class="key" id="key" aria-label="How to read the map"></div>
-      <div class="verdict" id="verdict" role="status" aria-live="polite">
+      <!-- The hour's verdict takes the first row under the map, ahead of the legend. The fold
+           at 1280x800 is 141 px and the two boxes want 109 and 110, so one of them gives: the
+           card is rewritten every hour and is the reason to keep watching, while the legend is
+           the same six swatches on every visit and is repeated in the explainer. Upright the
+           same order was already declared with `order`, so the DOM now matches it. -->
+      <div id="verdict-home"><div class="verdict" id="verdict" role="status" aria-live="polite">
         <p class="hour">09:00</p>
         <p>Setting up the valley&hellip;</p>
-      </div>
+      </div></div>
+      <div class="key" id="key" aria-label="How to read the map"></div>
       <!-- The three places live beside the map rather than in the rail: the map draws each
            one, the sentence above names whichever is threatened, and the rail keeps the
            controls and the day. On a wide window they sit side by side, in the same three-

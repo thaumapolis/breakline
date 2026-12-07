@@ -157,7 +157,11 @@ for (const viewport of VIEWPORTS) {
              paceHome: document.getElementById('pace-home').childElementCount },
       belowFold: (() => {
         const fold = window.innerHeight;
-        const parts = { valley: '.map', pace: '#pace-slot', 'next day': '#reset',
+        // The valley means the picture, not its frame: held upright the frame also carries the
+        // pace row, the hour's verdict and the verbs, so the frame is taller than any glass by
+        // design and the check would be about that instead of about the country.
+        const parts = { valley: '#map', pace: '#pace-slot', verdict: '#verdict',
+                        'next day': '#reset',
                         'cut a line': '#tool-cut', 'light a backburn': '#tool-light',
                         'cool the edge': '#tool-mop', 'look ahead': '#look-ahead' };
         const out = {};
@@ -166,6 +170,15 @@ for (const viewport of VIEWPORTS) {
           if (bottom > fold) out[label] = `${Math.round(bottom)} of ${fold}`;
         }
         return out;
+      })(),
+      // The two boxes whose order is the layout's whole argument on a wide window: the readout
+      // follows the picture it reads, and both have to be on the glass.
+      edges: (() => {
+        const edge = (sel) => {
+          const r = document.querySelector(sel).getBoundingClientRect();
+          return [Math.round(r.top), Math.round(r.bottom)];
+        };
+        return { valley: edge('#map'), verdict: edge('#verdict'), fold: window.innerHeight };
       })(),
     };
   });
@@ -194,9 +207,12 @@ for (const viewport of VIEWPORTS) {
   // Held upright the tool box is a card under the valley, because on a portrait phone the rail
   // begins below the bottom of the screen; on its side, and on a desktop, it is back in the rail
   // beside the map. One node moves, so there is one set of buttons either way -- and upright,
-  // the hour has to be playable without scrolling: the valley, the three verbs, the width, and
-  // the crew that pays for them. The verdict and the legend may need a swipe; the controls may
-  // not, because a control nobody reaches is not a control.
+  // the hour has to be playable without scrolling: the valley, the hour's verdict, the three
+  // verbs, the width, and the crew that pays for them -- the verdict is in the map's frame
+  // because the row under the tools put it at y=830 of 844, where it showed 14 px of itself,
+  // and it is out of that frame again below 820 px of glass, where the same card would have
+  // pushed the verbs off the bottom. The legend may need a swipe; the controls and the readout
+  // may not, because a control nobody reaches is not a control.
   const upright = viewport.name === 'phone-portrait';
   // `wanted` is the valley's aspect a few lines above; this one is about where a box belongs.
   const placed = upright ? { in: 1, out: 0 } : { in: 0, out: 1 };
@@ -207,9 +223,19 @@ for (const viewport of VIEWPORTS) {
     layout.box.paceSlot === placed.in && layout.box.paceHome === placed.out,
     `frame slot ${layout.box.paceSlot} rail home ${layout.box.paceHome}`);
   if (upright) {
-    check(`${viewport.name}: the valley and every control fit the first screen`,
+    check(`${viewport.name}: the valley, the verdict and every control fit the first screen`,
       Object.keys(layout.belowFold).length === 0,
       Object.entries(layout.belowFold).map(([k, v]) => `${k} at ${v}`).join(', ') || 'all above the fold');
+  } else if (viewport.name === 'desktop') {
+    // A wide window spends its fold on the valley: 141 px remain under it, the readout wants
+    // 109 of them and the legend wants 110, so only one of the two can be on the glass. The
+    // readout wins -- it is rewritten every hour, and the legend's six swatches are repeated in
+    // the explainer. This fails if the card ever drops back under the legend, which is where it
+    // sat at y=785 of 800: a card that showed 15 px of itself through a whole afternoon.
+    check(`${viewport.name}: the hour's verdict is on the glass, under the valley it reads`,
+      layout.edges.verdict[0] >= layout.edges.valley[1] - 1
+        && layout.edges.verdict[1] <= layout.edges.fold,
+      `verdict ${layout.edges.verdict.join('-')}, valley ends ${layout.edges.valley[1]}, fold ${layout.edges.fold}`);
   }
 
   // The frames come before the fixtures. The fixtures rewrite the ground -- one of them
@@ -737,7 +763,7 @@ for (const viewport of VIEWPORTS) {
     separable.acc >= 70 && Math.min(...separable.per.map((p) => p.pct)) >= 30,
     `${separable.acc}% of cells land on their own class mean -- ${separable.per.map((p) => `${p.name} ${p.pct}`).join(', ')}`);
 
-  // The other half of the same promise. The ink is a hairline struck on a boundary, not a fill:
+  // The other half of the same promise. The boundary is a hairline struck on a line, not a fill:
   // a cell whose middle is inside the band on both axes has no patch of its own colour left to
   // read, and the fuels that live in one- and two-cell bands -- heath, here -- are exactly the
   // ones a hairline can erase. Half a cell's width clear in each axis is the least a patch can

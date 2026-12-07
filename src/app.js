@@ -1258,7 +1258,8 @@ export function boot() {
   // The node, the harbour it wants when it is near the valley, and the place it came from. The
   // two must differ: the first pass tried to append the pace harbour into itself on a wide
   // window, which is the one thing `append` refuses to do.
-  const MOVE = [['tool-box', 'tool-slot', 'tool-home'], ['pace-row', 'pace-slot', 'pace-home']];
+  const MOVE = [['tool-box', 'tool-slot', 'tool-home'], ['pace-row', 'pace-slot', 'pace-home'],
+    ['verdict', 'verdict-slot', 'verdict-home']];
   const placeControls = () => {
     for (const [node, slot, home] of MOVE) {
       const near = getComputedStyle(el(slot)).getPropertyValue('--place-in').trim() === 'stage';
