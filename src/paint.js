@@ -98,6 +98,10 @@ const TRY_COLOUR = [240, 238, 226];
 // whichever of them it is standing on. So a chalked cell alternates bright and dark, and the
 // boundary of the whole proposal is stroked at screen resolution on top.
 const TRY_SHADE = [22, 20, 17];
+// How far the plate may move when it goes looking for a clean patch of picture, in CSS pixels.
+// One twelfth of the smallest plate: fine enough to slip a label, coarse enough that the whole
+// search is a few thousand rectangle overlaps once a frame, only while the plate is up.
+const PLATE_SLIDE = 12;
 /** The two answers the ground gives the wind, and the two reasons the picture has both.
  *
  *  A face the wind is driving a fire up runs up to ten times the flat rate and gets lit; a face
@@ -758,6 +762,22 @@ export class Painter {
     this.stateDirty = true;
   }
 
+  /**
+   * Whether a point on the map has landed on the plate rather than on the ground below it.
+   *
+   * The plate is blitted over live country, so without this a finger aimed at the plate chalks
+   * -- or fells -- cells that are hidden underneath it, which is the map doing something the
+   * player cannot see. The plate gets first refusal on its own rectangle.
+   */
+  hidesPoint(clientX, clientY) {
+    const rect = this.siteRect;
+    if (rect === null) return false;
+    const box = this.canvas.getBoundingClientRect();
+    const x = clientX - box.left;
+    const y = clientY - box.top;
+    return x >= rect.x && x <= rect.x + rect.width && y >= rect.y && y <= rect.y + rect.height;
+  }
+
   /** The pencil's fill, in one pass over the cell grid. See `TRY_COLOUR` for why it hatches. */
   paintProposal() {
     const { cols, rows } = this.world;
@@ -1335,7 +1355,7 @@ export class Painter {
   }
 
   /**
-   * The ground about one place, magnified, in the corner of the map it came from.
+   * The ground about one place, magnified, somewhere clean on the map it came from.
    *
    * A 15 m cell is 3.4 CSS px on a laptop and about 1.6 on the phone this is played on, so the
    * clearance a place asks for -- two cells, in the day's own arithmetic -- is a smudge under
@@ -1365,14 +1385,18 @@ export class Painter {
     const inset = 9;
     const hx = this.ox + (site.x + 0.5) * this.cellPx;
     const hy = this.oy + (site.y + 0.5) * this.cellPx;
-    // Four corners, scored: nothing live on the picture may be covered, and of the corners
-    // that are free the one furthest from the place wins, so the plate never sits on the ground
-    // it came to show. The boxes come from the page -- `siteAvoid` -- because the note card over
-    // the map moves, and the clock chips are on the picture on a laptop and under it on a phone.
+    // Every position it could occupy, scored: nothing live on the picture may be covered, and of
+    // the positions that are free the one furthest from the place wins, so the plate never sits on
+    // the ground it came to show. The boxes come from the page -- `siteAvoid` -- because the note
+    // card over the map moves, and the clock chips are on the picture on a laptop and under it on
+    // a phone.
     // Three classes of thing may be in the way, in the order it is worth stepping back for: the
     // card the page is speaking through, then the chips, then a place's own name. When every
-    // corner is taken -- which is what a phone's map looks like with a note up -- the plate still
-    // draws, in the corner that costs the least.
+    // position is free -- which is what a laptop's map looks like with its chips on the picture
+    // and a name in two of the corners -- the plate still draws, where it costs the least. Pinning
+    // this to the four corners was measured on 2026-12-07 and every corner was taken: two by a
+    // chip, two by a name, and the cheapest of the four ate 55 px off the end of the ridge hut's
+    // price. A loupe is allowed to slide.
     const blocks = [];
     if (typeof this.siteAvoid === 'function') {
       for (const r of this.siteAvoid()) blocks.push({ ...r, cost: 3 });
@@ -1381,9 +1405,13 @@ export class Painter {
       // The plate's own place is not in the way of the plate about it.
       if (box.i !== site.i) blocks.push({ ...box, cost: 1 });
     }
+    const xs = [inset, viewW - size - inset];
+    const ys = [inset, viewH - size - inset];
+    for (let x = inset; x <= viewW - size - inset; x += PLATE_SLIDE) xs.push(x);
+    for (let y = inset; y <= viewH - size - inset; y += PLATE_SLIDE) ys.push(y);
     let best = null;
-    for (const px0 of [inset, viewW - size - inset]) {
-      for (const py0 of [inset, viewH - size - inset]) {
+    for (const px0 of xs) {
+      for (const py0 of ys) {
         let covered = 0;
         let cost = 0;
         for (const r of blocks) {

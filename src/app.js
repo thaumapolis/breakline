@@ -968,7 +968,8 @@ export function boot() {
       const lookLabel = el('look-ahead').textContent;
       day.say(day.hour, `${house.name}: ${chalkCells.length} ${chalkCells.length === 1 ? 'cell' : 'cells'}`
         + ` to fell, ${chalkAsk()} m of the ${Math.round(day.labour)} m the crew has left. `
-        + `Press ${cutLabel} to spend them, or ${lookLabel} to see what the afternoon does instead.`,
+        + `Press ${cutLabel} to spend them, or ${lookLabel} to see what the afternoon does `
+        + `instead. Tap the plate to put it away.`,
       TONES.INFO);
     }
     flushGesture();
@@ -1280,6 +1281,12 @@ export function boot() {
 
   const canvas = painter.canvas;
   canvas.addEventListener('pointerdown', (e) => {
+    // A finger on the plate is looking at a picture of ground, not at ground: it puts the plate
+    // away and stops there, rather than chalking cells the plate is hiding.
+    if (painter.hidesPoint(e.clientX, e.clientY)) {
+      painter.hideSite();
+      return;
+    }
     down = true;
     previous = null;
     canvas.setPointerCapture(e.pointerId);

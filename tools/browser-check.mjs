@@ -600,6 +600,71 @@ for (const viewport of VIEWPORTS) {
     erased.chalk === 0 && erased.plate === null,
     `${erased.chalk} cells of chalk and a plate at ${JSON.stringify(erased.plate)}`);
 
+  // The plate is drawn over live country, so it owes two things to the picture it lands on. It
+  // must not eat another place's name -- that number is the reason the plate exists -- and it
+  // must keep a finger off the ground it is hiding. Both are measured off the painter's own
+  // rectangles rather than off a screenshot, because the promise is about where a thing is put.
+  const plateHome = await page.evaluate(async () => {
+    const b = window.breakline;
+    b.reset();
+    b.speed(0);
+    b.markPlace('the mill');
+    // The plate picks its position from what is on the picture, and the note is the one box that
+    // comes and goes; this is the layout the page spends most of the day in.
+    document.getElementById('note-card').hidden = true;
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    return {
+      subject: b.painter.site.i, rect: b.painter.siteRect,
+      places: b.painter.placeBoxes.map((p) => ({ i: p.i, x: p.x, y: p.y, width: p.width,
+        height: p.height })),
+      chips: b.painter.siteAvoid(),
+    };
+  });
+  const cover = (rect, box) => Math.max(0, Math.min(rect.x + rect.width, box.x + box.width)
+    - Math.max(rect.x, box.x)) * Math.max(0, Math.min(rect.y + rect.height, box.y + box.height)
+    - Math.max(rect.y, box.y));
+  const eaten = plateHome.places.filter((p) => p.i !== plateHome.subject)
+    .map((p) => ({ ...p, covered: cover(plateHome.rect, p) }));
+  const underChips = plateHome.chips.map((c) => cover(plateHome.rect, c)).reduce((a, b) => a + b, 0);
+  check(`${viewport.name}: the plate leaves every other place's name whole`,
+    eaten.every((p) => p.covered === 0),
+    `plate at ${Math.round(plateHome.rect.x)},${Math.round(plateHome.rect.y)} is `
+      + `${Math.round(plateHome.rect.width)} px square; the other two names are at `
+      + `${eaten.map((p) => `${Math.round(p.x)},${Math.round(p.y)}`).join(' and ')}`
+      + `, covered ${eaten.map((p) => p.covered).join(' and ')} px2, and ${Math.round(underChips)}`
+      + ` px2 of the chips underneath (a chip is worth stepping back for; a name is not)`);
+
+  // The same coordinate twice: once with the plate over it and once without. That is the whole
+  // contract in one place -- the plate swallows a tap aimed at it, and the map gets the very
+  // next one. The second tap may chalk the cell or explain why it cannot, which is what a live
+  // map does; what it may not do is say nothing because a picture is in the way.
+  const mapBox = await page.locator('#map').boundingBox();
+  const aimed = { x: mapBox.x + plateHome.rect.x + plateHome.rect.width / 2,
+    y: mapBox.y + plateHome.rect.y + plateHome.rect.height / 2 };
+  const saidBefore = await page.evaluate(() => ({
+    chalk: window.breakline.chalked.cells,
+    note: document.getElementById('note-card').textContent,
+  }));
+  await page.mouse.click(aimed.x, aimed.y);
+  const onPlate = await page.evaluate(() => ({
+    plate: window.breakline.painter.siteRect === null ? 'gone' : 'there',
+    chalk: window.breakline.chalked.cells,
+    note: document.getElementById('note-card').textContent,
+  }));
+  await page.mouse.click(aimed.x, aimed.y);
+  const offPlate = await page.evaluate(() => ({
+    chalk: window.breakline.chalked.cells,
+    note: document.getElementById('note-card').textContent,
+  }));
+  check(`${viewport.name}: a tap on the plate puts it away and the map never sees it`,
+    onPlate.plate === 'gone' && onPlate.chalk === saidBefore.chalk && onPlate.note === saidBefore.note
+      && (offPlate.chalk !== saidBefore.chalk || offPlate.note !== saidBefore.note),
+    `the tap closed the plate (${onPlate.plate}), left ${onPlate.chalk} of ${saidBefore.chalk} `
+      + `cells chalked and said nothing new; the same point again, with nothing in the way, `
+      + `${offPlate.chalk !== saidBefore.chalk
+        ? `chalked ${offPlate.chalk - saidBefore.chalk} more`
+        : 'was answered with'}: ${(offPlate.note.split('\n').pop() ?? '').slice(0, 74)}`);
+
   // The third tool, driven the way a finger drives it: press the button, press the ground the
   // fire is on, and that ground stops. The state is built with the page's own doors -- a line cut
   // beside a cell lit with the torch -- because the mop works only from black ground, and a cool
