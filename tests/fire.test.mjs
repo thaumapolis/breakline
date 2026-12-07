@@ -15,8 +15,9 @@
  *
  *   node tests/fire.test.mjs
  */
-import { CELL, CONSUMABLE_LOAD, FUEL, fmcAt, siteBucket } from '../src/world.js';
-import { Fire, BURNING, UNBURNT, BURNT, buildTable, spreadLaw, spreadLawWith, breakWidthFor, BREAK_FLAME_LENGTHS } from '../src/fire.js';
+import { CELL, CONSUMABLE_LOAD, FUEL, fmcAt, makeWorld, siteBucket } from '../src/world.js';
+import { Fire, BURNING, UNBURNT, BURNT, buildTable, spreadLaw, spreadLawWith, breakWidthFor, BREAK_FLAME_LENGTHS, windAssist } from '../src/fire.js';
+import { Day } from '../src/day.js';
 
 let failures = 0;
 let checks = 0;
@@ -56,8 +57,13 @@ function plane({ cols = 200, rows = 40, fuel = FUEL.GRASS, tan = 0, site = 1.0 }
     // a plane with its crop standing, which is what makes a measured front comparable with
     // the published band; the tests that burn the stock down say so on their own cells.
     load: new Float32Array(count).fill(CONSUMABLE_LOAD[fuel]),
+    // Nothing is cut on a plane. The field is here because it is part of what a world is,
+    // not because these fronts use it -- `windAssist` reads it, and a fixture that omitted it
+    // would be a fixture that quietly stops being a world.
+    cut: new Uint8Array(count),
   };
-  const missing = ['cols', 'rows', 'count', 'elev', 'fuel', 'site', 'load'].filter((k) => world[k] === undefined);
+  const missing = ['cols', 'rows', 'count', 'elev', 'fuel', 'site', 'load', 'cut']
+    .filter((k) => world[k] === undefined);
   if (missing.length > 0) throw new Error(`fixture is missing ${missing.join(', ')}`);
   return world;
 }
@@ -416,6 +422,104 @@ console.log('== the table is the law, at every load ==');
     Math.max(worstRos, worstFlame) < 1e-6 && crownChanges === 0 && cases > 100,
     `${cases} cases, worst relative difference ${worstRos.toExponential(1)} in rate and `
     + `${worstFlame.toExponential(1)} in flame, ${crownChanges} disagreements about the crowns`);
+}
+
+console.log('== the wind read off the ground, against the front it describes ==');
+{
+  // The map colours every face by one number: how much this wind speeds a fire arriving on it.
+  // That layer is only allowed to exist while it is the multiplier the front actually takes, so
+  // this asks the field and the front the same question on the same 20 per cent slope.
+  const rising = plane({ tan: 0.2 });
+  const out = new Float64Array(rising.count);
+  // Every field here is asked of ground that has not gone anywhere, so the state is all green.
+  const unburnt = new Uint8Array(rising.count);
+  const middle = 20 * rising.cols + 100;
+  // A westerly up the incline and the same wind off the other side: `breeze` writes the vector
+  // the front travels along, so 270 degrees is a wind blowing eastwards.
+  const helped = windAssist(rising, buildTable(0.06, breeze(0, 270)), unburnt, out)[middle];
+  const hindered = windAssist(rising, buildTable(0.06, breeze(0, 90)), unburnt, out)[middle];
+  check('a face the wind drives a fire up gets the slope law, and the same face from behind gets its reciprocal',
+    Math.abs(helped - Math.exp(3.7 * 0.2)) < 1e-2 && Math.abs(helped * hindered - 1) < 1e-2,
+    `x${helped.toFixed(3)} with the wind, x${hindered.toFixed(3)} against it, product ${(helped * hindered).toFixed(4)}`);
+
+  const flat = spreadAcross(plane({ tan: 0 }), { kmh: 0, from: 270, fmc: 0.06 }).ros;
+  const climb = spreadAcross(plane({ tan: 0.2 }), { kmh: 0, from: 270, fmc: 0.06 }).ros;
+  check('the front measured on that slope agrees with the number the map paints it',
+    Math.abs(climb / flat / helped - 1) < 0.3,
+    `front x${(climb / flat).toFixed(2)} against the field's x${helped.toFixed(2)}`);
+
+  // An easterly wind over ground that rises northwards travels along the contour, so the
+  // multiplier is exactly one -- the complement of the note on the fixture, and the check that
+  // catches the day the bearing is read off the wrong axis.
+  const along = plane({ cols: 200, rows: 40 });
+  for (let y = 0; y < along.rows; y += 1) {
+    for (let x = 0; x < along.cols; x += 1) along.elev[y * along.cols + x] = 200 + y * 0.2 * CELL;
+  }
+  const contour = windAssist(along, buildTable(0.06, breeze(0, 270)), new Uint8Array(along.count), new Float64Array(along.count))[middle];
+  const upslope = windAssist(along, buildTable(0.06, breeze(0, 0)), new Uint8Array(along.count), new Float64Array(along.count))[middle];
+  check('along the contour the ground neither helps nor hinders, and up it the field knows the difference',
+    Math.abs(contour - 1) < 1e-6 && Math.abs(upslope - Math.exp(3.7 * 0.2)) < 1e-2,
+    `x${contour.toFixed(6)} along, x${upslope.toFixed(3)} up`);
+
+  // Half a bearing: the field reads the climb along the wind itself rather than out of the
+  // eight neighbours the front is allowed to travel in, so a wind 45 degrees off the fall line
+  // is charged the cosine of it. Nothing else in this file would notice if that sampling were
+  // done on cell centres instead, and the layer would be quietly quantised to eight bearings.
+  const half = 0.2 * CELL * Math.SQRT1_2 / CELL;
+  const diagonal = windAssist(plane({ tan: 0.2 }), buildTable(0.06, breeze(0, 315)), unburnt, new Float64Array(rising.count))[middle];
+  check('a wind 45 degrees off the fall line is charged the cosine of it',
+    Math.abs(diagonal - Math.exp(3.7 * half)) < 1e-2,
+    `x${diagonal.toFixed(3)} against x${Math.exp(3.7 * half).toFixed(3)} at 45 degrees`);
+
+  // The blank half of the picture: nothing is claimed where there is nothing to carry.
+  // On a rising plane, so the ground beside them reads over one: nil here is the fuel being
+  // gone, not the ground being level.
+  const cut = plane({ cols: 40, rows: 20, tan: 0.2 });
+  const i = 10 * 40 + 20;
+  cut.cut[i] = 1;
+  cut.fuel[i + 1] = FUEL.BARREN;
+  // A cell alight at the hour being drawn is blank too, and that is what lets a read-back of
+  // the morning show the scar that had happened by then rather than the whole day's.
+  const alight = new Uint8Array(cut.count);
+  alight[i + 2] = BURNING;
+  const blank = windAssist(cut, buildTable(0.06, breeze(20, 270)), alight, new Float64Array(cut.count));
+  check('nothing is claimed on ground with nothing on it to carry',
+    blank[i] === 0 && blank[i + 1] === 0 && blank[i + 2] === 0 && blank[i + 3] > 1,
+    `line ${blank[i]}, rock ${blank[i + 1]}, alight ${blank[i + 2]}, standing grass beside `
+    + `them x${blank[i + 3].toFixed(2)}`);
+}
+
+console.log('== the shipped valley, both sides of level, and the change that trades them ==');
+{
+  const world = makeWorld(20261205, 220, 150);
+  const day = new Day(world, { seed: 7, number: 1 });
+  const at = (hour) => {
+    const read = day.reading((hour - day.startHour) * 3600);
+    return windAssist(world, buildTable(read.weather.fmc, read.weather),
+      new Uint8Array(world.count), new Float32Array(world.count));
+  };
+  const before = at(12.5);
+  const after = at(14.5);
+  let carrying = 0;
+  let fast = 0;
+  let slow = 0;
+  let traded = 0;
+  for (let i = 0; i < before.length; i += 1) {
+    if (before[i] === 0 || after[i] === 0) continue;
+    carrying += 1;
+    if (before[i] > 1.5) fast += 1;
+    if (after[i] < 1 / 1.5) slow += 1;
+    if (Math.sign(before[i] - 1) !== Math.sign(after[i] - 1)) traded += 1;
+  }
+  // The explainer under the map prints the trade as a percentage, so the percentage is a claim
+  // about this valley and this day rather than a figure of speech.
+  check('ground the afternoon wind drives fires over, and ground it drives them down, are both a real share',
+    fast / carrying > 0.2 && slow / carrying > 0.2,
+    `${(fast / carrying * 100).toFixed(0)} per cent helped at 12:30 and `
+    + `${(slow / carrying * 100).toFixed(0)} per cent hindered at 14:30, of ${carrying} carrying cells`);
+  check('behind the change the valley trades sides, as the page says it does',
+    traded / carrying > 0.7,
+    `${(traded / carrying * 100).toFixed(0)} per cent of carrying cells change side between 12:30 and 14:30`);
 }
 
 console.log('');

@@ -346,13 +346,19 @@ export function buildTable(dayFmc, wind) {
       crown[f * SITE_BUCKETS + b] = law.crowned ? 1 : 0;
     }
   }
-  const a = K_DIRECTION * Math.tanh(wind.speed / 5);
+  // `authority` is how much the wind's head counts over its flanks, 0 to 1: at nil wind every
+  // direction has the same rate, so there is no head to draw a picture from. Anything that
+  // shows the wind's bearing owes the reader that much. See `windAssist`.
+  const authority = Math.tanh(wind.speed / 5);
+  const a = K_DIRECTION * authority;
   const align = NEIGHBOURS.map(([ox, oy]) => {
     const cos = (ox * wind.x + oy * wind.y) / Math.hypot(ox, oy);
     return (1 + a * cos) / (1 + a);
   });
   return {
     dayFmc, wind, align, head, flame, crown,
+    /** How much authority this wind's head has over its flanks and back, 0 to 1. */
+    authority,
     /**
      * The law for one cell. `bucket` is `world.site`, already bucketed at world build,
      * and `load` is `world.load` for that cell -- the fuel standing on it now, which is
@@ -377,6 +383,64 @@ export function buildTable(dayFmc, wind) {
       return lawFromBase(fuelType, raw[fuelType * SITE_BUCKETS + b], wind.speed, load).ros;
     },
   };
+}
+
+/**
+ * How much the ground helps or hinders a fire the wind is driving onto each cell.
+ *
+ * The number is one the front already multiplies in -- `slopeFactor` of the climb along the
+ * direction of travel -- read at the day's own wind bearing instead of at the eight the front
+ * is allowed to travel in. It is a ratio, and it means one thing: **a fire driven onto this
+ * ground by this wind runs this many times faster than the same fire would run over the same
+ * fuel on level ground at the same hour.** One is level. Four is a face the wind is pushing a
+ * fire up. A third is a face it is driving a fire down, which is the only ground on this map
+ * where a line has a chance of being finished before the fire arrives.
+ *
+ * Sampling the climb along the bearing itself, rather than out of the eight neighbours, costs
+ * one bilinear read of the elevation and buys two things: the picture turns smoothly behind
+ * the change instead of snapping between eight bearings, and it stays two-sided. Averaging the
+ * eight was tried first and measured a field no cell fell below 0.83 in, because on country
+ * this broken there is always *some* direction a fire can come from uphill -- a true statement
+ * about the front and a useless thing to draw, since the whole point of the picture is that a
+ * face either cooperates with the wind or gets in its way.
+ *
+ * Ground with nothing on it to carry is nil: bare rock, a cut line, and any cell the *state*
+ * passed in says is already alight or burnt. Asking the state rather than the day's fuel load
+ * is what lets a half-past-twelve picture show that hour's own scar, which is the frame the
+ * reader is looking at. Blank therefore always means "nothing to carry", never "slow".
+ *
+ * Where the bearing runs off the edge of the map, the climb is measured to the last cell that
+ * is on it: a face cut in half by the window is understated by up to a cell, and the picture
+ * says so by being one cell wide rather than by inventing country outside the valley.
+ */
+export function windAssist(world, table, state, out) {
+  const { cols, rows, elev, fuel, cut } = world;
+  // One cell of run upwind, in cell units, and the bilinear weights for it. `wind.x` is east
+  // and `wind.y` is south, so subtracting them walks back along the bearing the fire would
+  // come from.
+  const { x, y } = table.wind;
+  const lastX = cols - 2;
+  const lastY = rows - 2;
+  for (let cy = 0; cy < rows; cy += 1) {
+    const sy = Math.min(lastY, Math.max(0, cy - y));
+    const fy = sy - Math.floor(sy);
+    const row0 = Math.floor(sy) * cols;
+    const row1 = (Math.floor(sy) + 1) * cols;
+    for (let cx = 0; cx < cols; cx += 1) {
+      const i = cy * cols + cx;
+      if (fuel[i] === FUEL.BARREN || cut[i] === 1 || state[i] !== UNBURNT) {
+        out[i] = 0;
+        continue;
+      }
+      const sx = Math.min(lastX, Math.max(0, cx - x));
+      const fx = sx - Math.floor(sx);
+      const x0 = Math.floor(sx);
+      const up = elev[row0 + x0] + (elev[row0 + x0 + 1] - elev[row0 + x0]) * fx;
+      const down = elev[row1 + x0] + (elev[row1 + x0 + 1] - elev[row1 + x0]) * fx;
+      out[i] = slopeFactor((elev[i] - (up + (down - up) * fy)) / CELL);
+    }
+  }
+  return out;
 }
 
 /**
