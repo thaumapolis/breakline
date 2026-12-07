@@ -40,7 +40,7 @@ const engineName = process.env.BROWSER ?? 'chromium';
 const engine = pkg[engineName] ?? pkg.default?.[engineName];
 if (engine === undefined) throw new Error(`${specifier} exposes no ${engineName}`);
 
-/** 13:30 on the shipped seeds: 23 ha burnt, a 12 m flame, and the lower farm ringed. */
+/** 13:30 on the shipped seeds: 14 ha burnt, a 16 m flame, and the lower farm ringed. */
 const MINUTE = 4.5 * 3600;
 
 /** A fire the player lit rather than the one the sky lit, and the hour it was lit at.
@@ -54,13 +54,13 @@ const LIT_CELL = [150, 75];
 
 /** The two figures of that fire, in seconds from 09:00.
  *
- *  `CARD_MINUTE` -- 12:30, 23 ha -- is the card, and it is not the most dramatic minute
- *  available. The front page embeds its cards and caps one at 52,000 B, and the cap is what
- *  picks the minute. Priced with the wall's own cutter (1162x581 WebP, q80, method 6) on the
- *  fuel-map key this page now ships, the whole day is within about 1.7 KB of the shipped frame:
- *  10:30 with nothing alight 49,262 B, 11:30 49,282, 12:00 50,130, 12:30 50,930. So the minute
- *  is not a budget lever any more -- the cap moved on 2026-12-06 rather than the map getting
- *  worse, for the reasons recorded in the wall's `tools/make_thumbs.py` -- and 12:30 stays
+ *  `CARD_MINUTE` -- 12:30, 26 ha -- is the card, and it is not the most dramatic minute
+ *  available. The front page embeds its cards and caps one at 56,000 B, a budget the wall's
+ *  own cutter enforces on every build (this frame: 52,684 B at 1162x581 WebP, q80, method 6),
+ *  so the minute here is not a budget lever. It was priced as one on 2026-12-06, when the
+ *  whole day came out within about 1.7 KB of the shipped frame and the encoder turned out to
+ *  charge for the ground rather than for the fire; the cap moved that day rather than the map
+ *  getting worse, for the reasons recorded in the wall's `tools/make_thumbs.py`. 12:30 stays
  *  because it is the fullest picture: a burnt block, a crown fire running, its column lying
  *  down the valley, all three named places on the map.
  *
@@ -71,7 +71,7 @@ const LIT_CELL = [150, 75];
  *  is what the encoder charges for, and it gets dearer the larger it is drawn; the whole valley
  *  and its letterbox stay.
  *
- *  `PLUME_MINUTE` -- 13:00, 57 ha -- is an hour later, because that is when the fire has a
+ *  `PLUME_MINUTE` -- 13:00, 63 ha -- is an hour later, because that is when the fire has a
  *  column worth a figure: it lies along the north flank of the burn, still inside the map, and
  *  it is over ground that has already burnt. Painted at the card's two device pixels because
  *  the README shows it close to that width, where 1.6 was a slight upscale. */
