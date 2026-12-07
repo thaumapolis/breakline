@@ -1631,6 +1631,23 @@ for (const viewport of VIEWPORTS) {
     `${look.tried} cells tried, front crossing ${look.crossed}: ${look.sentence.slice(0, 140)}`);
 
   // The price offered and the price charged, read off the page's own two numbers.
+  //
+  // First the reading budget: this is the longest sentence the page says, so the card has to
+  // stay up for a real share of it, and then give the map back with the plan still drawn on it.
+  const windowMs = await tryPage.evaluate(() => window.breakline.noteOnScreenMs);
+  await tryPage.waitForTimeout(windowMs + 400);
+  const afterReading = await tryPage.evaluate(() => ({
+    hidden: document.getElementById('note-card').hidden,
+    chalked: window.breakline.chalked.cells,
+    stillDrawn: window.breakline.painter.tried !== null,
+  }));
+  check('the longest answer stays up long enough to read, then gives the map back with the chalk on it',
+    windowMs > 5000 && windowMs <= 14500 && afterReading.hidden
+      && afterReading.chalked === chalked.cells && afterReading.stillDrawn,
+    `${(windowMs / 1000).toFixed(1)} s for the comparison against 5 s for a refusal; card gone `
+      + `${afterReading.hidden}, ${afterReading.chalked} chalked cells still marked `
+      + `${afterReading.stillDrawn}`);
+
   const spent = await tryPage.evaluate(() => {
     const b = window.breakline;
     const asked = b.chalked.metres;

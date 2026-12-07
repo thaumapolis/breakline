@@ -30,9 +30,29 @@ const SIM_PER_SECOND = 90;
 
 const el = (id) => document.getElementById(id);
 
-/** How long the map keeps the newest note up, in seconds of wall clock -- long enough to read
- *  one sentence while the fire keeps moving, short enough that it is not a second HUD. */
-const NOTE_ON_SCREEN_SECONDS = 5;
+/**
+ * How long the map keeps the newest note up, and how that long is chosen.
+ *
+ * One constant used to cover a four-word refusal and the pencil's thirty-five-word comparison
+ * alike. The corpus was measured out of the page's own log rather than imagined: thirteen
+ * distinct sentences over a played afternoon, median **14 words**, longest **35**. At 2.4 words
+ * a second -- about 145 a minute, deliberately slow, because these sentences are full of figures
+ * and the eye keeps going back to the map to check them -- the median wants 5.8 s and the
+ * longest wants 14.6 s, so a flat 5 s was short for the median and less than a third of what
+ * the pencil's answer asks for.
+ *
+ * The floor stays where it was; the ceiling is 14 s, and what it costs the valley is the same
+ * quarter of its height it always cost, but only at the moments that can afford it: every long
+ * sentence here is said by **Look ahead** or by the pencil, and both stop the afternoon to say
+ * it, so nothing is being hidden from a moving fire. A short refusal during a running day still
+ * gives the map back in 5 s. And nothing is lost when the card goes: the log under the map
+ * keeps the last eight things the day said.
+ */
+const NOTE_FLOOR_SECONDS = 5;
+const NOTE_CEILING_SECONDS = 14;
+const NOTE_WORDS_PER_SECOND = 2.4;
+const noteSeconds = (text) => Math.min(NOTE_CEILING_SECONDS,
+  Math.max(NOTE_FLOOR_SECONDS, text.split(/\s+/).length / NOTE_WORDS_PER_SECOND));
 
 /** The two widths the saw offers, in metres, keyed by the button that chooses them.
  *
@@ -48,6 +68,10 @@ const BRUSH_WIDTHS = new Map([['brush-1', CELL], ['brush-2', 3 * CELL]]);
 // the day is pauseable: a refusal that vanished when the clock stopped is no answer at all.
 let surfacedSeq = 0;
 let noteTimer = 0;
+// How long the note now on the map is being kept up, in milliseconds: the same number the
+// timeout was given, so a check that waits the card out is waiting this page's arithmetic and
+// not a copy of it that can drift.
+let noteUpForMs = NOTE_FLOOR_SECONDS * 1000;
 
 export function boot() {
   const world = makeWorld(WORLD_SEED, COLS, ROWS);
@@ -554,7 +578,8 @@ export function boot() {
     card.append(time, document.createTextNode(note.text));
     card.hidden = false;
     clearTimeout(noteTimer);
-    noteTimer = setTimeout(() => { card.hidden = true; }, NOTE_ON_SCREEN_SECONDS * 1000);
+    noteUpForMs = Math.round(noteSeconds(note.text) * 1000);
+    noteTimer = setTimeout(() => { card.hidden = true; }, noteUpForMs);
   }
 
   /**
@@ -1017,7 +1042,8 @@ export function boot() {
     world, painter,
     // The card's own lifetime, so a check that waits it out is waiting the page's number and
     // not a second copy of it.
-    noteOnScreenMs: NOTE_ON_SCREEN_SECONDS * 1000,
+    /** How long the note currently on the map is being kept up, in milliseconds. */
+    get noteOnScreenMs() { return noteUpForMs; },
     SEASON_DAYS,
     get seasonDay() { return seasonDay; },
     nextDay,
