@@ -558,6 +558,17 @@ function blendCells(colour, cols, rows, radius) {
   return out;
 }
 
+const ZOOM_MAX = 6;
+
+/** How far beyond the glass the ground raster reaches, as a fraction of the glass. A pan
+ *  inside it moves painted paper; beyond it the frame paints a fresh window, which is the size
+ *  of the screen whatever the zoom. A fifth was chosen against the cost of a rebuild: at a
+ *  phone's 1073 x 731 device pixels it is about a third again as much ground as the glass is
+ *  showing, which is one pass of the ground's law measured at 38 ns a pixel here: the window
+ *  repaints in about 30 ms fitted and 55 ms at six times, and a pan inside the margin repaints
+ *  nothing. The alternative -- no margin -- pays that for every pixel of a two-finger drag. */
+const MAP_MARGIN = 0.2;
+
 export class Painter {
   constructor(canvas, world) {
     this.canvas = canvas;
@@ -574,14 +585,28 @@ export class Painter {
     }
     this.elevLow = low;
     this.elevSpan = Math.max(1, high - low);
-    // The relief, at three times the grid, interpolated: elevation is continuous ground,
-    // and drawing it at cell resolution is what turned the valley into a mosaic.
+    // The grain lattice: one hash across every third of a cell. This is a *physical* scale --
+    // 5 m of ground to a speckle -- and not the raster's, so the same speckle lies under the
+    // valley whether the glass is fitted to the whole of it or to eight cells of it. Zooming
+    // stops short of inventing fuel texture the model never had.
     this.fieldScale = 3;
+    // The ground and the ash are painted for the glass rather than for the valley. Fitted, the
+    // two are the same rectangle; at six times the fit a world-sized raster at device
+    // resolution is 5.6 M pixels twice over, and the player is looking at two per cent of it.
+    // `mapWindow` is the patch of cells the raster holds and `mapScale` the samples taken
+    // across a cell, which is what lets a blit put every painted pixel on one device pixel.
+    this.mapWindow = null;
+    this.mapScale = 0;
+    /** Cells whose colour has changed since the ground was painted, or null for all of it. */
+    this.groundRect = null;
+    /** Held for the length of a pinch or a wheel burst: keep the painted window, at whatever
+     *  resolution it has, as long as it still covers the glass. The pixels in it belong to the
+     *  country, so the gesture stays glued to the ground; the crisp window is painted when the
+     *  gesture settles rather than sixty times through it. */
+    this.viewHold = false;
     this.field = document.createElement('canvas');
-    this.field.width = world.cols * this.fieldScale;
-    this.field.height = world.rows * this.fieldScale;
     this.fieldCtx = this.field.getContext('2d');
-    this.fieldPixels = this.fieldCtx.createImageData(this.field.width, this.field.height);
+    this.fieldPixels = null;
     // What has changed on the ground, in two layers because the two halves of the answer
     // are different kinds of thing.
     //
@@ -593,19 +618,28 @@ export class Painter {
     this.scar.height = world.rows;
     this.scarCtx = this.scar.getContext('2d');
     this.scarPixels = this.scarCtx.createImageData(world.cols, world.rows);
-    // Ash at the field's own resolution, so the ground under the fire keeps its shading,
-    // its contours and its grain. Drawing it at cell resolution is what turned a burnt
-    // hillside into a flat brown sheet with the valley's shape missing from it.
+    // The mask as the last cut of the ash saw it, so a frame in which the front took no new
+    // ground does not composite the ash again. This is the common frame: at 1x the edge crosses
+    // a cell every few seconds and the map paints sixty times a second.
+    this.scarSeen = new Uint8Array(world.count);
+    /** The composited ash is stale, either because the mask moved or because the window of
+     *  ground under it was repainted or replaced. See `cutAsh`. */
+    this.ashDirty = true;
+    /** What the mask said last time it was cut: how much ground has no stock left, and the box
+     *  it is in. The ash layer is asked for by cell rectangle -- see `askAsh`. */
+    this.burnt = 0;
+    this.scarBox = null;
+    this.ashRect = null;
+    // Ash at the ground's own resolution, so the country under the fire keeps its shading, its
+    // contours and its grain. Drawing it at cell resolution is what turned a burnt hillside
+    // into a flat brown sheet with the valley's shape missing from it. It shares `mapWindow`
+    // and `mapScale` with the field, because one is the other with the fuel taken off.
     this.ashField = document.createElement('canvas');
-    this.ashField.width = this.field.width;
-    this.ashField.height = this.field.height;
     this.ashCtx = this.ashField.getContext('2d');
-    this.ashPixels = this.ashCtx.createImageData(this.ashField.width, this.ashField.height);
+    this.ashPixels = null;
     // The ash field cut out by the burnt mask, ready to blit: two `drawImage` calls on a
     // frame where the fire moved, rather than a second pass through the field loop.
     this.ash = document.createElement('canvas');
-    this.ash.width = this.field.width;
-    this.ash.height = this.field.height;
     this.ashCutCtx = this.ash.getContext('2d');
     // A line you cut is a decision with an edge, made at cell resolution: the filter stays
     // off, because smoothing it would lie about where the line ends and how wide it is --
@@ -697,7 +731,14 @@ export class Painter {
     this.smoke = smokeSprite(64);
     this.puffs = [];
     this.spawned = 0;
-    this.scale = 1;
+    /** The glass: `zoom` is a multiple of the fit and `centre` is the cell the middle of the
+     *  element is looking at. Derived into `cellPx`, `ox` and `oy` by `applyView`. */
+    this.zoom = 1;
+    this.centre = { x: world.cols / 2, y: world.rows / 2 };
+    this.fit = 1;
+    this.viewW = 0;
+    this.viewH = 0;
+    this.cellPx = 1;
     this.ox = 0;
     this.oy = 0;
     this.dpr = 1;
@@ -896,19 +937,175 @@ export class Painter {
     return path;
   }
 
-  /** Fit the whole valley into the element, and keep the backing store honest about the
-   *  device pixel ratio. A canvas sized in CSS pixels and stretched by the browser is the
-   *  usual source of blur, and blur is the complaint this project has been given twice. */
+  /** Fit the whole valley into the element at zoom 1, and keep the backing store honest about
+   *  the device pixel ratio. A canvas sized in CSS pixels and stretched by the browser is the
+   *  usual source of blur, and blur is the complaint this project has been given twice.
+   *
+   *  A resize keeps the zoom and the centre it was asked for, because turning a phone sideways
+   *  in the middle of an afternoon should show more country, not lose the part of it you were
+   *  reading.
+   */
   resize(width, height, dpr) {
     this.terrainDirty = true; // the contours are drawn at device resolution
     this.dpr = dpr;
     this.canvas.width = Math.round(width * dpr);
     this.canvas.height = Math.round(height * dpr);
+    this.viewW = width;
+    this.viewH = height;
+    this.fit = Math.min(width / this.world.cols, height / this.world.rows);
+    this.applyView();
+  }
+
+  /**
+   * Turn `zoom` and `centre` into the numbers everything else reads.
+   *
+   * The centre is clamped against the country rather than the screen, so a pan that runs off
+   * the edge stops at the edge instead of showing the page behind the valley. At zoom 1 the
+   * clamp puts the centre back at the middle of the map, which is where the fit wants it, and
+   * `ox` and `oy` become the letterboxing this painter has always had.
+   */
+  applyView() {
     const { cols, rows } = this.world;
-    this.scale = Math.min(width / cols, height / rows);
-    this.ox = (width - cols * this.scale) / 2;
-    this.oy = (height - rows * this.scale) / 2;
-    this.cellPx = this.scale;
+    this.cellPx = this.fit * this.zoom;
+    const halfX = this.viewW / 2 / this.cellPx;
+    const halfY = this.viewH / 2 / this.cellPx;
+    this.centre.x = cols <= 2 * halfX ? cols / 2 : Math.min(cols - halfX, Math.max(halfX, this.centre.x));
+    this.centre.y = rows <= 2 * halfY ? rows / 2 : Math.min(rows - halfY, Math.max(halfY, this.centre.y));
+    this.ox = this.viewW / 2 - this.centre.x * this.cellPx;
+    this.oy = this.viewH / 2 - this.centre.y * this.cellPx;
+  }
+
+  /**
+   * Look at the valley at `zoom`, keeping the ground under a finger or a cursor where it is.
+   *
+   * Zooming about the middle of the glass moves the thing you were looking at off the screen,
+   * which is why a map you have to re-find after every notch feels wrong in the hand; the
+   * anchor is the point the gesture came from, in client coordinates, or null for the middle.
+   * The clamp in `applyView` runs after the anchor is solved, so at the edge the map stops
+   * rather than the anchor being honoured off the country.
+   */
+  setZoom(zoom, clientX, clientY) {
+    const z = Math.min(ZOOM_MAX, Math.max(1, zoom));
+    if (z === this.zoom) return false;
+    const r = this.canvas.getBoundingClientRect();
+    const px = clientX === null || clientY === null ? this.viewW / 2 : clientX - r.left;
+    const py = clientX === null || clientY === null ? this.viewH / 2 : clientY - r.top;
+    const anchorX = (px - this.ox) / this.cellPx;
+    const anchorY = (py - this.oy) / this.cellPx;
+    this.zoom = z;
+    this.cellPx = this.fit * z;
+    this.centre.x = anchorX + (this.viewW / 2 - px) / this.cellPx;
+    this.centre.y = anchorY + (this.viewH / 2 - py) / this.cellPx;
+    this.applyView();
+    return true;
+  }
+
+  /** Move the glass by a gesture measured in CSS pixels -- a two-finger drag, which is the one
+   *  gesture the valley is not already spent on. */
+  panByPx(dx, dy) {
+    this.centre.x -= dx / this.cellPx;
+    this.centre.y -= dy / this.cellPx;
+    this.applyView();
+  }
+
+  /** Back to the whole valley, which is where a baseline and a first look both belong. */
+  resetView() {
+    this.zoom = 1;
+    this.centre = { x: this.world.cols / 2, y: this.world.rows / 2 };
+    this.applyView();
+  }
+
+  /** Whether the glass is showing less than the whole valley. */
+  get zoomed() { return this.zoom > 1 + 1e-3; }
+
+  /** The patch of cells the glass is showing, in cell coordinates, cut off at the country. */
+  visibleWindow() {
+    const { cols, rows } = this.world;
+    const x = (v) => Math.min(cols, Math.max(0, v));
+    const y = (v) => Math.min(rows, Math.max(0, v));
+    return { x0: x(-this.ox / this.cellPx), y0: y(-this.oy / this.cellPx),
+      x1: x((this.viewW - this.ox) / this.cellPx), y1: y((this.viewH - this.oy) / this.cellPx) };
+  }
+
+  /** The patch of cells the ground raster should hold: what the glass shows, plus a margin so
+   *  that a pan inside it moves the painted paper instead of repainting it. */
+  paintedWindow() {
+    const { cols, rows } = this.world;
+    const vis = this.visibleWindow();
+    const padX = Math.ceil((vis.x1 - vis.x0) * MAP_MARGIN);
+    const padY = Math.ceil((vis.y1 - vis.y0) * MAP_MARGIN);
+    const x = Math.max(0, Math.floor(vis.x0) - padX);
+    const y = Math.max(0, Math.floor(vis.y0) - padY);
+    return { x, y, cols: Math.min(cols, Math.ceil(vis.x1) + padX) - x,
+      rows: Math.min(rows, Math.ceil(vis.y1) + padY) - y };
+  }
+
+  /**
+   * Make sure there is painted ground under the glass, at the resolution the glass asks for.
+   *
+   * Returns true when the raster was replaced, which is the only thing a view change costs.
+   * A pan the painted margin already covers costs nothing at all -- `blitWindow` puts the old
+   * pixels where the new view says they belong -- and everything else pays for one repaint of
+   * a window the size of the screen, whatever the zoom. Coverage is tested before resolution so
+   * that `viewHold` can keep a window that is merely the wrong size: growing the ground under a
+   * pinch is the one change a held frame can draw by filtering, and uncovering glass cannot.
+   */
+  syncRaster() {
+    const scale = Math.max(this.fieldScale, this.cellPx * this.dpr);
+    const vis = this.visibleWindow();
+    const have = this.mapWindow;
+    if (have !== null && have.x <= vis.x0 && have.y <= vis.y0
+      && have.x + have.cols >= vis.x1 && have.y + have.rows >= vis.y1
+      && (this.mapScale === scale || this.viewHold)) return false;
+    this.mapWindow = this.paintedWindow();
+    this.mapScale = scale;
+    const wpx = Math.round(this.mapWindow.cols * scale);
+    const hpx = Math.round(this.mapWindow.rows * scale);
+    // Assigning the size is also what clears it, which is the point: a raster the wrong size is
+    // a raster with somebody else's valley in the corner of it.
+    for (const canvas of [this.field, this.ashField, this.ash]) {
+      canvas.width = wpx;
+      canvas.height = hpx;
+    }
+    this.fieldPixels = this.fieldCtx.createImageData(wpx, hpx);
+    this.ashPixels = this.ashCtx.createImageData(wpx, hpx);
+    this.groundRect = null;   // nothing short of all of it is painted now
+    this.ashRect = null;      // ... and the same for the ash, once the window is known
+    this.terrainDirty = true;
+    this.stateDirty = true;
+    this.ashDirty = true;
+    this.plateKey = null;
+    this.askAsh(this.mapWindow.x, this.mapWindow.y,
+      this.mapWindow.x + this.mapWindow.cols, this.mapWindow.y + this.mapWindow.rows);
+    return true;
+  }
+
+  /** Lay a painted window on the glass where the view says its cells belong.
+   *
+   * When the raster is at the resolution the screen is asking for, every painted pixel is one
+   * device pixel and the blit is the unscaled form: rounding the destination and still passing
+   * a size would ask the browser to filter a 1:1 copy, which is the blur this whole change is
+   * about. Only a raster left over from a gesture mid-zoom takes the scaled path. */
+  blitWindow(ctx, canvas) {
+    const win = this.mapWindow;
+    if (win === null) return;
+    const w = win.cols * this.cellPx * this.dpr;
+    const x = (this.ox + win.x * this.cellPx) * this.dpr;
+    const y = (this.oy + win.y * this.cellPx) * this.dpr;
+    if (Math.abs(w - Math.round(win.cols * this.mapScale)) < 0.5) {
+      ctx.drawImage(canvas, Math.round(x), Math.round(y));
+    } else {
+      ctx.drawImage(canvas, x, y, w, win.rows * this.cellPx * this.dpr);
+    }
+  }
+
+  /** Ground changed inside this rectangle of cells, unioned so a stroke that walks across the
+   *  valley repaints one band rather than a rectangle per pointer sample. */
+  dirtyGround(x0, y0, x1, y1) {
+    const d = this.groundRect;
+    this.groundRect = d === null ? { x0, y0, x1, y1 }
+      : { x0: Math.min(d.x0, x0), y0: Math.min(d.y0, y0), x1: Math.max(d.x1, x1), y1: Math.max(d.y1, y1) };
+    this.terrainDirty = true;
   }
 
   cellAt(clientX, clientY) {
@@ -1025,23 +1222,104 @@ export class Painter {
     return interval;
   }
 
-  paintField() {
+  /**
+   * Paint ground into the raster: the whole window, or only the band the ground changed in.
+   *
+   * The window is the size of the glass rather than the size of the valley -- see `mapWindow`
+   * -- so a rebuild costs the same at every zoom, and a saw opening forty cells repaints forty
+   * cells rather than the whole of the country. The two are one arithmetic, not two: a partial
+   * window starts on an exact raster pixel, which is what makes its samples the samples the
+   * whole window would have taken at that offset. See `paintLayer`.
+   */
+  paintGround() {
     const contour = this.contourInterval();
     // The boundary belongs to the fuel, and the fuel only moves when a line is cut, so the
     // path is built here -- on the same invalidation as the bitmap -- rather than walked over
     // 33,000 cells on every frame that draws the day.
     this.fuelEdges = this.buildFuelEdges();
-    const view = { x: 0, y: 0, cols: this.world.cols, rows: this.world.rows,
-      scale: this.fieldScale };
-    this.paintLayer(this.base, contour, this.style.grain, this.fieldPixels, this.fieldCtx, view);
-    // The scar keeps the sun, the contours and its own speckle, and deliberately not the fuel
-    // boundaries: what burnt is already legible in the classes above it, and a burnt valley
-    // outlined in polygons is a map of last week.
-    this.paintLayer(this.ashBase, contour, ASH_GRAIN, this.ashPixels, this.ashCtx, view);
+    const win = this.mapWindow;
+    const scale = this.mapScale;
+    const wide = Math.round(win.cols * scale);
+    const high = Math.round(win.rows * scale);
+    let px0 = 0;
+    let py0 = 0;
+    let px1 = wide;
+    let py1 = high;
+    const dirty = this.groundRect;
+    this.groundRect = null;
+    if (dirty !== null) {
+      px0 = Math.max(0, Math.floor((dirty.x0 - win.x) * scale));
+      py0 = Math.max(0, Math.floor((dirty.y0 - win.y) * scale));
+      px1 = Math.min(wide, Math.ceil((dirty.x1 - win.x) * scale));
+      py1 = Math.min(high, Math.ceil((dirty.y1 - win.y) * scale));
+      if (px1 <= px0 || py1 <= py0) {
+        this.terrainDirty = false;
+        return;
+      }
+    }
+    const view = { x: win.x + px0 / scale, y: win.y + py0 / scale,
+      cols: (px1 - px0) / scale, rows: (py1 - py0) / scale, scale, put: [px0, py0] };
+    const whole = px0 === 0 && py0 === 0 && px1 === wide && py1 === high;
+    this.paintLayer(this.base, contour, this.style.grain,
+      whole ? this.fieldPixels : this.fieldCtx.createImageData(px1 - px0, py1 - py0),
+      this.fieldCtx, view);
+    // Ground changed underneath burnt country has to be painted in ash too, because the ash
+    // layer is the ground's law with the fuel taken off and it is a separate bitmap. Asked for
+    // only where the fire has actually been: the second pass costs as much as the first, and
+    // at nine o'clock it would buy an empty picture.
+    const s = this.scarBox;
+    if (s !== null) {
+      const changed = dirty === null
+        ? { x0: win.x, y0: win.y, x1: win.x + win.cols, y1: win.y + win.rows }
+        : dirty;
+      if (changed.x1 > s.x0 && changed.x0 < s.x1 && changed.y1 > s.y0 && changed.y0 < s.y1) {
+        this.askAsh(Math.max(s.x0, changed.x0), Math.max(s.y0, changed.y0),
+          Math.min(s.x1, changed.x1), Math.min(s.y1, changed.y1));
+      }
+    }
     // The ground under any plate that is open has just been repainted from these arrays, so the
     // plate's cached copy of it is a picture of the valley before this cut.
     this.plateKey = null;
     this.terrainDirty = false;
+  }
+
+  /** What the ash layer should be painted over, in cells, or null for nothing. Unioned by
+   *  whoever asks and consumed by `paintAsh` on the same frame. */
+  askAsh(x0, y0, x1, y1) {
+    const r = this.ashRect;
+    this.ashRect = r === null ? { x0, y0, x1, y1 }
+      : { x0: Math.min(r.x0, x0), y0: Math.min(r.y0, y0), x1: Math.max(r.x1, x1), y1: Math.max(r.y1, y1) };
+  }
+
+  /**
+   * The scar keeps the sun, the contours and its own speckle, and deliberately not the fuel
+   * boundaries: what burnt is already legible in the classes above it, and a burnt valley
+   * outlined in polygons is a map of last week.
+   *
+   * Painted over what was asked for -- the ground the front has newly taken, and any ground
+   * that changed underneath country that burnt earlier -- because this pass is the same law as
+   * `paintGround` and costs the same per pixel, and burnt country is a patch of the window.
+   */
+  paintAsh() {
+    const contour = this.contourInterval();
+    const win = this.mapWindow;
+    const scale = this.mapScale;
+    const wide = Math.round(win.cols * scale);
+    const high = Math.round(win.rows * scale);
+    const r = this.ashRect;
+    this.ashRect = null;
+    const px0 = Math.max(0, Math.floor((Math.max(r.x0, win.x) - win.x) * scale));
+    const py0 = Math.max(0, Math.floor((Math.max(r.y0, win.y) - win.y) * scale));
+    const px1 = Math.min(wide, Math.ceil((Math.min(r.x1, win.x + win.cols) - win.x) * scale));
+    const py1 = Math.min(high, Math.ceil((Math.min(r.y1, win.y + win.rows) - win.y) * scale));
+    if (px1 <= px0 || py1 <= py0) return;
+    this.paintLayer(this.ashBase, contour, ASH_GRAIN,
+      px0 === 0 && py0 === 0 && px1 === wide && py1 === high
+        ? this.ashPixels : this.ashCtx.createImageData(px1 - px0, py1 - py0), this.ashCtx,
+      { x: win.x + px0 / scale, y: win.y + py0 / scale, cols: (px1 - px0) / scale,
+        rows: (py1 - py0) / scale, scale, put: [px0, py0] });
+    // The composited ash is cut from what has just been painted, so it has to be cut again.
+    this.ashDirty = true;
   }
 
   /**
@@ -1131,11 +1409,13 @@ export class Painter {
    * survive the burn, so both layers are drawn by this law and differ only in which colour
    * array is interpolated and which ink the contours are struck in.
    *
-   * `view` says which patch of cells to draw and how many samples to take across a cell: the
-   * valley asks for `fieldScale` over the whole grid, and a plate asks for about fifty over the
-   * nine cells it is showing. One law with a window in it, rather than a second renderer for the
-   * magnifier -- a plate painted by different arithmetic would be a second opinion about what the
-   * ground looks like, and the plate is only worth having if it is recognisably the same.
+   * `view` says which patch of cells to draw, how many samples to take across a cell, and where
+   * in the caller's bitmap the result lands: the map asks for one window at the screen's own
+   * resolution, a sub-window of that map asks for the same samples at an offset, and a plate
+   * asks for about fifty over the nine cells it is showing. One law with a window in it, rather
+   * than a second renderer for the magnifier -- a plate painted by different arithmetic would be
+   * a second opinion about what the ground looks like, and the plate is only worth having if it
+   * is recognisably the same.
    */
   paintLayer(source, contour, grainAmplitude, pixels, ctx, view) {
     const { cols, rows } = this.world;
@@ -1146,15 +1426,28 @@ export class Painter {
     // bound of 9 × (420/9) is sometimes 420.00000000000006, which would run one pixel past the
     // buffer and misalign every row after it.
     const wpx = Math.round(view.cols * f);
+    // One multiply per pixel where the sample grid is walked, and one where the contours are
+    // priced: at a phone's 1.4 M pixel window this pass is the most expensive thing the map does,
+    // and a divide is the difference between 58 ms and 43 ms of it.
+    const invF = 1 / f;
+    const invContour = 1 / contour;
+    const elev = this.world.elev;
+    const slope = this.gradient;
+    const floor = this.style.shadeFloor;
+    const gain = this.style.shadeGain;
     let o = 0;
     for (let fy = 0; fy < Math.round(view.rows * f); fy += 1) {
-      const gy = view.y + fy / f - 0.5;
+      const gy = view.y + fy * invF - 0.5;
       const y0 = Math.max(0, Math.min(rows - 1, Math.floor(gy)));
       const y1 = Math.max(0, Math.min(rows - 1, y0 + 1));
       const ty = Math.max(0, Math.min(1, gy - y0));
-      const grainRow = Math.floor((view.y + fy / f) * field) * this.field.width;
+      // Stride of the grain lattice, which is the world's -- `fieldScale` hashes across every
+      // cell -- and not the caller's buffer, so a window of any size or origin sees the speckle
+      // the whole valley sees.
+      const grainRow = Math.floor((view.y + fy * invF) * field) * (cols * field);
       for (let fx = 0; fx < wpx; fx += 1) {
-        const gx = view.x + fx / f - 0.5;
+        const cx = view.x + fx * invF;
+        const gx = cx - 0.5;
         const x0 = Math.max(0, Math.min(cols - 1, Math.floor(gx)));
         const x1 = Math.max(0, Math.min(cols - 1, x0 + 1));
         const tx = Math.max(0, Math.min(1, gx - x0));
@@ -1166,17 +1459,21 @@ export class Painter {
         const wb = tx * (1 - ty);
         const wc = (1 - tx) * ty;
         const wd = tx * ty;
-        let nx = (this.gradient[a * 2] * wa + this.gradient[b * 2] * wb + this.gradient[c * 2] * wc + this.gradient[d * 2] * wd);
-        let ny = (this.gradient[a * 2 + 1] * wa + this.gradient[b * 2 + 1] * wb + this.gradient[c * 2 + 1] * wc + this.gradient[d * 2 + 1] * wd);
-        const len = Math.hypot(nx, ny, 1);
-        nx /= len;
-        ny /= len;
+        const nx0 = slope[a * 2] * wa + slope[b * 2] * wb + slope[c * 2] * wc + slope[d * 2] * wd;
+        const ny0 = slope[a * 2 + 1] * wa + slope[b * 2 + 1] * wb + slope[c * 2 + 1] * wc + slope[d * 2 + 1] * wd;
+        // `sqrt` of the same three squares rather than `hypot`, which is a call that has to
+        // survive denormals and infinities the slope field cannot produce. The horizontal part is
+        // kept because the contours are priced from it.
+        const horiz = Math.sqrt(nx0 * nx0 + ny0 * ny0);
+        const len = Math.sqrt(horiz * horiz + 1);
+        const nx = nx0 / len;
+        const ny = ny0 / len;
         const nz = 1 / len;
         const lightness = Math.max(0, nx * SUN.x + ny * SUN.y + nz * SUN.z);
         // The floor is high enough that a south face is still a hillside rather than a hole:
         // the valley's own relief is only 340 m, and a shade range tuned for mountains turns
         // it into silhouette.
-        const shade = this.style.shadeFloor + this.style.shadeGain * lightness;
+        const shade = floor + gain * lightness;
         const cool = (1 - lightness) * 16;
         let cr = source[a * 3] * wa + source[b * 3] * wb + source[c * 3] * wc + source[d * 3] * wd;
         let cg = source[a * 3 + 1] * wa + source[b * 3 + 1] * wb + source[c * 3 + 1] * wc + source[d * 3 + 1] * wd;
@@ -1184,15 +1481,15 @@ export class Painter {
 
         // Contours, drawn where the interpolated height crosses a multiple of the interval
         // and given a width in the same units: how fast the level changes across one field
-        // pixel is the slope over CELL/fieldScale metres, so the line stays one pixel wide
+        // pixel is the slope over CELL / view.scale metres, so the line stays one pixel wide
         // on a scarp and stays one pixel wide on a gentle rise instead of smearing into a
         // band. Antialiasing falls out of the same comparison.
-        const h = this.world.elev[a] * wa + this.world.elev[b] * wb + this.world.elev[c] * wc + this.world.elev[d] * wd;
-        const level = h / contour;
+        const h = elev[a] * wa + elev[b] * wb + elev[c] * wc + elev[d] * wd;
+        const level = h * invContour;
         const floorLevel = Math.floor(level);
         const frac = level - floorLevel;
-        const trueSlope = Math.sqrt(nx * nx + ny * ny) / RELIEF_EXAGGERATION;
-        const rate = (trueSlope * CELL) / f / contour;
+        const trueSlope = (horiz / len) / RELIEF_EXAGGERATION;
+        const rate = trueSlope * CELL * invF * invContour;
         const distance = Math.min(frac, 1 - frac);
         const index = floorLevel % CONTOUR_EVERY === 0 || floorLevel % CONTOUR_EVERY === CONTOUR_EVERY - 1;
         const width = rate * (index ? 1.9 : 1);
@@ -1210,9 +1507,8 @@ export class Painter {
         // The offset is the *field* pixel the sample sits on, not the place in the caller's
         // buffer: ground magnified into a plate carries the speckle it has on the map, rather
         // than a fresh roll of dice at a size the map never showed. Over the whole valley at
-        // `fieldScale` this is the byte offset it was before.
-        const grain = 1 + hash2(4 * (grainRow + Math.floor((view.x + fx / f) * field)))
-          [1] * grainAmplitude;
+        // window this is the byte offset it was before.
+        const grain = 1 + hash2(4 * (grainRow + Math.floor(cx * field)))[1] * grainAmplitude;
         data[o] = clamp255(cr * grain * shade - cool);
         data[o + 1] = clamp255(cg * grain * shade);
         data[o + 2] = clamp255(cb * grain * shade + cool);
@@ -1220,15 +1516,17 @@ export class Painter {
         o += 4;
       }
     }
-    ctx.putImageData(pixels, 0, 0);
+    ctx.putImageData(pixels, view.put[0], view.put[1]);
   }
 
-  paintState(fire, shown) {
+  paintMask(fire, shown) {
     const { cols, rows, cut, fuel, load } = this.world;
     const scar = this.scarPixels.data;
     const line = this.linePixels.data;
+    const seen = this.scarSeen;
     let o = 0;
     let burnt = 0;
+    let box = null;
     for (let i = 0; i < cols * rows; i += 1, o += 4) {
       // Ash is ground with no stock left, which is a fact about the valley rather than about
       // the front that took it. `fire.state` says what burnt *today*, and a new day gets a new
@@ -1238,11 +1536,38 @@ export class Painter {
       // stock to lose. Only *where*, not what colour: the shade of ash is a property of the
       // ground and is built with it (see `buildBase`), and it is shaded at the field's own
       // resolution (see `paintLayer`).
+      // 0 and 1 rather than true and false, because `seen` is a byte array and `true !== 1` is
+      // true: with booleans every cell in the valley looks as if it changed on every frame.
       const gone = shown === null
-        ? load[i] <= 0 && fuel[i] !== FUEL.BARREN && cut[i] !== 1
-        : shown[i] === BURNT && fuel[i] !== FUEL.BARREN && cut[i] !== 1;
-      if (gone) {
+        ? load[i] <= 0 && fuel[i] !== FUEL.BARREN && cut[i] !== 1 ? 1 : 0
+        : shown[i] === BURNT && fuel[i] !== FUEL.BARREN && cut[i] !== 1 ? 1 : 0;
+      if (gone !== seen[i]) {
+        seen[i] = gone;
+        this.ashDirty = true;
+        // Ground the front has taken since the last frame is ash that has never been painted,
+        // and the box the ash is asked for is this delta rather than the whole burn: an edge
+        // crossing a valley takes a band of cells, not the map.
+        if (gone === 1) {
+          const nx = i % cols;
+          const ny = (i / cols) | 0;
+          this.askAsh(nx, ny, nx + 1, ny + 1);
+        }
+      }
+      if (gone === 1) {
         burnt += 1;
+        // The bounding box of the burnt country, which is what the ash layer is asked for: the
+        // second pass over the ground's law costs as much as the first, and burnt ground is a
+        // patch rather than a map. A box, not a list -- the front is one blob and a run of
+        // cells late in the season is most of the window either way.
+        const x = i % cols;
+        const y = (i / cols) | 0;
+        if (box === null) box = { x0: x, y0: y, x1: x + 1, y1: y + 1 };
+        else {
+          box.x0 = Math.min(box.x0, x);
+          box.y0 = Math.min(box.y0, y);
+          box.x1 = Math.max(box.x1, x + 1);
+          box.y1 = Math.max(box.y1, y + 1);
+        }
         scar[o] = 255;
         scar[o + 1] = 255;
         scar[o + 2] = 255;
@@ -1261,7 +1586,10 @@ export class Painter {
     }
     this.scarCtx.putImageData(this.scarPixels, 0, 0);
     this.lineCtx.putImageData(this.linePixels, 0, 0);
-    this.cutAsh(burnt);
+    this.burnt = burnt;
+    this.scarBox = box;
+    // Painting the ash under a mask that has just moved is `render`'s job, after the ground it
+    // is cut from has been painted -- see `cutAsh`.
     this.stateDirty = false;
   }
 
@@ -1276,6 +1604,8 @@ export class Painter {
   cutAsh(burnt) {
     const g = this.ashCutCtx;
     const { width, height } = this.ash;
+    const win = this.mapWindow;
+    const s = this.mapScale;
     g.globalCompositeOperation = 'source-over';
     g.clearRect(0, 0, width, height);
     if (burnt > 0) {
@@ -1283,9 +1613,14 @@ export class Painter {
       g.globalCompositeOperation = 'destination-in';
       g.imageSmoothingEnabled = true;
       g.imageSmoothingQuality = 'high';
-      g.drawImage(this.scar, 0, 0, width, height);
+      // The mask is the whole valley at one pixel a cell and the window is a patch of it, so
+      // the mask lands offset by the window's own origin. A cell's centre has to land on the
+      // same device pixel in both pictures, which it does: source pixel i maps to
+      // -win.x * s + (i + 0.5) * s.
+      g.drawImage(this.scar, -win.x * s, -win.y * s, this.world.cols * s, this.world.rows * s);
       g.globalCompositeOperation = 'source-over';
     }
+    this.ashDirty = false;
   }
 
   /** Everything the day knows about the fire, composited onto the ground. The frame carries
@@ -1296,21 +1631,32 @@ export class Painter {
     const ctx = this.ctx;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
-    if (this.terrainDirty) {
-      this.buildBase();
-      this.paintField();
-    }
+    // A view the painted ground no longer under is the one thing a frame has to settle before
+    // it can composite anything, and it is also what decides whether this frame pays for a
+    // rebuild at all: a pan inside the painted margin is a blit.
+    this.syncRaster();
     // The arrival history *is* the state while the map is being read back, and rebuilding it is
     // one pass over the grid, so it happens on every frame the slider is moving rather than being
     // cached against an hour the slider may never come back to.
     const review = this.reviewAt === null ? null : stateAt(fire, this.reviewAt, this.shown);
-    if (this.stateDirty || review !== null) this.paintState(fire, review === null ? null : this.shown);
+    // Mask first, ground second: the mask is what says which part of the ground has to be
+    // painted twice. The order was the other way when the ash layer covered the whole field.
+    if (this.stateDirty || review !== null) this.paintMask(fire, review === null ? null : this.shown);
+    if (this.terrainDirty) {
+      this.buildBase();
+      this.paintGround();
+    }
+    if (this.ashRect !== null) this.paintAsh();
+    // The composite is the part that costs, so it happens when the mask moved or the ground
+    // under it did -- and not on the other fifty-nine frames a second in which a slowly
+    // advancing edge has taken no new ground.
+    if (this.ashDirty) this.cutAsh(this.burnt);
 
     const w = this.world.cols * this.cellPx * this.dpr;
     const h = this.world.rows * this.cellPx * this.dpr;
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(this.field, this.ox * this.dpr, this.oy * this.dpr, w, h);
+    this.blitWindow(ctx, this.field);
     // Above the ground and below the ash: what has burnt keeps its own speckle and deliberately
     // takes no fuel boundaries back, because a burnt valley outlined in polygons is a map of
     // last week. The path is only as fresh as the terrain layer it was built with, and the two
@@ -1321,7 +1667,7 @@ export class Painter {
       ctx.lineWidth = this.style.fuelEdgePx;
       ctx.stroke(this.fuelEdges);
     }
-    ctx.drawImage(this.ash, this.ox * this.dpr, this.oy * this.dpr, w, h);
+    this.blitWindow(ctx, this.ash);
     // The wind, read off the ground: under the lines somebody cut and under the fire, because
     // it is a property of the country and the hour rather than of where the front has got to.
     // It is measured at whatever hour the picture is showing, including a reviewed one, which
@@ -1388,7 +1734,7 @@ export class Painter {
   /** What the ground inside the window is made of, as one number: fuel, whether it has been cut,
    *  and whether it is burnt -- on the hour the picture is showing, which is the hour the plate is
    *  a magnifier over. Reading-back an afternoon replaces the front with `shown`, so the burnt term
-   *  has to come from the same array `paintState` cut the ash mask out of, or scrubbing the clock
+   *  has to come from the same array `paintMask` cut the ash mask out of, or scrubbing the clock
    *  would leave the plate holding yesterday's scar. The plate is repainted when this moves, which is why a
    *  front working across the far side of the valley costs it nothing. Measured on 2026-12-07,
    *  rebuilding on every frame that the state moved anywhere cost 11 ms at the phone's 304 px plate
@@ -1421,7 +1767,7 @@ export class Painter {
    * second renderer with its own opinion about what the ground looks like.
    *
    * Cached against the window, the size, and what the ground inside it is made of -- see
-   * `#plateSignature` -- and dropped when `paintField` repaints the valley itself.
+   * `#plateSignature` -- and dropped when `paintGround` repaints the ground under it.
    */
   #plateGround(x0, y0, n, P) {
     const key = `${x0}|${y0}|${n}|${P}|${this.#plateSignature(x0, y0, n)}`;
@@ -1440,7 +1786,7 @@ export class Painter {
         groundPixels: groundCtx.createImageData(P, P), ashPixels: ashCtx.createImageData(P, P) };
       this.plateCanvases = box;
     }
-    const view = { x: x0, y: y0, cols: n, rows: n, scale: P / n };
+    const view = { x: x0, y: y0, cols: n, rows: n, scale: P / n, put: [0, 0] };
     const contour = this.contourInterval();
     this.paintLayer(this.base, contour, this.style.grain, box.groundPixels, box.groundCtx, view);
     this.paintLayer(this.ashBase, contour, ASH_GRAIN, box.ashPixels, box.ashCtx, view);

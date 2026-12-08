@@ -92,6 +92,37 @@ canvas#map { display: block; width: 100%; height: auto; aspect-ratio: 22 / 15; t
  * one covers, and keeps the bottom unless the top hides fewer of them. */
 .notecard.high { top: 8px; bottom: auto; }
 
+/* The zoom, and the scale it is measured against. The pair of buttons is the verb and the bar
+ * is the reason: it spans ground, so it says what a zoomed-in cell has become in metres, which
+ * a magnifier with no units does not. Translucent like the readout row because both sit on the
+ * country, and 44 px of button because a finger is the pointer half the time. */
+.zoomer { position: absolute; right: 8px; top: 8px; display: flex; flex-direction: column;
+  align-items: flex-end; gap: 6px; }
+.zoomer__stack { display: flex; flex-direction: column; gap: 6px; }
+.zoomer button { width: 44px; padding: 0; font-size: 19px; line-height: 1;
+  background: rgba(14,12,11,.86); backdrop-filter: blur(3px); }
+.zoomer button#zoom-fit { font-size: 13px; }
+/* Out here the chip sits on the country, and the global fade takes its glass with it: over pale
+ * ash the disabled `−` read as a smudge in the map rather than a button with nowhere left to
+ * go. The glass is the same as the `+` above it -- every chip on this picture is translucent --
+ * and only the mark gives up its ink, which is how a control says `not yet` without vanishing. */
+.zoomer button:disabled { opacity: 1; color: var(--ink-dimmer); }
+.scalebar { display: flex; align-items: flex-end; gap: 5px; margin: 0; padding: 4px 7px 5px;
+  background: rgba(14,12,11,.86); border: 1px solid var(--hair); border-radius: 7px;
+  backdrop-filter: blur(3px); font: 500 11.5px/1 var(--mono); color: var(--ink-dimmer);
+  font-variant-numeric: tabular-nums; }
+.scalebar__rule { display: block; height: 6px; border: 1px solid var(--ink-dimmer); border-top: 0; }
+/* On a wide window the readout row lies across the top of the picture, so the zoom starts under
+ * it. Upright that row is in the frame's flow rather than over the canvas, and 8 px is free. */
+@media (min-width: 1000px) { .zoomer { top: 50px; } }
+/* Held upright there is 266 px of picture and the answer card wants most of the width. The bar
+ * stands down until there is a zoom to measure, and the card stops short of the buttons rather
+ * than running under them -- the sentence has to be read, and the `+` has to be tapped. */
+@media (max-width: 999px) {
+  .notecard { max-width: calc(100% - 62px); }
+  .zoomer:not(.zoomed) .scalebar { display: none; }
+}
+
 /* A phone in either orientation. These sit after the rules they undo -- a media query adds
  * no specificity of its own, and the same declarations written above the base rules simply
  * lost, which is how the readout ended up still sitting over the fire front. */
@@ -415,7 +446,7 @@ footer a { color: var(--ember); }
 <div class="wrap">
   <header>
     <h1>BREAK<em>LINE</em></h1>
-    <p class="lede"><span class="about">A valley, a hot afternoon forecast, and the lines you can cut before the wind turns. </span><span class="long">The fire is <b>computed, not painted</b>: wind, slope, fuel and moisture set how fast it runs, how tall the flame stands, and how wide a break has to be to stop it. </span><span>Drag on the map to cut a line. Tap with the torch to light a backburn. Tap with the mop where the fire leans on your line, to cool it.</span></p>
+    <p class="lede"><span class="about">A valley, a hot afternoon forecast, and the lines you can cut before the wind turns. </span><span class="long">The fire is <b>computed, not painted</b>: wind, slope, fuel and moisture set how fast it runs, how tall the flame stands, and how wide a break has to be to stop it. </span><span>Drag on the map to cut a line. Tap with the torch to light a backburn. Tap with the mop where the fire leans on your line, to cool it. </span><span class="long">Two fingers move the valley and pinch zooms it &mdash; on a laptop, <b>Ctrl</b> and the wheel &mdash; because a 15 m cell is a pixel and a half until you ask to see it.</span></p>
   </header>
 
   <main>
@@ -428,6 +459,19 @@ footer a { color: var(--ember); }
                down under a thumb that was on its way to the next one. `pointer-events: none` from
                its own rule means it cannot swallow the drag it is describing. -->
           <p class="notecard" id="note-card" role="status" aria-live="polite" hidden></p>
+          <!-- The glass's own two controls, on the one edge of the picture that is not holding
+               the answer card or -- upright -- the tools and the read-back. The bar is not
+               decoration: it is the page admitting that a 15 m cell has a size on this screen,
+               and the reason the last of the valley's pixelation is worth a pinch. -->
+          <div class="zoomer" id="zoomer">
+            <div class="zoomer__stack">
+              <button id="zoom-in" aria-label="Zoom in on the map">+</button>
+              <button id="zoom-out" aria-label="Zoom out on the map">&minus;</button>
+              <button id="zoom-fit" aria-label="Show the whole valley" hidden>Fit</button>
+            </div>
+            <p class="scalebar"><span class="scalebar__rule" id="scale-bar"></span><span
+               id="scale-label">200 m</span></p>
+          </div>
         </div>
         <div class="clockbar">
           <span class="pill" id="pill-clock">09:00</span>

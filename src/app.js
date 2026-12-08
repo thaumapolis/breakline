@@ -64,6 +64,19 @@ const noteSeconds = (text) => Math.min(NOTE_CEILING_SECONDS,
  *  about width, which is the whole subject.
  */
 const BRUSH_WIDTHS = new Map([['brush-1', CELL], ['brush-2', 3 * CELL]]);
+/** The rungs the map's scale bar is labelled with, in metres. The bar shows the largest one
+ *  that still fits in 96 CSS px, so it never has to say a number its own length denies. */
+const SCALE_BARS = [25, 50, 100, 200, 500, 1000, 2000];
+/** How much one wheel notch is worth. A trackpad's pinch arrives as ctrl+wheel in the same
+ *  units as a mouse wheel, and 0.01 of an exponent makes one notch about a tenth. */
+const WHEEL_ZOOM = 0.01;
+/** One press of the zoom buttons. Two presses is a quarter more country in or out, which is
+ *  enough to be worth a thumb and small enough not to lose the hill you were reading. */
+const ZOOM_BUTTON = 1.5;
+/** How long a wheel has to be quiet before the glass is repainted at the resolution it settled
+ *  at. Longer than the gap between two notches of a fast scroll, shorter than a pause a reader
+ *  would notice. */
+const WHEEL_SETTLE_MS = 140;
 
 // Which note the map has already spoken. A wall-clock expiry needs a timer of its own because
 // the day is pauseable: a refusal that vanished when the clock stopped is no answer at all.
@@ -125,9 +138,35 @@ export function boot() {
     if (rect.width < 2 || rect.height < 2) return;
     painter.resize(rect.width, rect.height, dpr);
     drawStrip();
-    // The ground and overlay layers are held at the world's own resolution, so a resize
-    // only needs the two cached bitmaps composited again onto the new backing store.
+    // A resize moves the glass rather than the country. The painter works out on the next frame
+    // whether the window of ground under it is still the one it painted -- a wider window is
+    // not, a phone turned in the hand may be -- and this render is what asks it.
     painter.render(fire, day);
+    zoomHud();
+  }
+
+  /**
+   * The map's own readout of how close you are: a scale bar, and the button that undoes it.
+   *
+   * The bar is the part that teaches. A zoom control alone says nothing about what a 15 m cell
+   * is on this screen, which is the whole reason to want one; a rule labelled with the ground it
+   * spans says it in the units the rest of the page uses, and it grows as you zoom, which is
+   * what tells a first-time player that the picture has a size at all.
+   */
+  function zoomHud() {
+    const pxPerMetre = painter.cellPx / CELL;
+    let metres = SCALE_BARS[0];
+    for (const m of SCALE_BARS) {
+      if (m * pxPerMetre <= 96) metres = m;
+    }
+    el('scale-bar').style.width = `${Math.max(8, Math.round(metres * pxPerMetre))}px`;
+    el('scale-label').textContent = metres >= 1000 ? `${metres / 1000} km` : `${metres} m`;
+    el('zoom-fit').hidden = !painter.zoomed;
+    el('zoom-out').disabled = !painter.zoomed;
+    // Held upright the map is 266 px of picture and the answer card is nearly as wide, so the
+    // scale bar only takes its place when there is a zoom to report. The buttons are the
+    // affordance; the bar is the measurement.
+    el('zoomer').classList.toggle('zoomed', painter.zoomed);
   }
 
   /** The forecast, drawn once and marked where the day has got to. */
@@ -963,7 +1002,7 @@ export function boot() {
   // card is not on screen most of the day, and the chips move between the map and its flow.
   painter.siteAvoid = () => {
     const boxes = [];
-    for (const id of ['note-card', 'pill-clock', 'pill-wind', 'pill-labour', 'review']) {
+    for (const id of ['note-card', 'pill-clock', 'pill-wind', 'pill-labour', 'review', 'zoomer']) {
       const node = el(id);
       if (node.hidden) continue;
       const box = node.getBoundingClientRect();
@@ -1288,8 +1327,10 @@ export function boot() {
       }
     }
     // Cutting is the only thing the player can do that changes the look of the ground
-    // itself, so it is the only thing that has to repaint the shaded layer.
-    if (metres > 0) painter.terrainDirty = true;
+    // itself, so it is the only thing that has to repaint the shaded layer -- and only the band
+    // of cells the brush opened, which at six times the fit is the difference between repainting
+    // a screen of ground and repainting a handful of cells of it.
+    if (metres > 0) painter.dirtyGround(cell.x - r + 1, cell.y - r + 1, cell.x + r, cell.y + r);
     painter.stateDirty = true;
   };
   const applyStroke = (cell) => {
@@ -1314,6 +1355,46 @@ export function boot() {
   };
 
   const canvas = painter.canvas;
+  /**
+   * The first time the country is brought closer, name the gesture that moves it.
+   *
+   * Zoom is the one gesture on this map with a wrong answer: once you are in close, a one-finger
+   * drag is still the saw, so a player who wants to look at the rest of the hillside they have
+   * just zoomed into pays crew for the privilege. The lede says the pair out loud on a wide
+   * window; on a phone it cannot, because a third sentence there pushes the three verbs under the
+   * fold -- which is where this one was first put, and `tools/browser-check.mjs` measured the
+   * cost. So it arrives with the zoom that makes it matter, and it names the alternative for the
+   * input that asked: a finger has two more of them, a mouse has shift. Through the day's own
+   * note, so the log keeps it and the card sizes itself like any other answer, and once until the
+   * valley is handed back.
+   */
+  let lessonSaid = false;
+  function teachLooking() {
+    if (lessonSaid || !painter.zoomed) return;
+    lessonSaid = true;
+    // The words follow the pointing device, not the event that happened to arrive: a phone's
+    // mouse is an artefact of whoever is driving it, and a laptop with a touchscreen is being
+    // used with the trackpad. `(pointer: coarse)` is the browser's own answer to "is this a
+    // finger", and it is the same question the stylesheet already asks for 44 px buttons.
+    day.say(day.hour, window.matchMedia('(pointer: coarse)').matches
+      ? 'two fingers move the valley \u2014 one finger still cuts, and costs crew'
+      : 'shift-drag moves the valley \u2014 drag alone still cuts, and costs crew');
+  }
+
+  /**
+   * The glass's own gestures, which have to share a map with a saw.
+   *
+   * One finger is the tool and two fingers are the map: a second finger arriving on the picture
+   * is a change of subject rather than a second crew, so it ends the stroke in progress --
+   * reporting what the saw had already opened, rather than dropping it -- and takes the gesture
+   * from there. Dragging with two moves the valley and pinching zooms it about the middle of
+   * the two fingers, which is the pair every map on a phone already uses and the only pair that
+   * does not have to be argued about against `drag to cut`.
+   */
+  const fingers = new Map();
+  let pinch = null;
+  let glide = false;
+  let wheelSettle = null;
   canvas.addEventListener('pointerdown', (e) => {
     // A finger on the plate is looking at a picture of ground, not at ground: it puts the plate
     // away and stops there, rather than chalking cells the plate is hiding.
@@ -1321,21 +1402,121 @@ export function boot() {
       painter.hideSite();
       return;
     }
+    fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    try {
+      canvas.setPointerCapture(e.pointerId);
+    } catch {
+      // Capture is a promise about a pointer that is still here. A finger that was already
+      // up when this ran -- which a fast flick does -- would otherwise take the whole
+      // gesture down with it, and the map would look frozen rather than flicked.
+    }
+    // Shift-drag is the mouse's half of the two-finger gesture: a pointer that arrives with the
+    // modifier is asking to move the country, not to fell it. Without it `panByPx` was only ever
+    // reachable from a second finger, so a player on a laptop could close in on one corner of the
+    // valley and then could not look at the rest of it.
+    if (e.shiftKey && e.pointerType !== 'touch' && fingers.size === 1) {
+      glide = true;
+      painter.viewHold = true;
+      return;
+    }
+    if (fingers.size >= 2) {
+      if (down) {
+        down = false;
+        previous = null;
+        flushGesture();
+      }
+      glide = false;
+      painter.viewHold = true;
+      // Measured from where the two fingers landed, not accumulated from their moves: what a
+      // gesture asks for is a ratio, and a ratio rebuilt from each pair of samples drifts -- the
+      // first version of this read a two-finger pan as a 23 per cent zoom, because the two
+      // pointers of one frame do not arrive in the same event.
+      const [first, second] = [...fingers.values()];
+      pinch = { span: Math.hypot(first.x - second.x, first.y - second.y), zoom: painter.zoom,
+        mid: { x: (first.x + second.x) / 2, y: (first.y + second.y) / 2 } };
+      return;
+    }
     down = true;
     previous = null;
-    canvas.setPointerCapture(e.pointerId);
     applyStroke(painter.cellAt(e.clientX, e.clientY));
   });
   canvas.addEventListener('pointermove', (e) => {
+    if (!fingers.has(e.pointerId)) return;
+    const was = fingers.get(e.pointerId);
+    fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (glide) {
+      painter.panByPx(e.clientX - was.x, e.clientY - was.y);
+      return;
+    }
+    if (fingers.size >= 2) {
+      const [a, b] = [...fingers.values()];
+      const span = Math.hypot(a.x - b.x, a.y - b.y);
+      const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+      if (pinch === null) pinch = { span, zoom: painter.zoom, mid };
+      const box = canvas.getBoundingClientRect();
+      // Pan first, then scale about where the fingers now are: in the other order the valley
+      // slides sideways under the pinch, because the anchor is a point in the view the pan has
+      // not been applied to yet.
+      painter.panByPx(mid.x - pinch.mid.x, mid.y - pinch.mid.y);
+      if (pinch.span > 4) {
+        painter.setZoom(pinch.zoom * (span / pinch.span), mid.x + box.left, mid.y + box.top);
+      }
+      pinch = { ...pinch, mid };
+      zoomHud();
+      return;
+    }
     if (down) applyStroke(painter.cellAt(e.clientX, e.clientY));
   });
   for (const type of ['pointerup', 'pointercancel']) {
-    canvas.addEventListener(type, () => {
+    canvas.addEventListener(type, (e) => {
+      fingers.delete(e.pointerId);
+      if (fingers.size >= 2) return;
+      painter.viewHold = false;
+      pinch = null;
+      glide = false;
+      // One finger left on the glass is the end of a pinch, not the start of a cut: it has to
+      // come up and come back down to spend the tool again, or every two-finger drag would open
+      // a line the moment the second finger lifted.
+      if (fingers.size === 1) return;
       down = false;
       previous = null;
       flushGesture();
     });
   }
+  /**
+   * Ctrl+wheel, and a trackpad pinch, which the browser sends the same way.
+   *
+   * A plain wheel is left to the page. The valley is a picture in a column of prose and a
+   * reader whose pointer happens to be over it must still be able to scroll; taking the wheel
+   * outright is the mistake every embedded map makes once and then lives with.
+   */
+  canvas.addEventListener('wheel', (e) => {
+    if (!e.ctrlKey) return;
+    e.preventDefault();
+    teachLooking();
+    const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 100 : 1;
+    // A burst of notches is one gesture. Held, it moves the pixels it already has and paints the
+    // crisp window when the wheel falls silent; unheld, three notches a second pay for a ground
+    // rebuild each, which is the difference between a map that keeps up and one that stutters.
+    painter.viewHold = true;
+    painter.setZoom(painter.zoom * Math.exp(-e.deltaY * unit * WHEEL_ZOOM), e.clientX, e.clientY);
+    zoomHud();
+    clearTimeout(wheelSettle);
+    wheelSettle = setTimeout(() => { painter.viewHold = false; }, WHEEL_SETTLE_MS);
+  }, { passive: false });
+  el('zoom-in').addEventListener('click', () => {
+    painter.setZoom(painter.zoom * ZOOM_BUTTON, null, null);
+    zoomHud();
+    teachLooking();
+  });
+  el('zoom-out').addEventListener('click', () => {
+    painter.setZoom(painter.zoom / ZOOM_BUTTON, null, null);
+    zoomHud();
+  });
+  el('zoom-fit').addEventListener('click', () => {
+    painter.resetView();
+    zoomHud();
+  });
 
   const press = (id, on) => {
     el(id).setAttribute('aria-pressed', on ? 'true' : 'false');
@@ -1549,11 +1730,18 @@ export function boot() {
      * The animation clock starts the moment the page boots, so a screenshot taken a beat
      * later is a beat of simulated time further in. Everything visual here is reproducible
      * from (world, day, fire) and a number of simulated seconds, and this is the door that
-     * lets a pixel baseline be pinned to those instead of to how fast the machine was.
+     * lets a pixel baseline be pinned to those instead of to how fast the machine was. The
+     * glass goes back with the country: a baseline, and a first look, both belong fitted rather
+     * than somewhere inside a zoom somebody left open.
      */
     reset() {
       world.reset();
       fire.extinguish();
+      painter.resetView();
+      zoomHud();
+      // A fresh valley is a first look at it, lesson included: the goldens and the season's
+      // restarts both come through here, and each of them should be able to teach again.
+      lessonSaid = false;
       seasonDay = 1;
       diary.length = 0;
       morning(1);
@@ -1576,6 +1764,20 @@ export function boot() {
     // The tools go through `selectTool` rather than writing `day.tool`, so that a check drives
     // the same path a finger does -- button state included -- instead of a private shortcut the
     // page never takes.
+    /** Look at the valley at `zoom`, about a point given as a fraction of the glass, and take
+     *  the readout with it. A figure of this has to be painted through a door a reader can go
+     *  through, or it shows a zoom the page can never be in. */
+    zoom(zoom, fx, fy) {
+      const box = painter.canvas.getBoundingClientRect();
+      painter.setZoom(zoom, box.left + box.width * fx, box.top + box.height * fy);
+      zoomHud();
+      painter.render(fire, day);
+    },
+    /** What the scale bar says, for the caption that quotes it. */
+    get scaleBar() {
+      return { metres: el('scale-label').textContent, px: el('scale-bar').style.width,
+        cellPx: +(painter.cellPx * painter.dpr).toFixed(2) };
+    },
     cut(cellX, cellY) { useTool(TOOLS.CUT, cellX, cellY); },
     /** What the season's close card will say. Read by the close card itself. */
     seasonClose,

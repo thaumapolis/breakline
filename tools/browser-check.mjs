@@ -318,6 +318,21 @@ for (const viewport of VIEWPORTS) {
     const lit = read(p.field);
     const ash = read(p.ashField);
     const f = p.fieldScale;
+    // The ground raster is a window of the valley at the screen's own resolution rather than
+    // three samples a cell from the valley's corner -- see `mapWindow` -- so a cell is found by
+    // its place in the window. `f` stays the number of samples taken across a cell.
+    const win = p.mapWindow;
+    const s = p.mapScale;
+    const wide = p.field.width;
+    // Clamped, because the last cell of the last row samples at the raster's own edge and
+    // `round` puts that one pixel past it: an index off the end reads undefined, and one NaN
+    // in a mean is a NaN out.
+    const at = (cx, cy, dx, dy) => {
+      const px = Math.min(wide - 1, Math.max(0, Math.round((cx - win.x + (dx + 0.5) / f) * s)));
+      const py = Math.min(p.field.height - 1,
+        Math.max(0, Math.round((cy - win.y + (dy + 0.5) / f) * s)));
+      return (py * wide + px) * 4;
+    };
     const luma = (d, o) => 0.299 * d[o] + 0.587 * d[o + 1] + 0.114 * d[o + 2];
     const spread = (a) => {
       const s = [...a].sort((x, y) => x - y);
@@ -332,10 +347,13 @@ for (const viewport of VIEWPORTS) {
     const byClass = new Map();
     for (let cy = 0; cy < rows; cy += 1) {
       for (let cx = 0; cx < cols; cx += 1) {
+        // Never taken at fit, where the window is the whole valley; written so the check stays
+        // honest if it is ever moved into a fixture that is looking at part of the country.
+        if (cx < win.x || cy < win.y || cx >= win.x + win.cols || cy >= win.y + win.rows) continue;
         const isBurnt = fire.state[cy * cols + cx] === 2;
         for (let dy = 0; dy < f; dy += 1) {
           for (let dx = 0; dx < f; dx += 1) {
-            const o = ((cy * f + dy) * p.field.width + cx * f + dx) * 4;
+            const o = at(cx, cy, dx, dy);
             if (isBurnt) {
               const here = luma(ash, o);
               const was = luma(lit, o);
@@ -683,13 +701,15 @@ for (const viewport of VIEWPORTS) {
       Math.abs(a[2] - b[2]));
     const luma = (rgb) => 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
     // The two arithmetic that have to agree, at two scales -- which is the promise. A cell's
-    // centre is half a cell along its own index in both pictures: the field is `fieldScale`
-    // pixels to a cell from its own origin, and the plate is `P` pixels over `win.cells` cells
-    // starting at the window.
-    const onField = (gx, gy) => [(gx + 0.5) * pt.fieldScale, (gy + 0.5) * pt.fieldScale];
+    // centre is half a cell along its own index in both pictures: the ground is `mapScale`
+    // pixels to a cell from the corner of the window it was painted for, and the plate is `P`
+    // pixels over `win.cells` cells starting at its own window.
+    const painted = pt.mapWindow;
+    const onField = (gx, gy) => [(gx - painted.x + 0.5) * pt.mapScale,
+      (gy - painted.y + 0.5) * pt.mapScale];
     const onPlate = (gx, gy) => [rect.x * pt.dpr + ((gx - win.x + 0.5) / win.cells) * P,
       rect.y * pt.dpr + ((gy - win.y + 0.5) / win.cells) * P];
-    const rField = 0.4 * pt.fieldScale;
+    const rField = 0.4 * pt.mapScale;
     const rPlate = 0.4 * (P / win.cells);
     const rows = [];
     for (let gy = Math.ceil(win.y); gy < win.y + win.cells; gy += 1) {
@@ -755,6 +775,280 @@ for (const viewport of VIEWPORTS) {
       + `${offPlate.chalk !== saidBefore.chalk
         ? `chalked ${offPlate.chalk - saidBefore.chalk} more`
         : 'was answered with'}: ${(offPlate.note.split('\n').pop() ?? '').slice(0, 74)}`);
+
+  // -------------------------------------------------------------------------
+  // The glass. A 15 m cell is a pixel and a half at fit and four device pixels on a
+  // phone, which is the one thing about this picture a visitor is entitled to complain
+  // about. So the checks here are not "a zoom number moved": they are that the ground you
+  // arrive at is *painted* at the size you are looking at rather than scaled up from a
+  // smaller picture, that the cell under a finger is still the cell under that finger, and
+  // that the gestures which do it do not steal the verb the map already had.
+  const glass = await page.evaluate(() => {
+    const b = window.breakline;
+    const pt = b.painter;
+    b.reset();
+    b.step(2.5 * 3600);
+    b.speed(0);
+    pt.render(b.fire, b.day);
+    const box = pt.canvas.getBoundingClientRect();
+    const out = { dpr: pt.dpr, fitCellPx: pt.cellPx, fitCols: pt.mapWindow.cols,
+      worldCols: b.world.cols, fitScale: pt.mapScale };
+    // The ruler is the painter's own law, not a guess about what a sharp picture looks like:
+    // at four times the fit the ground is full of 15 m staircases and a sharpness count
+    // measures how much country is on the screen rather than how well it is drawn. So the
+    // comparison is against the reference. A settled view blits its raster one device pixel to
+    // one, so over unmarked ground the canvas *is* that raster; a frame held mid-gesture is the
+    // fitted window stretched and cannot be. The second number is the mutation -- the behaviour
+    // this change replaced -- measured against the same copied pixels.
+    const compare = (ref, refData, origin) => {
+      const w = pt.canvas.width;
+      const h = pt.canvas.height;
+      const A = pt.ctx.getImageData(0, 0, w, h).data;
+      const gaps = [];
+      for (let y = Math.round(h * 0.25); y < Math.round(h * 0.75); y += 3) {
+        for (let x = Math.round(w * 0.25); x < Math.round(w * 0.75); x += 3) {
+          const rx = x - origin.x;
+          const ry = y - origin.y;
+          if (rx < 2 || ry < 2 || rx >= ref.width - 2 || ry >= ref.height - 2) continue;
+          const o = (y * w + x) * 4;
+          const q = (ry * ref.width + rx) * 4;
+          gaps.push(Math.max(Math.abs(A[o] - refData[q]), Math.abs(A[o + 1] - refData[q + 1]),
+            Math.abs(A[o + 2] - refData[q + 2])));
+        }
+      }
+      gaps.sort((a, z) => a - z);
+      // The median and the ninetieth percentile, because the picture carries marks a player
+      // reads -- a place's name, a fuel boundary, the chalk -- and a handful of them is not a
+      // ground layer painted wrong.
+      return { median: gaps[Math.floor(gaps.length / 2)],
+        p90: gaps[Math.floor(gaps.length * 0.9)], n: gaps.length };
+    };
+    const anchorX = box.left + box.width * 0.6;
+    const anchorY = box.top + box.height * 0.4;
+    out.underBefore = pt.cellAt(anchorX, anchorY);
+    pt.setZoom(4, anchorX, anchorY);
+    pt.render(b.fire, b.day);
+    const vis = pt.visibleWindow();
+    const win = pt.mapWindow;
+    out.zoom = pt.zoom;
+    out.cellPx = pt.cellPx;
+    out.rasterScale = pt.mapScale;
+    out.pixelsPerCell = pt.cellPx * pt.dpr;
+    out.rasterCols = win.cols;
+    out.covers = win.x <= vis.x0 && win.y <= vis.y0
+      && win.x + win.cols >= vis.x1 && win.y + win.rows >= vis.y1;
+    out.underAfter = pt.cellAt(anchorX, anchorY);
+    const ref = document.createElement('canvas');
+    ref.width = pt.field.width;
+    ref.height = pt.field.height;
+    const rctx = ref.getContext('2d');
+    rctx.drawImage(pt.field, 0, 0);
+    const refData = rctx.getImageData(0, 0, ref.width, ref.height).data;
+    const origin = { x: Math.round((pt.ox + win.x * pt.cellPx) * pt.dpr),
+      y: Math.round((pt.oy + win.y * pt.cellPx) * pt.dpr) };
+    out.settled = compare(ref, refData, origin);
+    pt.viewHold = true;
+    pt.resetView();
+    pt.render(b.fire, b.day);
+    pt.setZoom(4, anchorX, anchorY);
+    pt.render(b.fire, b.day);
+    out.held = compare(ref, refData, origin);
+    out.heldScale = pt.mapScale;
+    pt.viewHold = false;
+    pt.render(b.fire, b.day);
+    out.again = compare(ref, refData, origin);
+    pt.resetView();
+    pt.render(b.fire, b.day);
+    return { ...out, canvasBox: { x: box.x, y: box.y, w: box.width, h: box.height } };
+  });
+  check(`${viewport.name}: the map opens fitted and a cell grows when you ask for it`,
+    Math.abs(glass.cellPx / glass.fitCellPx - 4) < 0.01
+      && glass.rasterScale >= glass.cellPx * glass.dpr - 1e-6
+      && glass.rasterCols < glass.worldCols && glass.covers,
+    `${glass.fitCellPx.toFixed(2)} px to a cell fitted against ${glass.cellPx.toFixed(2)} at four `
+      + `times, painted at ${glass.rasterScale.toFixed(2)} samples a cell into `
+      + `${glass.rasterCols} of ${glass.worldCols} columns, glass covered: ${glass.covers}`);
+  // What the change promised, in two halves that leave nothing to eyeballing: the raster under
+  // the glass is sampled at or above the glass's own pixel density, and the frame is that raster
+  // laid on one device pixel to one -- byte for byte, which is what a median of zero says. Each
+  // half fails on its own if the other is quietly dropped: stretch a fitted window into a bigger
+  // view and the blit is no longer 1:1, and hold the old three-samples-a-cell field and the
+  // density clause goes. A sharpness count was tried first and is not a measure of this at all:
+  // zooming in puts *fewer* cells across the glass, so a picture of one hillside scores lower on
+  // it than a picture of the whole valley, resolution aside.
+  check(`${viewport.name}: the close ground is sampled at the glass's own density and blitted 1:1`,
+    glass.settled.median === 0 && glass.settled.p90 <= 6 && glass.again.median === 0
+      && glass.rasterScale >= glass.pixelsPerCell - 1e-6,
+    `the middle half of the glass sits on the painted ground exactly -- ${glass.settled.median} of `
+      + `255 at the median of ${glass.settled.n} points, ${glass.settled.p90} at the ninetieth -- `
+      + `for a raster holding ${glass.rasterScale.toFixed(2)} samples across a cell where the `
+      + `screen is ${glass.pixelsPerCell.toFixed(2)} device px wide. A frame caught mid-gesture, `
+      + `the fitted ${glass.heldScale.toFixed(2)}-sample window stretched to the same view, sits `
+      + `${glass.held.median} away from those pixels and is back to ${glass.again.median} once it `
+      + `settles`);
+  check(`${viewport.name}: the cell under the pointer is the cell the map keeps`,
+    glass.underBefore !== null && glass.underAfter !== null
+      && glass.underBefore.x === glass.underAfter.x && glass.underBefore.y === glass.underAfter.y,
+    `the point at 60% across held cell ${JSON.stringify(glass.underBefore)} through the zoom to `
+      + `${JSON.stringify(glass.underAfter)}`);
+
+  const zoomUi = await page.evaluate(async () => {
+    const b = window.breakline;
+    const pt = b.painter;
+    b.reset();
+    const read = () => ({ zoom: +pt.zoom.toFixed(4), fitHidden: document.getElementById('zoom-fit').hidden,
+      outDisabled: document.getElementById('zoom-out').disabled,
+      label: document.getElementById('scale-label').textContent,
+      bar: document.getElementById('scale-bar').style.width,
+      cls: document.getElementById('zoomer').className });
+    const at0 = read();
+    document.getElementById('zoom-in').click();
+    document.getElementById('zoom-in').click();
+    const at2 = read();
+    document.getElementById('zoom-fit').click();
+    const back = read();
+    // Two fingers, synthesized through the page's own pointer handlers: the same events a
+    // phone sends, because the only thing that decides a gesture is the pair of pointers.
+    const canvas = pt.canvas;
+    const box = canvas.getBoundingClientRect();
+    const cx = box.left + box.width / 2;
+    const cy = box.top + box.height / 2;
+    const send = (type, id, x, y) => canvas.dispatchEvent(new PointerEvent(type, {
+      pointerId: id, clientX: x, clientY: y, bubbles: true, pointerType: 'touch' }));
+    pt.setZoom(3, cx, cy);
+    pt.render(b.fire, b.day);
+    // Both fingers move together, in steps. A phone never sends a pointer that jumps 60 px
+    // while its partner stands still, and a gesture made of jumps asks the painter to read a
+    // pinch no hand made -- which is how the first version of this check came to report a pan
+    // as a fourfold zoom.
+    const beforePan = { x: pt.centre.x, y: pt.centre.y, zoom: pt.zoom };
+    send('pointerdown', 11, cx - 40, cy);
+    send('pointerdown', 12, cx + 40, cy);
+    for (const d of [15, 30, 45, 60]) {
+      send('pointermove', 11, cx - 40 + d, cy);
+      send('pointermove', 12, cx + 40 + d, cy);
+    }
+    send('pointerup', 11, cx + 20, cy);
+    send('pointerup', 12, cx + 100, cy);
+    const afterPan = { x: pt.centre.x, y: pt.centre.y, zoom: pt.zoom, hold: pt.viewHold };
+    // A pinch that doubles the span doubles the zoom. Started at two, so that the ceiling at
+    // six is a fact reported beside the ratio rather than the reason the ratio came out flat.
+    pt.setZoom(2, cx, cy);
+    pt.render(b.fire, b.day);
+    const z0 = pt.zoom;
+    send('pointerdown', 21, cx - 50, cy);
+    send('pointerdown', 22, cx + 50, cy);
+    for (const d of [10, 25, 50]) {
+      send('pointermove', 21, cx - 50 - d, cy);
+      send('pointermove', 22, cx + 50 + d, cy);
+    }
+    send('pointerup', 21, cx - 100, cy);
+    send('pointerup', 22, cx + 100, cy);
+    const afterPinch = { zoom: pt.zoom, hold: pt.viewHold, ceiling: pt.zoom <= 6 + 1e-9 };
+    // Read here, not in the object the block returns: the tests that follow move the glass, and a
+    // `pt.zoom` evaluated at the end reports a different view than the one the gesture made.
+    const ratio = pt.zoom / z0;
+    // And one finger is still the tool: a drag after a gesture moves the country nothing.
+    const stillCut = { x: pt.centre.x, y: pt.centre.y };
+    const cutBefore = Array.from(b.world.cut);
+    send('pointerdown', 31, cx, cy);
+    send('pointermove', 31, cx + 30, cy);
+    send('pointerup', 31, cx + 30, cy);
+    const cutAfter = Array.from(b.world.cut);
+    let opened = 0;
+    for (let i = 0; i < cutAfter.length; i += 1) opened += cutAfter[i] - cutBefore[i];
+    const moved = { dx: +(stillCut.x - pt.centre.x).toFixed(4),
+      dy: +(stillCut.y - pt.centre.y).toFixed(4) };
+
+    // Shift is the mouse's half of the two-finger gesture. The claim under test is the pair:
+    // the country moves, and no line opens -- a pan that cost crew would be worse than no pan,
+    // because it is the thing a player reaches for precisely when they are looking, not working.
+    b.reset();
+    pt.setZoom(3, cx, cy);
+    pt.render(b.fire, b.day);
+    const glideBefore = { x: pt.centre.x, y: pt.centre.y };
+    const cutBeforeGlide = Array.from(b.world.cut);
+    const sendShift = (type, x, y) => canvas.dispatchEvent(new PointerEvent(type, {
+      pointerId: 41, clientX: x, clientY: y, bubbles: true, pointerType: 'mouse',
+      shiftKey: true }));
+    sendShift('pointerdown', cx, cy);
+    for (const d of [15, 30, 45, 60]) sendShift('pointermove', cx + d, cy);
+    sendShift('pointerup', cx + 60, cy);
+    const glideAfter = { x: pt.centre.x, y: pt.centre.y, zoom: pt.zoom, hold: pt.viewHold };
+    const cutAfterGlide = Array.from(b.world.cut);
+    let glideOpened = 0;
+    for (let i = 0; i < cutAfterGlide.length; i += 1) {
+      glideOpened += cutAfterGlide[i] - cutBeforeGlide[i];
+    }
+
+    return { at0, at2, back, beforePan, afterPan, ratio, afterPinch, moved, opened,
+      glide: { dx: +(glideAfter.x - glideBefore.x).toFixed(2), zoom: glideAfter.zoom,
+        hold: glideAfter.hold, opened: glideOpened } };
+  });
+
+  /**
+   * Press the zoom chip and read the answer the map gives back, through a real pointer.
+   *
+   * Real input, not an event built inside the page, because the claim under test is which pointer
+   * asked: the sentence follows the `pointerType` the browser put on the press, and a synthetic
+   * event would only be testing what the test wrote into it.
+   */
+  async function pressZoomChip() {
+    await page.evaluate(() => window.breakline.reset());
+    const seq = await page.evaluate(() => window.breakline.day.noteSeq);
+    if (viewport.touch) await page.tap('#zoom-in');
+    else await page.click('#zoom-in');
+    return page.evaluate((from) => ({
+      said: window.breakline.day.noteSeq - from,
+      zoom: +window.breakline.painter.zoom.toFixed(4),
+      text: document.getElementById('note-card').textContent.trim(),
+      coarse: window.matchMedia('(pointer: coarse)').matches,
+      touches: navigator.maxTouchPoints,
+    }), seq);
+  }
+  const lesson = await pressZoomChip();
+  // No reset between these two presses: handing the valley back hands the lesson back, and what
+  // is under test here is that one press within a visit is enough.
+  const pressedSeq = await page.evaluate(() => window.breakline.day.noteSeq);
+  if (viewport.touch) await page.tap('#zoom-in');
+  else await page.click('#zoom-in');
+  const repeated = await page.evaluate((from) => window.breakline.day.noteSeq - from, pressedSeq);
+  await page.evaluate(() => window.breakline.reset());
+  check(`${viewport.name}: the buttons zoom, report it, and give the whole valley back`,
+    Math.abs(zoomUi.at2.zoom - 2.25) < 1e-3 && zoomUi.at0.fitHidden && !zoomUi.at2.fitHidden
+      && zoomUi.at0.outDisabled && !zoomUi.at2.outDisabled && zoomUi.back.zoom === 1
+      && zoomUi.back.fitHidden && zoomUi.back.outDisabled
+      && zoomUi.at2.label !== zoomUi.at0.label,
+    `two presses took it to ${zoomUi.at2.zoom} (1.5 twice), where the bar reads `
+      + `"${zoomUi.at2.label}" against "${zoomUi.at0.label}" fitted and ${zoomUi.at2.bar} wide; `
+      + `Fit returns ${zoomUi.back.zoom} and hides itself`);
+  check(`${viewport.name}: two fingers move the valley and pinch zooms it`,
+    zoomUi.afterPan.x < zoomUi.beforePan.x
+      && Math.abs(zoomUi.afterPan.zoom - zoomUi.beforePan.zoom) < 1e-9
+      && Math.abs(zoomUi.ratio - 2) < 1e-9 && zoomUi.afterPinch.ceiling
+      && !zoomUi.afterPan.hold && !zoomUi.afterPinch.hold,
+    `a two-finger drag put ${zoomUi.beforePan.x.toFixed(1)} of the valley behind `
+      + `${zoomUi.afterPan.x.toFixed(1)} at a zoom still reading ${zoomUi.afterPan.zoom}, a `
+      + `doubled span is exactly ${zoomUi.ratio.toFixed(3)}x, the ceiling of 6 respected: `
+      + `${zoomUi.afterPinch.ceiling}, and the held raster let go when the fingers are`);
+  check(`${viewport.name}: shift-drag moves the valley the way two fingers do, and fells nothing`,
+    zoomUi.glide.dx < -1 && Math.abs(zoomUi.glide.zoom - 3) < 1e-9 && !zoomUi.glide.hold
+      && zoomUi.glide.opened === 0,
+    `a shift-drag of 60 px moved the country by ${zoomUi.glide.dx} cells at a zoom still reading `
+      + `${zoomUi.glide.zoom} and opened ${zoomUi.glide.opened} cells; the held raster let go on `
+      + `release: ${!zoomUi.glide.hold}`);
+  check(`${viewport.name}: the chip says how to move, to the device that is asking`,
+    lesson.said === 1 && lesson.zoom === 1.5
+      && lesson.text.includes(viewport.touch ? 'two fingers' : 'shift-drag')
+      && !lesson.text.includes(viewport.touch ? 'shift-drag' : 'two fingers')
+      && repeated === 0,
+    `the press took the glass to ${lesson.zoom} and the card said "${lesson.text}", on a viewport `
+      + `reporting ${lesson.touches} touch points and (pointer: coarse) ${lesson.coarse}; a second `
+      + `press added ${repeated} sentences`);
+  check(`${viewport.name}: a finger after a gesture is still the saw, and the map does not slide`,
+    Math.abs(zoomUi.moved.dx) < 1e-6 && Math.abs(zoomUi.moved.dy) < 1e-6,
+    `a one-finger drag opened ${zoomUi.opened} cells and moved the glass by `
+      + `${zoomUi.moved.dx}, ${zoomUi.moved.dy} cells`);
 
   // The still day is the day the model refuses to burn, and the page used to spend it warning
   // about lightning and then teaching somebody who had already cut lines how to drag. Both halves
