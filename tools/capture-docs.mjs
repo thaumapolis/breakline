@@ -131,6 +131,14 @@ const FIGURES = [
   // `PLUME_MINUTE`; the two of them are the only figures that are not 13:30.
   { file: 'docs/plume.jpg', width: 1280, height: 800, dpr: 2, touch: false, note: 'quiet',
     element: '#map', seconds: PLUME_MINUTE, lit: true },
+  // The morning the season ends, with its third afternoon picked out. The wall and the figures
+  // above both show a valley on fire, which is the game's loudest minute and not its arc: the
+  // thing a player works a week towards is the close, and the close's own claim -- that the
+  // afternoons are different grounds rather than one grey -- cannot be read off a frame that
+  // shows them merged. So this is the page whole, at the fold a laptop gets, with the verdict on
+  // the country and the button that says which one it is talking about.
+  { file: 'docs/season.jpg', width: 1280, height: 800, dpr: 2, touch: false, note: 'quiet',
+    season: 3 },
 ];
 
 const browser = await engine.launch({
@@ -146,9 +154,29 @@ for (const figure of FIGURES) {
   const page = await context.newPage();
   await page.goto(pageUrl);
   await page.waitForFunction(() => window.breakline !== undefined, { timeout: 20000 });
-  await page.evaluate(({ seconds, note, lit, chalk, mark, zoom }) => {
+  await page.evaluate(({ seconds, note, lit, chalk, mark, zoom, season }) => {
     const b = window.breakline;
     b.reset();
+    if (season !== null) {
+      // The season played out through the door a player uses -- the button under the map, which
+      // is also the thing that renames itself when the week is over.
+      const button = document.getElementById('reset');
+      for (let n = 0; n < 12; n += 1) {
+        b.step(24 * 3600);
+        if (button.textContent.trim() === 'New season') break;
+        button.click();
+      }
+      // ...and the afternoon asked for with the page's own control, so the label, the sentence it
+      // says and the layer on the map are the ones a player meets rather than a re-implementation
+      // of them. Failing loudly if it cannot be reached: a figure of the wrong afternoon is a
+      // false caption, not a nearly-right picture.
+      const want = `Morning ${season}`;
+      for (let n = 0; n < 10; n += 1) {
+        if (document.getElementById('mornings').textContent.trim() === want) return;
+        document.getElementById('mornings').click();
+      }
+      throw new Error(`the close never offered ${want}`);
+    }
     if (lit !== null) {
       b.step(lit.at);
       b.ignite(lit.cell[0], lit.cell[1]);
@@ -190,18 +218,30 @@ for (const figure of FIGURES) {
   }, { seconds: figure.seconds ?? MINUTE, note: figure.note,
     lit: figure.lit === true ? { at: LIT_AT, cell: LIT_CELL } : null,
     chalk: { row: CHALK_ROW, cells: CHALK_CELLS }, mark: figure.mark ?? null,
-    zoom: figure.zoom ?? null });
+    zoom: figure.zoom ?? null, season: figure.season ?? null });
   const readout = await page.evaluate(() => {
     const text = (id) => document.getElementById(id).textContent.trim();
+    // A control that is `hidden` still carries its label, so quoting `text` for it would print
+    // "The mornings" beside every mid-day figure -- a caption line that reads as though the
+    // close's control were on screen when it is not.
+    const textIfShown = (id) => {
+      const node = document.getElementById(id);
+      return node.hidden ? '' : node.textContent.trim();
+    };
     const plate = window.breakline.painter.siteRect;
     const bar = window.breakline.scaleBar;
     const ask = [...document.querySelectorAll('#houses .house')]
       .map((r) => r.innerText.replace(/\s+/g, ' ').trim()).join(' / ');
+    const close = [
+      ['season', document.getElementById('season-plate').textContent.trim()],
+      ['control', textIfShown('mornings')],
+    ].filter(([, text]) => text !== '');
     return ['pill-clock', 'pill-wind', 'pill-labour', 'st-ros', 'st-flame', 'st-need', 'st-ha']
       .map((id) => text(id).replace(/\s+/g, ' ')).join(' | ')
       + ` | scale ${bar.metres} over ${bar.px}, ${bar.cellPx} device px to a cell`
       + (plate === null ? '' : ` | plate ${Math.round(plate.width)} px at `
-        + `${Math.round(plate.x)},${Math.round(plate.y)} | rows ${ask}`);
+        + `${Math.round(plate.x)},${Math.round(plate.y)} | rows ${ask}`)
+      + (close.length === 0 ? '' : ` | ${close.map(([k, v]) => `${k} "${v}"`).join(' | ')}`);
   });
   const shot = path.resolve(root, figure.file);
   const encoding = figure.file.endsWith('.png') ? { type: 'png' } : { type: 'jpeg', quality: 80 };
