@@ -14,7 +14,7 @@
 
 import { CELL, FUEL, cutCostMetres, makeWorld, morningHectares, takenByDay, walkableMornings } from './world.js';
 import { Fire, advance, moistureFactor } from './fire.js';
-import { Day, LABOUR_START, MORNINGS_LABEL, MOP, SEASONS, SEASON_DAYS, SMOTHERING_FLAME, TOOLS, TONES, cutRefusal, lineMetresUnderFire, seasonRegime, standingSentence } from './day.js';
+import { Day, MORNINGS_LABEL, MOP, SEASONS, SEASON_DAYS, SMOTHERING_FLAME, TOOLS, TONES, cutRefusal, lineMetresUnderFire, seasonRegime, standingSentence } from './day.js';
 import { Foresight, LOOK_AHEAD_MINUTES } from './foresight.js';
 import { readBack } from './readback.js';
 import { MAP_COLOURS, Painter } from './paint.js';
@@ -783,7 +783,6 @@ export function boot() {
     const windKmh = Math.round(wind.speed * 3.6);
     el('pill-wind').innerHTML = `wind <b>${windKmh}</b> km/h, grass at <b>${Math.round(wind.fmc * 100)}</b>%`;
     el('pill-labour').innerHTML = `crew <b>${Math.round(crew)}</b> m of line left`;
-    el('labour-bar').style.width = `${(crew / LABOUR_START) * 100}%`;
 
     const t = fire.tally();
     // The same test the sentence under the map uses, so the board cannot report a head fire

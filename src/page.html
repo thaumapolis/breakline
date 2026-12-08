@@ -187,10 +187,6 @@ canvas#map { display: block; width: 100%; height: auto; aspect-ratio: 22 / 15; t
      * Five lines of intro at 1.5 leading cost the same as a control row, and the sentence the
      * bar gave up was not enough on its own. */
     .lede { line-height: 1.42; }
-    /* The bar and the pill over the map say the same number. Upright, the bar's 16 px are the
-     * difference between the hour's verdict finishing on the screen and finishing mid-sentence,
-     * and a sentence that tells you the ridge is due to be struck at 10:18 outranks a bar. */
-    #tool-slot .meter { display: none; }
     #tool-slot button { min-height: 46px; }
     /* The pace row belongs with the clock it governs, and upright the clock lives inside the
      * map's frame. In the rail it measured 335 px below the fold at 390x844: a player who was
@@ -398,8 +394,6 @@ canvas#strip { display: block; width: 100%; height: 74px; border: 1px solid var(
 .house .mark { grid-column: 2; grid-row: 1 / span 2; font-size: 12.5px; padding: 0 10px; }
 .house.lost { border-color: #6a2c1c; }
 .house.lost .s { color: var(--bad); }
-.meter { height: 8px; border-radius: 999px; background: #0e0c0b; border: 1px solid var(--hair); overflow: hidden; }
-.meter i { display: block; height: 100%; background: linear-gradient(90deg, #6d8f5f, #b6a34a); }
 
 ol.notes { margin: 0; padding: 0; list-style: none; display: grid; gap: 5px; font-size: 13.5px; color: var(--ink-dim); }
 ol.notes li { border-left: 2px solid var(--hair); padding-left: 9px; }
@@ -440,8 +434,15 @@ footer a { color: var(--ember); }
     minmax(clamp(340px, 30%, 460px), 1fr); }
 }
 
-/* A phone on its side has no height, and the map is the thing that must keep it. */
-@media (max-height: 620px) and (min-width: 700px) {
+/* A phone on its side has no height, and the map is the thing that must keep it.
+   * Sideways is a shape, not a width: 700 px was a proxy for it and failed on the small end,
+   * where the layout the phone uses upright then sizes the map from the column -- measured at
+            640x360, a 414 px map on a 360 px glass with the tool box 924 px below the fold and
+   * the primary row 1051 px below it. An aspect ratio says the shape: 4/3 admits every phone on
+   * its side (640x360 is 1.78, 844x390 is 2.16) and refuses the short-but-square window at
+   * 750x600, where this block's own column arithmetic asked for 633 px of map in 750 px of page
+   * and the rail had nowhere to go. */
+@media (max-height: 620px) and (min-aspect-ratio: 4 / 3) {
   body { padding-bottom: 12px; }
   /* On its side there is no height to spare, so the page keeps one instruction -- the two
    * gestures -- and gives the rest of the viewport to the valley. The full sentence is
@@ -459,8 +460,32 @@ footer a { color: var(--ember); }
    * hides its own chrome, and 100vh on Android is the height with the bar still out. */
   main { grid-template-columns: calc((100vh - 168px) * 22 / 15) minmax(280px, 1fr);
     grid-template-columns: calc((100dvh - 168px) * 22 / 15) minmax(280px, 1fr); }
-  .panel { padding: 9px; gap: 9px; }
+  .panel { padding: 6px; gap: 6px; }
   canvas#strip { height: 56px; }
+  /* Short glass is a control budget, not a prose budget. The tool sentence describes the button
+   * it sits under, the same words are in the explainer below the fold, and the crew figure the
+   * bar draws is printed in the pill above the map -- which is the treatment the phone held
+   * upright already gives both. Measured at 844x390 those 125 px were the difference between a
+   * game and a screenshot: `Next day` spanned 493-537 of a 390 px viewport, so ending the
+   * afternoon meant scrolling the valley off the screen to find the button, and `Look ahead`
+   * and -- at the season's close -- `The mornings` went with it. */
+  .toolhelp { display: none; }
+  /* Two more rows of height, measured at 844x390: the card's heading names a box whose three
+   * buttons already say what they are, and 18 px of panel padding buys 21 px of control -- the
+   * primary row ended at 392 of a 390 px glass without them and at 386 with them. */
+  #tool-box > h2 { display: none; }
+  /* And the rail leads with the row the day is actually driven by -- pause, 1x, 4x, 12x, Look
+   * ahead, Next day -- because what sat above it were three rows used far less often: line
+   * width, the pencil, the wind overlay. Measured before the move, the verbs finished at 386 and
+   * the pace row at 406 of 390: the primary row was the one cut by the fold, in the layout that
+   * had the least claim on the space. Upright and on a desktop the DOM order is the order you
+   * get; this is a layout decision, made where the short glass needs it. */
+  #pace-home { order: -1; }
+  /* The fold lands 18 px under the last tool row on a 390 px glass, which used to cut
+     "The day" in half at its baseline. A gap that wide at the bottom of the rail puts the
+     whole heading below the glass instead: the edge of the screen stops being a struck-through
+     line and becomes the reason to swipe. */
+  #tool-home { margin-bottom: 14px; }
 }
 </style>
 </head>
@@ -624,11 +649,11 @@ footer a { color: var(--ember); }
         <p class="toolhelp" data-tool="try" hidden>Nothing is spent while the chalk is up. Drag to mark the cells the saw would open, at the width set above &mdash; the pencil will not mark ground a crew would refuse to fell into. Press <b>Look ahead</b> and a copy of the afternoon runs with your line already in it: the sentence then says whether the front crosses your chalk and what the fire does instead. <b>Cut it</b> spends the crew for real; <b>Erase</b> gives you the afternoon as it was.</p>
         <p class="toolhelp" data-tool="light" hidden>Tap to put fire on the ground yourself, so that when the wind turns there is nothing left for it to eat. It runs with the wind you have rather than the one you are waiting for, and it spends only fuel &mdash; the crew does not work it.</p>
         <p class="toolhelp" data-tool="mop" hidden>Work the edge where it leans on ground with nothing left on it &mdash; your line, yesterday&rsquo;s scar, bare rock &mdash; and only where the flame stands under <b>1.2 m</b>, which is as close as a person with hand tools can stand. A cell of edge costs <b>15 m</b> of crew whatever it grows, so every cell cooled is a cell of line not cut.</p>
-        <div class="meter" style="margin-top:8px" aria-hidden="true"><i id="labour-bar" style="width:100%"></i></div>
       </div></div>
 
-      <div>
-        <h2>The day <span class="of" id="day-count"></span></h2>
+      <!-- The pace row keeps a card of its own rather than staying under "The day" so that the
+           layout can put it first where the glass is short: see the sideways block at the end
+           of the stylesheet. Nothing else reads this nesting. -->
         <div id="pace-home"><div class="row speeds" id="pace-row" style="margin-top:7px">
           <button id="speed-0" aria-pressed="false">&#10073;&#10073;</button>
           <button id="speed-1" aria-pressed="true">1&times;</button>
@@ -643,6 +668,9 @@ footer a { color: var(--ember); }
           <button id="mornings" hidden aria-pressed="false">The mornings</button>
           <button id="reset" style="margin-left:auto">Next day</button>
         </div></div>
+
+      <div>
+        <h2>The day <span class="of" id="day-count"></span></h2>
         <!-- The season's air, and the one choice about it. Every day of a season used to be the
              same authored afternoon, which meant the seven days taught the same lesson seven
              times. It sits above the strip because under the forecast's own sentence its first

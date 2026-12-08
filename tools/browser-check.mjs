@@ -248,6 +248,68 @@ for (const viewport of VIEWPORTS) {
       layout.edges.verdict[0] >= layout.edges.valley[1] - 1
         && layout.edges.verdict[1] <= layout.edges.fold,
       `verdict ${layout.edges.verdict.join('-')}, valley ends ${layout.edges.valley[1]}, fold ${layout.edges.fold}`);
+  } else {
+    // Sideways the page had no reach check at all, and it showed: `Next day` finished at 406 of a
+    // 390 px glass, so ending the afternoon meant scrolling the valley away, and on the smallest
+    // common phone the layout did not even engage -- 640x360 grew a 414 px map on a 360 px glass
+    // and put the tool box 924 px below the fold. Two rules, both about the hour rather than the
+    // whole page: the country and the controls that drive it are on the glass without a scroll,
+    // and no row in the rail is cut by the fold -- a row that is half on is neither a tap target
+    // nor a sentence, and it photographs as a bug.
+    const reach = await page.evaluate(() => {
+      const fold = window.innerHeight;
+      const wanted = { valley: '#map', pause: '#speed-0', '4x': '#speed-4', '12x': '#speed-12',
+        'look ahead': '#look-ahead', 'next day': '#reset', 'cut a line': '#tool-cut',
+        'light a backburn': '#tool-light', 'cool the edge': '#tool-mop' };
+      const primary = {};
+      for (const [label, sel] of Object.entries(wanted)) {
+        const r = document.querySelector(sel).getBoundingClientRect();
+        primary[label] = [Math.round(r.top), Math.round(r.bottom)];
+      }
+      const cut = [...document.querySelectorAll('aside.panel .row, aside.panel h2')]
+        .filter((e) => !e.hidden && getComputedStyle(e).display !== 'none')
+        .map((e) => [e.id || e.textContent.trim().slice(0, 18),
+          Math.round(e.getBoundingClientRect().top), Math.round(e.getBoundingClientRect().bottom)])
+        .filter(([, top, bottom]) => top < fold && bottom > fold);
+      return { fold, primary, cut };
+    });
+    const below = Object.entries(reach.primary).filter(([, [, bottom]]) => bottom > reach.fold);
+    check(`${viewport.name}: the hour is playable without a scroll`,
+      below.length === 0,
+      below.map(([label, [top, bottom]]) => `${label} ${top}-${bottom}`).join(', ')
+        || `the valley and all eight primary controls above ${reach.fold}`);
+    check(`${viewport.name}: and the fold cuts nothing in the rail`,
+      reach.cut.length === 0,
+      reach.cut.map(([label, top, bottom]) => `${label} ${top}-${bottom}`).join(', ') || 'every row is whole');
+
+    // The band this layout was missing. A 640x360 CSS-px phone is a 5-inch handset on its side,
+    // and the size is small enough that the pace row wraps: two whole lines on the glass beat one
+    // line cut in half, so the assertion is the same two rules with a smaller list.
+    const smallCtx = await browser.newContext({ viewport: { width: 640, height: 360 },
+      deviceScaleFactor: 2, hasTouch: true, isMobile: true });
+    const smallPage = await smallCtx.newPage();
+    await smallPage.goto(pageUrl);
+    await smallPage.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    const small = await smallPage.evaluate(() => {
+      const box = document.getElementById('map').getBoundingClientRect();
+      const pace = document.getElementById('pace-row').getBoundingClientRect();
+      const verbs = document.getElementById('tool-cut').getBoundingClientRect();
+      return { fold: window.innerHeight, map: [Math.round(box.top), Math.round(box.bottom)],
+        pace: [Math.round(pace.top), Math.round(pace.bottom)],
+        verbs: [Math.round(verbs.top), Math.round(verbs.bottom)],
+        aspect: box.width / box.height,
+        overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth };
+    });
+    await smallCtx.close();
+    check(`${viewport.name} at 640x360: a small phone sideways keeps the valley on the glass`,
+      small.map[0] >= 0 && small.map[1] <= small.fold,
+      `map ${small.map.join('-')} of ${small.fold}`);
+    check(`${viewport.name} at 640x360: the pace row and the first verb are reached without a scroll`,
+      small.pace[1] <= small.fold && small.verbs[0] < small.fold,
+      `pace ${small.pace.join('-')}, first verb ${small.verbs.join('-')}, fold ${small.fold}`);
+    check(`${viewport.name} at 640x360: the map is still the shape of the valley, and nothing runs off the side`,
+      Math.abs(small.aspect / (layout.cells[0] / layout.cells[1]) - 1) < 0.02 && small.overflow <= 0,
+      `aspect ${small.aspect.toFixed(3)}, ${small.overflow} px overflow`);
   }
 
   // The frames come before the fixtures. The fixtures rewrite the ground -- one of them
@@ -346,6 +408,28 @@ for (const viewport of VIEWPORTS) {
         `plate top ${verdict.top} against the zoom buttons`);
       check(`${viewport.name}: with the day rows still under the map to show the working`,
         verdict.rows >= 4, `${verdict.rows} lines in the close card`);
+      // The close is also the one moment the pace row grows: `The mornings` appears in it and the
+      // row wraps, moving everything under it by a line. The tools are not checked here -- with
+      // nothing alight there is nothing to cut -- but the two buttons the week has been played
+      // towards, and the country the walk goes over, have to be on the glass wherever the season
+      // ends. Sideways that is where the wrap used to push `New season` off the screen.
+      const closeReach = await page.evaluate(() => {
+        const fold = window.innerHeight;
+        const wanted = { valley: '#map', mornings: '#mornings', 'new season': '#reset' };
+        const out = {};
+        for (const [label, sel] of Object.entries(wanted)) {
+          const e = document.querySelector(sel);
+          if (e === null || e.hidden) { out[label] = null; continue; }
+          const r = e.getBoundingClientRect();
+          out[label] = [Math.round(r.top), Math.round(r.bottom)];
+        }
+        return { fold, out };
+      });
+      check(`${viewport.name}: and the close keeps the walk and the way back on the glass`,
+        Object.entries(closeReach.out).every(([, box]) => box !== null && box[1] <= closeReach.fold),
+        Object.entries(closeReach.out)
+          .map(([label, box]) => `${label} ${box === null ? 'absent' : box.join('-')}`).join(', ')
+          + ` of ${closeReach.fold}`);
       // The card and the button are one promise, so they are checked against each other rather
       // than against a sentence copied into this file: the close may only tell the player to press
       // the walk when the walk is on the glass, and may not leave it unmentioned when it is. The
