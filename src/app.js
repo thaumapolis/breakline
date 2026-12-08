@@ -12,9 +12,9 @@
  * the fire is told how fast it was going as it goes.
  */
 
-import { CELL, FUEL, cutCostMetres, makeWorld, takenByDay, visibleMornings } from './world.js';
+import { CELL, FUEL, cutCostMetres, makeWorld, morningHectares, takenByDay, walkableMornings } from './world.js';
 import { Fire, advance, moistureFactor } from './fire.js';
-import { Day, LABOUR_START, MOP, SEASONS, SEASON_DAYS, SMOTHERING_FLAME, TOOLS, TONES, cutRefusal, lineMetresUnderFire, seasonRegime, standingSentence } from './day.js';
+import { Day, LABOUR_START, MORNINGS_LABEL, MOP, SEASONS, SEASON_DAYS, SMOTHERING_FLAME, TOOLS, TONES, cutRefusal, lineMetresUnderFire, seasonRegime, standingSentence } from './day.js';
 import { Foresight, LOOK_AHEAD_MINUTES } from './foresight.js';
 import { readBack } from './readback.js';
 import { MAP_COLOURS, Painter } from './paint.js';
@@ -82,6 +82,10 @@ const WHEEL_SETTLE_MS = 140;
 // the day is pauseable: a refusal that vanished when the clock stopped is no answer at all.
 let surfacedSeq = 0;
 let noteTimer = 0;
+// Whether this season's close has already introduced the afternoon walk. One introduction per
+// closed season: the readout runs every frame, and a note that re-armed itself would sit over
+// the verdict until the player left the screen.
+let closeHinted = false;
 // How long the note now on the map is being kept up, in milliseconds: the same number the
 // timeout was given, so a check that waits the card out is waiting this page's arithmetic and
 // not a copy of it that can drift.
@@ -417,10 +421,11 @@ export function boot() {
 
   /** The afternoons this season is worth stepping through: the ones that took ground the ledger
    *  can print, in order. An afternoon that inherited a couple of cells going out at nine has
-   *  nothing for the map to pick out, and `visibleMornings` is the rule that says so -- the same
-   *  rounding the ledger beside it uses, so the highlight and the number cannot disagree. */
+   *  nothing for the map to pick out, and `walkableMornings` is the rule that says so -- the same
+   *  rounding the ledger beside it uses, so the highlight and the number cannot disagree, and the
+   *  two-afternoon floor below which there is no walk to take at all. */
   function seasonMornings() {
-    return { days: visibleMornings(world), counts: takenByDay(world) };
+    return { days: walkableMornings(world), counts: takenByDay(world) };
   }
 
   /** Step through the season's afternoons, one highlighted on the map at a time.
@@ -432,23 +437,22 @@ export function boot() {
    *  is the part no colour can state: the hectares went into the ledger on the day and stay there. */
   function cycleMornings() {
     const { days, counts } = seasonMornings();
-    if (days.length < 2) return;
+    if (days.length === 0) return;
     const at = days.indexOf(painter.morning);
     const next = at === -1 ? days[0] : (at === days.length - 1 ? 0 : days[at + 1]);
     painter.morning = next;
     const button = el('mornings');
     button.setAttribute('aria-pressed', next === 0 ? 'false' : 'true');
-    button.textContent = next === 0 ? 'The mornings' : `Morning ${next}`;
-    const ha = (d) => Math.round((counts[d] * CELL * CELL) / 10000);
+    button.textContent = next === 0 ? MORNINGS_LABEL : `Morning ${next}`;
     if (next === 0) {
       showNote(`Back to one colour. ${days.length} afternoons took ground: `
-        + `${days.map((d) => `${ha(d)} ha`).join(', ')}.`);
+        + `${days.map((d) => `${morningHectares(counts, d)} ha`).join(', ')}.`);
       return;
     }
     // Short on purpose: the card is a five-second answer that sits over the country it is
     // describing, and on a portrait phone every line of it is a line of map the player cannot see.
     const last = next === days[days.length - 1];
-    showNote(`Morning ${next} took ${ha(next)} ha. Its ground is picked out, the other afternoons`
+    showNote(`Morning ${next} took ${morningHectares(counts, next)} ha. Its ground is picked out, the other afternoons`
       + ` held back.${last ? ' Tap to clear.' : ''}`);
   }
 
@@ -466,9 +470,11 @@ export function boot() {
     // and has nothing to say about the next one. The button's own label goes back with it, so it
     // cannot come round offering "Morning 3" over a valley that has not burnt yet.
     painter.morning = 0;
-    el('mornings').textContent = 'The mornings';
+    el('mornings').textContent = MORNINGS_LABEL;
     el('mornings').setAttribute('aria-pressed', 'false');
     reviewState = null;
+    // A fresh morning has not closed yet, so its close will be allowed to speak once.
+    closeHinted = false;
     // Counted before anything is reset, because it is the measure of what the player is
     // bringing with them: a front left alight at dusk, or abandoned mid-afternoon.
     const inherited = fire.tally().alight;
@@ -739,8 +745,12 @@ export function boot() {
     }
     plate.hidden = !over;
     // The season is the only place "which afternoon took this?" is a question with an answer, so
-    // the control exists for as long as the season is closed and not one morning longer.
-    el('mornings').hidden = !over;
+    // the control exists for as long as the season is closed -- and not one afternoon longer than
+    // a walk it can actually take. A season that ended with a single afternoon's burn behind it
+    // has one shape to show and the plain map already shows it, so the button used to appear,
+    // and tapping it did nothing at all: `cycleMornings` refused below two. Same rule, one place.
+    const walk = over ? walkableMornings(world) : [];
+    el('mornings').hidden = walk.length === 0;
     // The frame carries the same fact, because the note card has to know to step above the
     // verdict while it is up -- and both are decided here, so the two cannot disagree about
     // whether the season is closed.
@@ -837,6 +847,22 @@ export function boot() {
       notes.append(li);
     }
     surfaceNote();
+    // And say it once, where the player is actually looking -- last in the readout, after
+    // `surfaceNote` and after the frame has been told the season is shut, because both of
+    // those decide what this card says and where it lands. The sentence under the map names
+    // this control too, but that card measured 1027 of 800 at the close, so on every viewport
+    // tested the button arrived with a name and no explanation: `The mornings` is not a label
+    // that explains itself. The note is the page's own five-second voice, it steps above the
+    // verdict plate, and it costs the picture nothing once it has been read.
+    if (walk.length > 0 && !closeHinted) {
+      closeHinted = true;
+      const counts = takenByDay(world);
+      // "Beside New season", read off that button rather than written here, because on a phone in
+      // landscape the whole rail -- this control and the day button alike -- sits below the fold,
+      // and a sentence that points at a name the player cannot see needs to say what to look for.
+      showNote(`Tap ${MORNINGS_LABEL}, beside ${el('reset').textContent}, to see which afternoon `
+        + `took which ground: ${walk.map((d) => `${morningHectares(counts, d)} ha`).join(', ')}.`);
+    }
   }
 
   /**

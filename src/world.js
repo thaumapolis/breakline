@@ -404,12 +404,33 @@ export function visibleMornings(world) {
   return days;
 }
 
+/** The afternoons a walk can be taken over: `visibleMornings`, but only from two onward.
+ *
+ *  One afternoon picked out is the picture the plain map already gives, so below two there is
+ *  nothing to step through. Three readers have to agree about that number -- the button's
+ *  `hidden`, the cycle's own refusal, and the close's sentence, which must not tell the player
+ *  to press a control the page decided not to draw. Hence one rule with three callers rather
+ *  than a `2` written down beside each of them.
+ */
+export function walkableMornings(world) {
+  const days = visibleMornings(world);
+  return days.length >= 2 ? days : [];
+}
+
 export function takenByDay(world) {
   const { taken } = world;
   const { last } = takenSpan(world);
   const counts = new Array(last + 1).fill(0);
   for (let i = 0, n = taken.length; i < n; i += 1) counts[taken[i]] += 1;
   return counts;
+}
+
+/** What one afternoon is worth where the close prints it: whole hectares, the ledger's own
+ *  rounding. The walk's threshold and the two places that quote an afternoon's size all read
+ *  this, so a step the map offers can never disagree with the number beside it.
+ */
+export function morningHectares(counts, day) {
+  return Math.round((counts[day] * CELL * CELL) / 10000);
 }
 
 /** Rise over run from the four neighbours, ignoring the edges. */

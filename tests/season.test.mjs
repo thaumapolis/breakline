@@ -17,10 +17,11 @@
  *
  *   node tests/season.test.mjs
  */
-import { CONSUMABLE_LOAD, FUEL, countryStanding, makeWorld, takenByDay, takenSpan } from '../src/world.js';
+import { CONSUMABLE_LOAD, FUEL, countryStanding, makeWorld, takenByDay, takenSpan,
+  visibleMornings, walkableMornings } from '../src/world.js';
 import { REGIMES } from '../src/weather.js';
 import { advance, Fire } from '../src/fire.js';
-import { Day, OUTCOME, dryHour } from '../src/day.js';
+import { Day, MORNINGS_LABEL, OUTCOME, dryHour } from '../src/day.js';
 
 let failures = 0;
 let checks = 0;
@@ -212,9 +213,9 @@ check('and the day says so', named.stillDay && !windy.stillDay,
   // burnt out under its own morning, because the only question is whether ground spent today
   // rewrites the morning written on ground spent yesterday.
   {
-    const patch = (w, fire, from, day) => {
+    const patch = (w, fire, from, day, want = 4) => {
       let lit = 0;
-      for (let i = from; i < w.count && lit < 4; i += 1) {
+      for (let i = from; i < w.count && lit < want; i += 1) {
         if (CONSUMABLE_LOAD[w.fuel[i]] > 0 && w.load[i] > 0 && fire.ignite(i, day.table)) lit += 1;
       }
       for (let h = 0; h < 8 && fire.tally().alight > 0; h += 1) advance(day, fire, 3600);
@@ -222,11 +223,11 @@ check('and the day says so', named.stillDay && !windy.stillDay,
     };
     const strip = makeWorld(20261205, 220, 150);
     const stripFire = new Fire(strip, 13);
-    const litFirst = patch(strip, stripFire, 0, new Day(strip, { seed: 41, number: 1 }));
+    const litFirst = patch(strip, stripFire, 0, new Day(strip, { seed: 41, number: 1 }), 60);
     const morningOne = [];
     for (let i = 0; i < strip.count; i += 1) if (strip.taken[i] === 1) morningOne.push(i);
     const litSecond = patch(strip, stripFire, strip.count >> 1,
-      new Day(strip, { seed: 42, number: 2 }));
+      new Day(strip, { seed: 42, number: 2 }), 60);
     let rewritten = 0;
     for (const i of morningOne) if (strip.taken[i] !== 1) rewritten += 1;
     const two = takenByDay(strip);
@@ -235,6 +236,55 @@ check('and the day says so', named.stillDay && !windy.stillDay,
         && takenSpan(strip).first === 1 && takenSpan(strip).last === 2,
       `${two[1]} cells on morning 1 (${rewritten} rewritten), ${two[2]} on morning 2, `
         + `span ${takenSpan(strip).first}-${takenSpan(strip).last}`);
+
+    // The close's sentence and the close's button, checked against each other. The card is the
+    // only place the season's last line is said, so if it tells the player to press something the
+    // page has decided not to show -- a season one afternoon long, or one whose second afternoon
+    // took two cells and so hides the control -- the game is pointing at a button that is not
+    // there. Stamping by a real front is measured above; a front on this valley runs away and
+    // takes everything, so here the pair varies only what the close reads: the morning stamps, and
+    // a country spent beneath them.
+    const spentAfternoons = (sizes) => {
+      const w = makeWorld(20261205, 220, 150);
+      w.load.fill(0);
+      let i = 0;
+      for (const [morning, size] of sizes.entries()) {
+        for (let n = 0; n < size; n += 1, i += 1) w.taken[i] = morning + 1;
+      }
+      return w;
+    };
+    const twoUp = spentAfternoons([60, 60]);
+    const overTwo = new Day(twoUp, { seed: 43, number: 3 });
+    const saidTwo = overTwo.duskLine(new Fire(twoUp, 13));
+    check('the close points at the afternoon walk when there are two afternoons to walk',
+      overTwo.seasonOver() && walkableMornings(twoUp).length === 2
+        && saidTwo.includes(MORNINGS_LABEL) && saidTwo.includes('New season'),
+      saidTwo);
+
+    // The other close card, which is the one a finished season nearly always shows: `advisory`
+    // reaches for `seasonSentence` the moment the valley has burnt itself out, and only reads
+    // `duskLine`'s season-over line to somebody holding a front at 19:00. Both have to make the
+    // promise, and make it in the same words, which is what `closeControls` is for.
+    const toldTwo = overTwo.seasonSentence();
+    check('and the card for a valley that burned itself out closes with the same words',
+      toldTwo.endsWith(saidTwo.slice(saidTwo.indexOf('Press '))),
+      `season card: ${toldTwo}`);
+
+    const oneUp = spentAfternoons([60]);
+    const overOne = new Day(oneUp, { seed: 44, number: 2 });
+    const saidOne = overOne.duskLine(new Fire(oneUp, 13));
+    check('and neither card says a word about it when one afternoon took everything',
+      overOne.seasonOver() && walkableMornings(oneUp).length === 0
+        && !saidOne.includes(MORNINGS_LABEL) && !overOne.seasonSentence().includes(MORNINGS_LABEL),
+      `${saidOne} / ${overOne.seasonSentence()}`);
+
+    // The floor itself, from the same arithmetic the ledger prints: 0.49 ha is a day the close
+    // calls nought, so it gets no step and no sentence.
+    const thin = spentAfternoons([60, 21]);
+    check('an afternoon under the ledger\u2019s rounding gets neither the step nor the promise',
+      visibleMornings(thin).length === 1,
+      `${takenByDay(thin)[2]} cells on morning 2 = `
+        + `${(takenByDay(thin)[2] * 225 / 10000).toFixed(2)} ha`);
   }
 
   world.reset();

@@ -346,6 +346,22 @@ for (const viewport of VIEWPORTS) {
         `plate top ${verdict.top} against the zoom buttons`);
       check(`${viewport.name}: with the day rows still under the map to show the working`,
         verdict.rows >= 4, `${verdict.rows} lines in the close card`);
+      // The card and the button are one promise, so they are checked against each other rather
+      // than against a sentence copied into this file: the close may only tell the player to press
+      // the walk when the walk is on the glass, and may not leave it unmentioned when it is. The
+      // first version of this lived in `duskLine`, which a valley that burnt itself out -- nearly
+      // every season -- never reads.
+      const promise = await page.evaluate(() => {
+        const button = document.getElementById('mornings');
+        return {
+          card: document.getElementById('verdict').textContent,
+          name: button.textContent.trim(),
+          shown: !button.hidden,
+        };
+      });
+      check(`${viewport.name}: the close card names the walk exactly when the walk is on the glass`,
+        promise.shown === promise.card.includes(promise.name),
+        `button shown ${promise.shown}; card ends "${promise.card.slice(-110)}"`);
       // Which afternoon took which ground. The control is the only way the season's *shape* can
       // be read off the map -- the ledger says 283 ha and 424 ha, the map says nothing about which
       // grey went when -- so it is checked as an interaction: it exists only at the close, it
@@ -412,6 +428,45 @@ for (const viewport of VIEWPORTS) {
       check(`${viewport.name}: and putting it away gives back the frame that was there before`,
         cycle.shown === 0 && cycle.pressed === 'false' && cycle.plainDelta < 0.05,
         `mean residue ${cycle.plainDelta.toFixed(2)} with the layer off`);
+      // The button arrives at the close with a name, and `The mornings` is not a label that
+      // explains itself. The card that explains it measured 1027 of 800 on this state, so the
+      // close has to introduce the walk where the player is already looking -- in the page's own
+      // note, above the verdict rather than over it, and spoken by the page's own frame loop
+      // rather than by `step`, which is why this waits for two frames the way the settle above
+      // does. Sampled after the cycle so it cannot leak its overlay into a canvas reading.
+      const hint = await page.evaluate(async () => {
+        const b = window.breakline;
+        b.reset();
+        const button = document.getElementById('reset');
+        for (let n = 0; n < 12; n += 1) {
+          b.step(24 * 3600);
+          if (button.textContent.trim() === 'New season') break;
+          button.click();
+        }
+        await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+        const note = document.getElementById('note-card');
+        const plate = document.getElementById('season-plate');
+        const a = note.getBoundingClientRect();
+        const plateBox = plate.getBoundingClientRect();
+        const out = {
+          up: !note.hidden,
+          text: note.textContent,
+          name: document.getElementById('mornings').textContent.trim(),
+          dayButton: document.getElementById('reset').textContent.trim(),
+          over: Math.round(Math.max(0, Math.min(a.right, plateBox.right) - Math.max(a.left, plateBox.left))
+            * Math.max(0, Math.min(a.bottom, plateBox.bottom) - Math.max(a.top, plateBox.top))),
+          aboveFold: a.bottom <= window.innerHeight,
+          walkOffered: !document.getElementById('mornings').hidden,
+        };
+        note.hidden = true;
+        return out;
+      });
+      check(`${viewport.name}: the close introduces the walk over the map, in the page's own voice`,
+        hint.walkOffered && hint.up && hint.text.includes(hint.name)
+          && hint.text.includes(hint.dayButton) && hint.over === 0 && hint.aboveFold,
+        `note ${hint.up ? 'up' : 'not up'}, ${hint.over} px over the plate, on the glass: `
+        + `${hint.aboveFold}, "${hint.text.replace(/\s+/g, ' ').slice(0, 80)}"`);
+
     }
     const baseline = path.join(goldenDir(root), name);
     if (shouldUpdate()) {

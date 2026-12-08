@@ -11,7 +11,7 @@
  * something the simulation is not doing.
  */
 
-import { CELL, CONSUMABLE_LOAD, FUEL, countryStanding, cutCostMetres } from './world.js';
+import { CELL, CONSUMABLE_LOAD, FUEL, countryStanding, cutCostMetres, walkableMornings } from './world.js';
 import { BREAK_FLAME_LENGTHS, BURNING, FMC_DRIEST, buildTable, isBlack, metresPerMinute, moistureFactor } from './fire.js';
 import { clock, dayMoisture, REGIMES, weatherAt } from './weather.js';
 
@@ -152,6 +152,11 @@ const isSpent = (country) => country.burnable > 0 && country.fraction < COUNTRY_
  * and whether there is still country able to carry a fire.
  */
 export const OUTCOME = { HOLD: 'hold', THIN: 'thin', GONE: 'gone' };
+
+/** The close's own control, by the name it wears on the page. `Day.closeControls` points at it,
+ *  so the sentence and the button are one string and cannot drift apart; `app.js` writes it into
+ *  the button and back again when the cycle is put away. */
+export const MORNINGS_LABEL = 'The mornings';
 
 export const LABOUR_START = 520;
 
@@ -748,7 +753,7 @@ export class Day {
    * afternoon is a way of making one without saying so.
    */
   duskLine(fire) {
-    if (this.seasonOver()) return `The season is over. Press ${this.nextLabel()} to start the valley again.`;
+    if (this.seasonOver()) return `The season is over.${this.closeControls()}`;
     const alight = fire.tally().alight;
     if (alight > 0) {
       return `Still alight on ${alight} ${alight === 1 ? 'cell' : 'cells'} at dusk. Press ${this.nextLabel()} and it will be burning at 09:00.`;
@@ -786,6 +791,21 @@ export class Day {
     return this.dryAt === null;
   }
 
+  /** How a closed season ends its sentence: the controls it needs named, in the words they wear.
+   *
+   *  Two sentences close a season and the player cannot choose which one they get -- it depends
+   *  on whether the fire happens to be flaming at 19:00 -- so both end here. The card is the only
+   *  place the season's last line is said, and a control nobody is told about is a control nobody
+   *  presses: the walk is named only when `walkableMornings` would have drawn the button, which is
+   *  the same rule `app.js` uses to draw it.
+   */
+  closeControls() {
+    const walk = walkableMornings(this.world).length > 0
+      ? ` Press ${MORNINGS_LABEL} to see which afternoon took which ground.`
+      : '';
+    return `${walk} Press ${this.nextLabel()} to start the valley again.`;
+  }
+
   /**
    * What a finished season is worth, in the two numbers the country keeps.
    *
@@ -806,7 +826,7 @@ export class Day {
     const total = this.number > 1
       ? ` ${this.burntOutHa().toFixed(0)} ha has burnt in ${this.number} ${this.number === 1 ? 'day' : 'days'}.`
       : '';
-    return `${why}${total} Press ${this.nextLabel()} to start the valley again.`;
+    return `${why}${total}${this.closeControls()}`;
   }
 
   /**
