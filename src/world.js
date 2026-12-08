@@ -324,6 +324,15 @@ export function makeWorld(seed, cols, rows) {
   const load = new Float32Array(count);
   for (let i = 0; i < count; i += 1) load[i] = CONSUMABLE_LOAD[fuel[i]];
 
+  // Which morning of the season spent each cell's stock. Zero is "not a front" -- stock still
+  // standing, or ground a line opened -- and 1 to 7 is the morning whose fire took it. A season
+  // is several afternoons over one country, and on the map they are one colour: the close tints
+  // its ash from this array so the week can be read off the valley instead of out of a ledger.
+  // It is written where the stock is actually spent (`Fire.cool`), which is the one place it
+  // cannot disagree with the burn, and it is season memory about the ground, which is why it
+  // lives beside `load` rather than on the day that happened to be running.
+  const taken = new Uint8Array(count);
+
   // Everything a season changes, taken before any of it has been. A front takes the load,
   // a line takes the load and the fuel, and a burning building takes itself out of the
   // list; nothing else about the valley moves. The page needs this to start a new season,
@@ -335,6 +344,11 @@ export function makeWorld(seed, cols, rows) {
   const world = {
     seed, cols, rows, count,
     elev, fuel, cut, wet, site, load,
+    taken,
+    // The morning the country is living through, set by the page's calendar and read where a
+    // cell is spent. `Day` knows its own number; `Fire` deliberately does not hold a pointer to
+    // the day, and the world is the one thing both of them already have.
+    day: 1,
     creek,
     homesteads,
     metres: { east: cols * CELL, north: rows * CELL },
@@ -343,10 +357,59 @@ export function makeWorld(seed, cols, rows) {
       load.set(pristine.load);
       cut.set(pristine.cut);
       fuel.set(pristine.fuel);
+      taken.fill(0);
+      this.day = 1;
       for (const h of homesteads) h.lost = false;
     },
   };
   return world;
+}
+
+/**
+ * How much ground each morning of the season took, in cells.
+ *
+ * Indexed by morning, so entry 0 counts the cells no front has taken -- stock standing, ground a
+ * line opened, rock that never carried anything -- and the entries past it are the days the week
+ * was actually made of. A short array rather than a padded seven says the true thing: a season
+ * that ended on the third morning has no fourth morning to show, which is also how the page knows
+ * not to draw swatches for days that burnt nothing.
+ */
+/** The earliest and latest morning that took ground, or zero and zero if no front has run. */
+export function takenSpan(world) {
+  const { taken } = world;
+  let first = 0;
+  let last = 0;
+  for (let i = 0, n = taken.length; i < n; i += 1) {
+    const d = taken[i];
+    if (d === 0) continue;
+    if (first === 0 || d < first) first = d;
+    if (d > last) last = d;
+  }
+  return { first, last };
+}
+
+/** The mornings with ground enough on them to be worth picking out.
+ *
+ *  The line is the close's own rounding rather than a size judged by eye: the ledger prints a
+ *  day's hectares to the nearest whole hectare, so an afternoon below half a hectare -- 22 cells
+ *  of this map's 15 m lattice -- is one the page has already told the player took nothing, and a
+ *  highlight for it would point at an ember while the number beside it said nought. Inherited
+ *  fronts going out at nine in the morning are exactly that case.
+ */
+export function visibleMornings(world) {
+  const counts = takenByDay(world);
+  const floor = (0.5 * 10000) / (CELL * CELL);
+  const days = [];
+  for (let d = 1; d < counts.length; d += 1) if (counts[d] >= floor) days.push(d);
+  return days;
+}
+
+export function takenByDay(world) {
+  const { taken } = world;
+  const { last } = takenSpan(world);
+  const counts = new Array(last + 1).fill(0);
+  for (let i = 0, n = taken.length; i < n; i += 1) counts[taken[i]] += 1;
+  return counts;
 }
 
 /** Rise over run from the four neighbours, ignoring the edges. */

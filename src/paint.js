@@ -158,6 +158,7 @@ const BURNT_COLOUR = [124, 122, 118];
  *  keeps 0.58 of the same ground's luma range across the slope, against that check's floor of
  *  half. The relief term in `buildBase` is what pays for the second number. */
 const ASH_FUEL_MEMORY = 0.4;
+
 // A green flush where the creek keeps the grass alive into February.
 const GREEN_FLUSH = [146, 168, 98];
 
@@ -641,6 +642,10 @@ export class Painter {
     // frame where the fire moved, rather than a second pass through the field loop.
     this.ash = document.createElement('canvas');
     this.ashCutCtx = this.ash.getContext('2d');
+    // The close's "which afternoon" mask, at one pixel a cell -- see `buildMorning`.
+    this.morningMask = document.createElement('canvas');
+    this.morningCtx = this.morningMask.getContext('2d');
+    this.morningPixels = null;
     // A line you cut is a decision with an edge, made at cell resolution: the filter stays
     // off, because smoothing it would lie about where the line ends and how wide it is --
     // and width is the whole question about a firebreak.
@@ -747,6 +752,11 @@ export class Painter {
     // fire; the burnt/cut overlay changes on every step.
     this.terrainDirty = true;
     this.stateDirty = true;
+    /** Which morning of a finished season the page is asking to see, or 0 for none. The close's
+     *  "which afternoon took this" view: that morning's ground is picked out in the fire's own
+     *  colour and the other mornings' is held back. `0` is the ordinary map. */
+    this.morning = 0;
+    this.morningBuilt = -1;
     /** Fuel-class boundaries as one stroked path, rebuilt with the terrain. See
      *  `buildFuelEdges`; `null` means the cells are too small for a line to say anything. */
     this.fuelEdges = null;
@@ -1197,6 +1207,8 @@ export class Painter {
       const v = (0.62 + ASH_TONE[fuel[i]] * 0.75 + e * (0.35 / (1 - charred)))
         * (1 + hash2(i + 1)[0] * 0.2);
       const remnant = FUEL_COLOUR[fuel[i]];
+      // Ground no front took keeps gain 1, so a season's ash and a line's bare ground stay two
+      // different things even at the close, where everything unpainted is grey.
       for (let c = 0; c < 3; c += 1) {
         ash[i * 3 + c] = ((BURNT_COLOUR[c] * [0.94, 0.97, 1.05][c]) * v * (1 - charred)
           + remnant[c] * charred) * this.style.ashGain[fuel[i]];
@@ -1593,6 +1605,38 @@ export class Painter {
     this.stateDirty = false;
   }
 
+  /** The close's "which afternoon" mask: one pixel a cell, the picked morning's ground in the
+   *  fire's colour and the other mornings' held back under a scrim. Living country is left
+   *  untouched at alpha zero, so the layer answers a question about the burn and says nothing
+   *  about the paddocks that were never alight.
+   *
+   *  Rebuilt when the morning changes and not on the frame: the map keeps animating the plume
+   *  while the season is closed, and this layer has no business costing 33,000 pixel writes sixty
+   *  times a second to say something that changes once a tap. */
+  buildMorning() {
+    const { cols, rows, taken } = this.world;
+    const cv = this.morningMask;
+    if (cv.width !== cols || cv.height !== rows) {
+      cv.width = cols;
+      cv.height = rows;
+      this.morningPixels = this.morningCtx.createImageData(cols, rows);
+    }
+    const data = this.morningPixels.data;
+    const picked = this.morning;
+    for (let i = 0, p = 0; i < taken.length; i += 1, p += 4) {
+      const d = taken[i];
+      if (d === 0) {
+        data[p + 3] = 0;
+      } else if (d === picked) {
+        data[p] = 255; data[p + 1] = 150; data[p + 2] = 44; data[p + 3] = 150;
+      } else {
+        data[p] = 10; data[p + 1] = 9; data[p + 2] = 8; data[p + 3] = 96;
+      }
+    }
+    this.morningCtx.putImageData(this.morningPixels, 0, 0);
+    this.morningBuilt = picked;
+  }
+
   /** The ash field, cut out by the burnt ground.
    *
    *  The mask comes up with the filter on, which is what makes the edge of the fire a
@@ -1668,6 +1712,17 @@ export class Painter {
       ctx.stroke(this.fuelEdges);
     }
     this.blitWindow(ctx, this.ash);
+    // Which afternoon took this ground, on the one screen where the question is worth asking.
+    // The picked morning wears the fire's own colour and every other morning's burnt ground
+    // steps back, so the answer is a shape on the map rather than a colour to look up: at a
+    // phone's two and a half pixels a cell, a three-tone key asked the reader to compare swatches
+    // they could not resolve, and the key itself ate half the picture it was explaining.
+    // Built at one pixel a cell and blitted with the filter on, which is how the scar's edge is
+    // drawn soft, and only ever on the morning the season ends -- `0` takes the layer off.
+    if (this.morning > 0) {
+      if (this.morning !== this.morningBuilt) this.buildMorning();
+      ctx.drawImage(this.morningMask, this.ox * this.dpr, this.oy * this.dpr, w, h);
+    }
     // The wind, read off the ground: under the lines somebody cut and under the fire, because
     // it is a property of the country and the hour rather than of where the front has got to.
     // It is measured at whatever hour the picture is showing, including a reviewed one, which

@@ -636,6 +636,11 @@ footer a { color: var(--ember); }
           <button id="speed-12" aria-pressed="false">12&times;</button>
           <button id="look-ahead" aria-pressed="false"
             title="Run the next half hour on a copy of the valley and show where the fire gets to">Look ahead</button>
+          <!-- Which afternoon took which ground, and the season is the only place the question
+               is worth asking: `hud` shows it on the morning the season ends and hides it on
+               every other. It is a button rather than a colour key because the burnt country has
+               to be read one morning at a time to be read at all -- see `Painter.buildMorning`. -->
+          <button id="mornings" hidden aria-pressed="false">The mornings</button>
           <button id="reset" style="margin-left:auto">Next day</button>
         </div></div>
         <!-- The season's air, and the one choice about it. Every day of a season used to be the

@@ -12,7 +12,7 @@
  * the fire is told how fast it was going as it goes.
  */
 
-import { CELL, FUEL, cutCostMetres, makeWorld } from './world.js';
+import { CELL, FUEL, cutCostMetres, makeWorld, takenByDay, visibleMornings } from './world.js';
 import { Fire, advance, moistureFactor } from './fire.js';
 import { Day, LABOUR_START, MOP, SEASONS, SEASON_DAYS, SMOTHERING_FLAME, TOOLS, TONES, cutRefusal, lineMetresUnderFire, seasonRegime, standingSentence } from './day.js';
 import { Foresight, LOOK_AHEAD_MINUTES } from './foresight.js';
@@ -415,6 +415,43 @@ export function boot() {
     box.append(tail);
   }
 
+  /** The afternoons this season is worth stepping through: the ones that took ground the ledger
+   *  can print, in order. An afternoon that inherited a couple of cells going out at nine has
+   *  nothing for the map to pick out, and `visibleMornings` is the rule that says so -- the same
+   *  rounding the ledger beside it uses, so the highlight and the number cannot disagree. */
+  function seasonMornings() {
+    return { days: visibleMornings(world), counts: takenByDay(world) };
+  }
+
+  /** Step through the season's afternoons, one highlighted on the map at a time.
+   *
+   *  Tapping cycles morning by morning and then back to the plain map, because the reading the
+   *  screen can carry is "this shape is the second afternoon" -- the burnt country at a phone's
+   *  two and a half pixels a cell cannot carry three tints and a key as well, and the key took
+   *  half the picture it was explaining. Each step says what it is showing and what it did, which
+   *  is the part no colour can state: the hectares went into the ledger on the day and stay there. */
+  function cycleMornings() {
+    const { days, counts } = seasonMornings();
+    if (days.length < 2) return;
+    const at = days.indexOf(painter.morning);
+    const next = at === -1 ? days[0] : (at === days.length - 1 ? 0 : days[at + 1]);
+    painter.morning = next;
+    const button = el('mornings');
+    button.setAttribute('aria-pressed', next === 0 ? 'false' : 'true');
+    button.textContent = next === 0 ? 'The mornings' : `Morning ${next}`;
+    const ha = (d) => Math.round((counts[d] * CELL * CELL) / 10000);
+    if (next === 0) {
+      showNote(`Back to one colour. ${days.length} afternoons took ground: `
+        + `${days.map((d) => `${ha(d)} ha`).join(', ')}.`);
+      return;
+    }
+    // Short on purpose: the card is a five-second answer that sits over the country it is
+    // describing, and on a portrait phone every line of it is a line of map the player cannot see.
+    const last = next === days[days.length - 1];
+    showNote(`Morning ${next} took ${ha(next)} ha. Its ground is picked out, the other afternoons`
+      + ` held back.${last ? ' Tap to clear.' : ''}`);
+  }
+
   /**
    * The morning of day `number`: a fresh crew, a fresh forecast, and the same country.
    *
@@ -425,6 +462,12 @@ export function boot() {
   function morning(number) {
     // A new morning has no past on this clock, so the read-back goes with the day that made it.
     painter.reviewAt = null;
+    // ...and neither does the close's afternoon highlight, which is a reading of a finished week
+    // and has nothing to say about the next one. The button's own label goes back with it, so it
+    // cannot come round offering "Morning 3" over a valley that has not burnt yet.
+    painter.morning = 0;
+    el('mornings').textContent = 'The mornings';
+    el('mornings').setAttribute('aria-pressed', 'false');
     reviewState = null;
     // Counted before anything is reset, because it is the measure of what the player is
     // bringing with them: a front left alight at dusk, or abandoned mid-afternoon.
@@ -695,6 +738,9 @@ export function boot() {
       plate.className = `seasonplate ${day.seasonOutcome().outcome}`;
     }
     plate.hidden = !over;
+    // The season is the only place "which afternoon took this?" is a question with an answer, so
+    // the control exists for as long as the season is closed and not one morning longer.
+    el('mornings').hidden = !over;
     // The frame carries the same fact, because the note card has to know to step above the
     // verdict while it is up -- and both are decided here, so the two cannot disagree about
     // whether the season is closed.
@@ -899,16 +945,25 @@ export function boot() {
     if (day.noteSeq === surfacedSeq) return;
     surfacedSeq = day.noteSeq;
     const note = day.notes[0];
+    showNote(note.text, note.tone, note.hour);
+  }
+
+  /** Put one sentence on the map for as long as it takes to read.
+   *
+   *  The day's own notes and the close's morning cycle both end up here, because the card's
+   *  placement, its reading-time timer and the fact that it must not swallow the drag it is
+   *  describing are one mechanism and not two. */
+  function showNote(text, tone = TONES.INFO, hour = day.hour) {
     const card = el('note-card');
-    card.className = `notecard ${note.tone === TONES.INFO ? '' : note.tone}`;
+    card.className = `notecard ${tone === TONES.INFO ? '' : tone}`;
     card.textContent = '';
     const time = document.createElement('time');
-    time.textContent = clock(note.hour);
-    card.append(time, document.createTextNode(note.text));
+    time.textContent = clock(hour);
+    card.append(time, document.createTextNode(text));
     card.hidden = false;
     placeNoteCard(card);
     clearTimeout(noteTimer);
-    noteUpForMs = Math.round(noteSeconds(note.text) * 1000);
+    noteUpForMs = Math.round(noteSeconds(text) * 1000);
     noteTimer = setTimeout(() => { card.hidden = true; }, noteUpForMs);
   }
 
@@ -1613,6 +1668,7 @@ export function boot() {
     });
   }
   el('reset').addEventListener('click', nextDay);
+  el('mornings').addEventListener('click', cycleMornings);
   el('look-ahead').addEventListener('click', () => { lookAhead(); });
   el('review-slider').addEventListener('input', (event) => { setReview(Number(event.target.value)); });
   el('try-line').addEventListener('click', () => {

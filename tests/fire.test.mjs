@@ -61,8 +61,13 @@ function plane({ cols = 200, rows = 40, fuel = FUEL.GRASS, tan = 0, site = 1.0 }
     // not because these fronts use it -- `windAssist` reads it, and a fixture that omitted it
     // would be a fixture that quietly stops being a world.
     cut: new Uint8Array(count),
+    // Which morning of a season spent each cell. A plane measured over one afternoon has one
+    // morning, and the field is here for the same reason `cut` is: `Fire.cool` writes it, so a
+    // fixture without it is a fixture that stops being a world the moment a cell cools.
+    taken: new Uint8Array(count),
+    day: 1,
   };
-  const missing = ['cols', 'rows', 'count', 'elev', 'fuel', 'site', 'load', 'cut']
+  const missing = ['cols', 'rows', 'count', 'elev', 'fuel', 'site', 'load', 'cut', 'taken']
     .filter((k) => world[k] === undefined);
   if (missing.length > 0) throw new Error(`fixture is missing ${missing.join(', ')}`);
   return world;

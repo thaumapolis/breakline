@@ -612,6 +612,10 @@ export class Fire {
     this.state[i] = BURNT;
     this.flame[i] = 0;
     this.world.load[i] = 0;
+    // The morning that spent it, for the close's ash tint. Unconditional because this is the
+    // one transition and a cell cannot come back to BURNING inside a season -- `ignite` refuses
+    // anything that is not UNBURNT -- so a second write here would be a bug, not a race.
+    this.world.taken[i] = this.world.day;
     this.burntArea += CELL * CELL;
   }
 

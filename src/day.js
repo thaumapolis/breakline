@@ -308,6 +308,11 @@ export class Day {
     // Which day of the season this is. 1 is the day the page opens on, and every
     // sentence and seed in the game is chosen so that day 1 is the same day for everyone.
     this.number = number;
+    // ...and the country is told, because the fire writes the stamp where it spends a cell
+    // (`Fire.cool`) and it holds the world rather than the day. This is the only writer, so a
+    // morning cannot run with the calendar still set to the one before it, which is what would
+    // make the close's ash tint say the wrong thing about which afternoon took the ground.
+    world.day = number;
     this.seasonDays = seasonDays;
     this.startHour = startHour;
     this.endHour = endHour;

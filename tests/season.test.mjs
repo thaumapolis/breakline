@@ -17,7 +17,7 @@
  *
  *   node tests/season.test.mjs
  */
-import { FUEL, countryStanding, makeWorld } from '../src/world.js';
+import { CONSUMABLE_LOAD, FUEL, countryStanding, makeWorld, takenByDay, takenSpan } from '../src/world.js';
 import { REGIMES } from '../src/weather.js';
 import { advance, Fire } from '../src/fire.js';
 import { Day, OUTCOME, dryHour } from '../src/day.js';
@@ -171,6 +171,77 @@ check('and the day says so', named.stillDay && !windy.stillDay,
     both.seasonOutcome().outcome === OUTCOME.GONE
       && both.verdictLine() === 'Nothing left standing, and nothing left to burn.',
     both.verdictLine());
+}
+
+// ---------------------------------------------------------------------------
+// Which morning took the ground. The close tints its ash by this and puts a chip beside it for
+// every morning that burnt, so the stamp has to be the burn's own -- written where the stock
+// actually goes to zero, in `Fire.cool` -- and it has to survive the morning after, because a
+// day-1 scar repainted as day 3 would tell the reader the week ran the other way round.
+{
+  const world = makeWorld(20261205, 220, 150);
+  const fire = new Fire(world, 13);
+  const clean = takenByDay(world);
+  check('a country nobody has burnt carries no mornings',
+    takenSpan(world).first === 0 && takenSpan(world).last === 0
+      && clean.length === 1 && clean[0] === world.count,
+    `${clean.length} entry, ${clean[0]} cells, span `
+      + `${takenSpan(world).first}-${takenSpan(world).last}`);
+
+  afternoon(world, fire, { number: 1, regime: REGIMES.BLUE });
+  let missed = 0;
+  let stamped = 0;
+  let stray = 0;
+  const dayOne = [];
+  for (let i = 0; i < world.count; i += 1) {
+    if (world.taken[i] > 0) {
+      stamped += 1;
+      dayOne.push(i);
+    }
+    if (world.load[i] > 0 && world.taken[i] !== 0) stray += 1;
+    if (CONSUMABLE_LOAD[world.fuel[i]] > 0 && world.load[i] <= 0 && world.cut[i] !== 1
+      && world.taken[i] === 0) missed += 1;
+  }
+  const one = takenSpan(world);
+  check('the first afternoon stamps every cell it took, and nothing it left standing',
+    missed === 0 && stray === 0 && one.first === 1 && one.last === 1 && stamped > 1000,
+    `${stamped} cells stamped 1, ${missed} taken and unstamped, ${stray} stamped with stock left`);
+
+  // A second morning on the same country. Day one takes nearly the whole valley on this fixture,
+  // so the pair is built small and deliberately: two patches at opposite ends of the map, each
+  // burnt out under its own morning, because the only question is whether ground spent today
+  // rewrites the morning written on ground spent yesterday.
+  {
+    const patch = (w, fire, from, day) => {
+      let lit = 0;
+      for (let i = from; i < w.count && lit < 4; i += 1) {
+        if (CONSUMABLE_LOAD[w.fuel[i]] > 0 && w.load[i] > 0 && fire.ignite(i, day.table)) lit += 1;
+      }
+      for (let h = 0; h < 8 && fire.tally().alight > 0; h += 1) advance(day, fire, 3600);
+      return lit;
+    };
+    const strip = makeWorld(20261205, 220, 150);
+    const stripFire = new Fire(strip, 13);
+    const litFirst = patch(strip, stripFire, 0, new Day(strip, { seed: 41, number: 1 }));
+    const morningOne = [];
+    for (let i = 0; i < strip.count; i += 1) if (strip.taken[i] === 1) morningOne.push(i);
+    const litSecond = patch(strip, stripFire, strip.count >> 1,
+      new Day(strip, { seed: 42, number: 2 }));
+    let rewritten = 0;
+    for (const i of morningOne) if (strip.taken[i] !== 1) rewritten += 1;
+    const two = takenByDay(strip);
+    check('and the next morning stamps its own ground without touching yesterday\u2019s',
+      litFirst > 0 && litSecond > 0 && rewritten === 0 && two.length === 3 && two[2] > 0
+        && takenSpan(strip).first === 1 && takenSpan(strip).last === 2,
+      `${two[1]} cells on morning 1 (${rewritten} rewritten), ${two[2]} on morning 2, `
+        + `span ${takenSpan(strip).first}-${takenSpan(strip).last}`);
+  }
+
+  world.reset();
+  check('a new season puts the mornings away with the fuel',
+    takenSpan(world).first === 0 && takenSpan(world).last === 0 && world.day === 1
+      && takenByDay(world).length === 1,
+    `span ${takenSpan(world).first}-${takenSpan(world).last}, world.day ${world.day}`);
 }
 
 console.log(`${checks - failures}/${checks} season checks passed`);

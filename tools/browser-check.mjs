@@ -22,7 +22,7 @@ import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { comparePng, goldenDir, listGoldens, shouldUpdate, writeBaseline } from './golden.mjs';
-import { CELL, CONSUMABLE_LOAD, FUEL, FUEL_NAME } from '../src/world.js';
+import { CELL, CONSUMABLE_LOAD, FUEL, FUEL_NAME, visibleMornings } from '../src/world.js';
 import { BURNING } from '../src/fire.js';
 import { CUT, LABOUR_START } from '../src/day.js';
 
@@ -346,6 +346,72 @@ for (const viewport of VIEWPORTS) {
         `plate top ${verdict.top} against the zoom buttons`);
       check(`${viewport.name}: with the day rows still under the map to show the working`,
         verdict.rows >= 4, `${verdict.rows} lines in the close card`);
+      // Which afternoon took which ground. The control is the only way the season's *shape* can
+      // be read off the map -- the ledger says 283 ha and 424 ha, the map says nothing about which
+      // grey went when -- so it is checked as an interaction: it exists only at the close, it
+      // offers exactly the afternoons that took ground, it changes the picture, and putting it
+      // away gives back the frame that was there before, pixel for pixel.
+      const cycle = await page.evaluate(async () => {
+        const button = document.getElementById('mornings');
+        const canvas = document.getElementById('map');
+        const ctx = canvas.getContext('2d');
+        // A stride across the canvas rather than every pixel: the question is whether the picture
+        // moved, and 3,400 samples say that with a mean over 765 per sample.
+        const look = () => {
+          const d = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+          let sum = 0;
+          let seen = 0;
+          for (let o = 0; o < d.length; o += 4 * 97) {
+            sum += d[o] + d[o + 1] + d[o + 2];
+            seen += 1;
+          }
+          return { sum, seen };
+        };
+        // Settled frames, not the instant after the click: the canvas is painted by the page's
+        // own animation loop, so a sample taken on the same task as the click reads the frame
+        // before it. That is how the first draft of this check passed its "putting it away is
+        // clean" half while its "picking a morning changes the map" half was measuring nothing.
+        const settle = () => new Promise((done) => {
+          requestAnimationFrame(() => requestAnimationFrame(done));
+        });
+        const before = look();
+        const labels = [];
+        let step = 0;
+        let on = null;
+        for (; step < 12; step += 1) {
+          button.click();
+          await settle();
+          labels.push(button.textContent.trim());
+          if (button.textContent.trim() === 'The mornings') break;
+          if (on === null) on = look();
+        }
+        const after = look();
+        document.getElementById('note-card').hidden = true;
+        return {
+          hidden: button.hidden, labels, shown: window.breakline.painter.morning,
+          pressed: button.getAttribute('aria-pressed'),
+          plainDelta: Math.abs(after.sum - before.sum) / before.seen,
+          litDelta: on === null ? null : Math.abs(on.sum - before.sum) / before.seen,
+        };
+      });
+      // The list is computed here, in Node, from the same rule the page calls -- so a control that
+      // quietly offered a different set of afternoons than the country contains goes red rather
+      // than agreeing with itself.
+      const burnt = visibleMornings(await page.evaluate(() => ({
+        taken: Uint8Array.from(window.breakline.world.taken),
+        cols: window.breakline.world.cols,
+        rows: window.breakline.world.rows,
+      })));
+      check(`${viewport.name}: the close offers the afternoons that took ground, and no others`,
+        !cycle.hidden && cycle.labels.length === burnt.length + 1
+          && cycle.labels.slice(0, -1).join(',') === burnt.map((d) => `Morning ${d}`).join(','),
+        `${burnt.length} afternoons worth showing, cycle read ${cycle.labels.join(' -> ')}`);
+      check(`${viewport.name}: picking an afternoon changes the country you are looking at`,
+        cycle.litDelta !== null && cycle.litDelta > 10,
+        `mean change ${cycle.litDelta === null ? 'none' : cycle.litDelta.toFixed(1)} of 765 per sample`);
+      check(`${viewport.name}: and putting it away gives back the frame that was there before`,
+        cycle.shown === 0 && cycle.pressed === 'false' && cycle.plainDelta < 0.05,
+        `mean residue ${cycle.plainDelta.toFixed(2)} with the layer off`);
     }
     const baseline = path.join(goldenDir(root), name);
     if (shouldUpdate()) {
