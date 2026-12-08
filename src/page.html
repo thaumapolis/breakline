@@ -92,6 +92,28 @@ canvas#map { display: block; width: 100%; height: auto; aspect-ratio: 22 / 15; t
  * one covers, and keeps the bottom unless the top hides fewer of them. */
 .notecard.high { top: 8px; bottom: auto; }
 
+/* The season's verdict, laid over the country it judges. The ledger under the map keeps the day
+ * rows, but on a wide window that card ends 227 px below the fold once a season's rows and the
+ * read-back strip are up, and the end of a week is not something to scroll for. Same scrim and
+ * rule as the note card, because it is the same kind of news. The tint is the country's state,
+ * not a score: `--hold` while doors stand and there is still stock to carry a fire, `--ember`
+ * (the base colour) while doors stand over a spent country, `--bad` when nothing is left standing.
+ *
+ * Along the bottom edge, which is the only band on this picture that belongs to nobody: the top
+ * is the clock's, and the top right is the zoom column's. The first version of this sat at the
+ * top and the phone frames came back with the sentence running under the minus button -- cut on
+ * both 390x844 and 844x390, which only a looked-at picture catches. Where the two do meet, the
+ * note steps up over the verdict rather than under it, because the verdict stays for the rest of
+ * the season and the note leaves in five seconds. */
+.seasonplate { position: absolute; left: 8px; right: 8px; bottom: 8px; margin: 0;
+  background: rgba(14,12,11,.9); border: 1px solid var(--hair); border-left: 3px solid var(--ember);
+  border-radius: 8px; padding: 8px 11px; font-size: 15px; line-height: 1.35; color: var(--ember);
+  backdrop-filter: blur(3px); pointer-events: none; }
+.seasonplate[hidden] { display: none; }
+.seasonplate.hold { border-left-color: var(--hold); color: var(--hold); }
+.seasonplate.gone { border-left-color: var(--bad); color: var(--bad); }
+.scene.season-closed .notecard { bottom: 76px; }
+
 /* The zoom, and the scale it is measured against. The pair of buttons is the verb and the bar
  * is the reason: it spans ground, so it says what a zoomed-in cell has become in metres, which
  * a magnifier with no units does not. Translucent like the readout row because both sit on the
@@ -452,13 +474,17 @@ footer a { color: var(--ember); }
   <main>
     <section class="stage">
       <div class="map">
-        <div class="scene">
+        <div class="scene" id="scene">
           <canvas id="map" aria-label="Map of the valley: fuel, slopes, three buildings, and the fire"></canvas>
           <!-- The answer to what you just did, over the country rather than in its flow: in the
                flow it cost 76 px of layout every time it spoke, which slid the tool buttons 76 px
                down under a thumb that was on its way to the next one. `pointer-events: none` from
                its own rule means it cannot swallow the drag it is describing. -->
           <p class="notecard" id="note-card" role="status" aria-live="polite" hidden></p>
+          <!-- The season's verdict, on the valley: shown on the morning the season ends and
+               hidden on every other morning of the game. `hud` writes it, which is the same
+               place the card under the map gets its sentence, so the two cannot disagree. -->
+          <p class="seasonplate" id="season-plate" role="status" aria-live="polite" hidden></p>
           <!-- The glass's own two controls, on the one edge of the picture that is not holding
                the answer card or -- upright -- the tools and the read-back. The bar is not
                decoration: it is the page admitting that a 15 m cell has a size on this screen,

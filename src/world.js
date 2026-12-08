@@ -44,6 +44,27 @@ export const FUEL_CONSUMED = [0, 0.95, 0.8, 0.55];
 export const CONSUMABLE_LOAD = FUEL_LOAD.map((load, fuel) => load * FUEL_CONSUMED[fuel]);
 
 /**
+ * How much of a country still carries stock a front could run in.
+ *
+ * Counted against the country as it was made -- every cell whose formation has a consumable
+ * load, whether or not anything has eaten it -- so the share says what has been done to the map
+ * rather than what one afternoon happened to burn. `Day.countrySpent` tests this and the season
+ * close prints it, which is why it is measured in one place: a second count of the fuel stock
+ * would be a place for the two to disagree.
+ */
+export function countryStanding(world) {
+  const { load, fuel } = world;
+  let standing = 0;
+  let burnable = 0;
+  for (let i = 0, n = load.length; i < n; i += 1) {
+    if (CONSUMABLE_LOAD[fuel[i]] <= 0) continue;
+    burnable += 1;
+    if (load[i] > 0) standing += 1;
+  }
+  return { standing, burnable, fraction: burnable === 0 ? 0 : standing / burnable };
+}
+
+/**
  *  What a hand crew pays to open one metre of line in each fuel. The numbers are the ratio of
  *  the work: grass is a swathe, heath is a machete, forest is a chain and a day. It sits with
  *  the fuel definitions because the ground decides both -- `CONSUMABLE_LOAD` says how much fire

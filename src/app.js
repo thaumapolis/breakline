@@ -679,7 +679,26 @@ export function boot() {
       p.textContent = `${standingSentence(day.outcome.saved, day.outcome.of)}, and ${day.outcome.hectares.toFixed(0)} hectares burnt today.`;
       verdict.append(p);
     }
-    if (day.seasonOver()) verdict.append(seasonLedger());
+    // One read of the clock, because the season's end is two decisions and they must be the
+    // same one: the ledger goes under the verdict, and the verdict goes on the country.
+    const over = day.seasonOver();
+    if (over) verdict.append(seasonLedger());
+
+    // The grade itself sits on the picture of the valley it judges. Measured on the shipped
+    // page at 1280x800, the card under the map ends 227 px below the fold once a season's rows
+    // and the read-back strip are up -- the close of a week was the one screen in the game you
+    // had to go looking for. The valley behind the words is the evidence for them, and it is
+    // already on the glass at every size of window, which the card below is not.
+    const plate = el('season-plate');
+    if (over) {
+      plate.textContent = day.verdictLine();
+      plate.className = `seasonplate ${day.seasonOutcome().outcome}`;
+    }
+    plate.hidden = !over;
+    // The frame carries the same fact, because the note card has to know to step above the
+    // verdict while it is up -- and both are decided here, so the two cannot disagree about
+    // whether the season is closed.
+    el('scene').classList.toggle('season-closed', over);
 
     // Not "of 7". The season ends when the last building comes down or the country has too
     // little fuel left for an afternoon of fire, which on the shipped valley is the third

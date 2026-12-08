@@ -97,6 +97,13 @@ const VIEWPORTS = [
 // on the same seeds and `step()` advances it a stated number of simulated seconds, so a
 // frame belongs to a state rather than to however fast the machine happened to be.
 const FRAMES = [
+  // The season's close: the one screen a player works a whole week towards and the only place
+  // the verdict is said. Reached by pressing the page's own button, because the close is what
+  // the button does, and an idle valley gets there on the third morning. First in the list
+  // because it is the only frame that wants a clean slate: the chalk and its magnifier belong
+  // to the `marked` frame below, and `reset()` hands the ground back without wiping a player's
+  // annotation -- so a close recorded after that frame would carry somebody else's plate.
+  { state: 'close', season: true },
   { state: 'arrival', seconds: 0 },
   { state: 'afternoon', seconds: 4.5 * 3600 },
   // The ground one place is asking for, chalked and magnified. This is the only picture in the
@@ -247,9 +254,21 @@ for (const viewport of VIEWPORTS) {
   // replaces the fuel with a monoculture to isolate the width rule -- and a baseline belongs
   // to the day as the seeds made it, not to whatever the last check left behind.
   for (const frame of FRAMES) {
-    await page.evaluate(([seconds, mark]) => {
+    await page.evaluate(([seconds, mark, season]) => {
       window.breakline.reset();
-      if (seconds > 0) window.breakline.step(seconds);
+      if (season) {
+        // Play the season out through the door a player has: the button under the map. It is
+        // the button that renames itself when the season ends, so the same read says when to
+        // stop -- and stopping *before* the press is what leaves the close on the glass.
+        const button = document.getElementById('reset');
+        for (let n = 0; n < 12; n += 1) {
+          window.breakline.step(24 * 3600);
+          if (button.textContent.trim() === 'New season') break;
+          button.click();
+        }
+      } else if (seconds > 0) {
+        window.breakline.step(seconds);
+      }
       // Draw the plume from zero rather than from wherever the last fixture left it.
       // `spawned` is the smoke's only memory -- each puff's birth cell, size and age come out
       // of hash2 of that counter, and its place from the hour it was born and the hour it is
@@ -276,13 +295,58 @@ for (const viewport of VIEWPORTS) {
         window.breakline.markPlace(mark);
         document.getElementById('note-card').hidden = true;
       }
-    }, [frame.seconds, frame.mark]);
+    }, [frame.seconds, frame.mark, frame.season === true]);
     // Two frames, not one: the first draws the day the fixture asked for, the second settles
     // the plume that frame spawns. The day is paused at this point, so nothing else moves.
     await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
     const name = `${viewport.name}-${frame.state}.png`;
     const shot = path.join(outDir, name);
     await page.screenshot({ path: shot });
+    if (frame.state === 'close') {
+      // The pixels say the close exists; these say it is telling the truth and that it is where
+      // the player is looking. The plate's line has to be the model's line, its tint the tint of
+      // the outcome it reports, and it has to be on the glass without scrolling -- the first
+      // version of this lived in the card under the map and measured 1027 of 800.
+      const verdict = await page.evaluate(() => {
+        const plate = document.getElementById('season-plate');
+        const box = plate === null ? null : plate.getBoundingClientRect();
+        return {
+          said: plate === null ? null : plate.textContent,
+          classes: plate === null ? null : plate.className,
+          shown: plate === null ? null : !plate.hidden,
+          line: window.breakline.day.verdictLine(),
+          outcome: window.breakline.day.seasonOutcome().outcome,
+          top: box === null ? null : Math.round(box.top),
+          bottom: box === null ? null : Math.round(box.bottom),
+          fold: window.innerHeight,
+          rows: document.querySelectorAll('#season p').length,
+          // The overlap that a looked-at picture catches and a fold check does not: the verdict
+          // is set across the picture, the zoom column is set down its right edge, and on a
+          // phone the two used to meet in the middle of a word.
+          clash: (() => {
+            const a = plate === null ? null : plate.getBoundingClientRect();
+            const out = document.getElementById('zoom-out').getBoundingClientRect();
+            const fit = document.getElementById('zoom-fit');
+            const boxes = [out];
+            if (fit !== null && !fit.hidden) boxes.push(fit.getBoundingClientRect());
+            return a === null ? null : boxes.some((b) => a.left < b.right && b.left < a.right
+              && a.top < b.bottom && b.top < a.bottom);
+          })(),
+        };
+      });
+      check(`${viewport.name}: the verdict on the valley is the model's own line, in its own tint`,
+        verdict.said !== null && verdict.shown && verdict.said === verdict.line
+          && verdict.classes === `seasonplate ${verdict.outcome}`,
+        `plate "${verdict.said}" on a season read as ${verdict.outcome}`);
+      check(`${viewport.name}: and it is on the glass where the season ends, above the fold`,
+        verdict.top !== null && verdict.top >= 0 && verdict.bottom <= verdict.fold,
+        `plate spans ${verdict.top}-${verdict.bottom} of ${verdict.fold}`);
+      check(`${viewport.name}: and it never runs under the zoom column`,
+        verdict.clash === false,
+        `plate top ${verdict.top} against the zoom buttons`);
+      check(`${viewport.name}: with the day rows still under the map to show the working`,
+        verdict.rows >= 4, `${verdict.rows} lines in the close card`);
+    }
     const baseline = path.join(goldenDir(root), name);
     if (shouldUpdate()) {
       writeBaseline(goldenDir(root), name, readFileSync(shot));

@@ -17,10 +17,10 @@
  *
  *   node tests/season.test.mjs
  */
-import { FUEL, makeWorld } from '../src/world.js';
+import { FUEL, countryStanding, makeWorld } from '../src/world.js';
 import { REGIMES } from '../src/weather.js';
 import { advance, Fire } from '../src/fire.js';
-import { Day, dryHour } from '../src/day.js';
+import { Day, OUTCOME, dryHour } from '../src/day.js';
 
 let failures = 0;
 let checks = 0;
@@ -32,18 +32,6 @@ function check(name, ok, detail) {
     failures += 1;
     console.log(`  FAIL ${name}${detail === undefined ? '' : ` -- ${detail}`}`);
   }
-}
-
-/** The share of the valley that still carries stock a front could run in. */
-function standingFraction(world) {
-  let burnable = 0;
-  let standing = 0;
-  for (let i = 0; i < world.load.length; i += 1) {
-    if (world.fuel[i] === FUEL.BARREN) continue;
-    burnable += 1;
-    if (world.load[i] > 0) standing += 1;
-  }
-  return burnable === 0 ? 0 : standing / burnable;
 }
 
 /**
@@ -69,7 +57,7 @@ function afternoon(world, fire, { number, regime, torch = false }) {
     }
   }
   return { day, hectares: fire.tally().hectares, lit,
-    saved: day.houses.filter((h) => !h.lost).length, left: standingFraction(world) };
+    saved: day.houses.filter((h) => !h.lost).length, left: countryStanding(world).fraction };
 }
 
 // The predicate the copy hangs off has to be the law's own reading, not the weather's name:
@@ -122,6 +110,67 @@ check('and the day says so', named.stillDay && !windy.stillDay,
     + `${worked.gale.hectares.toFixed(1)} ha with ${worked.gale.saved} standing, against `
     + `${idle.gale.hectares.toFixed(1)} ha with ${idle.gale.saved} -- ${savedHa.toFixed(1)} ha `
     + 'of ground that was not there for it to take');
+}
+
+// The line the season's close lays over the valley. Two axes -- the doors and the country -- and
+// every figure in it read off numbers the model already keeps. What is under test is that the
+// close cannot flatter a run the valley disputes, and cannot promise a summit the game has
+// already said is unaffordable: no prize word, just what stands and what is left to burn.
+{
+  const fresh = new Day(makeWorld(20261206, 220, 150), { seed: 7, number: 1 });
+  const start = fresh.seasonOutcome();
+  check('an unplayed season reads as holding, with the whole country in front of it',
+    start.outcome === OUTCOME.HOLD && start.kept === start.houses && !start.spent
+      && start.country.fraction === 1,
+    fresh.verdictLine());
+
+  const valley = makeWorld(20261206, 220, 150);
+  valley.homesteads[0].lost = true;
+  const oneDown = new Day(valley, { seed: 7, number: 3 });
+  check('two of three over a living country still holds, and says which two',
+    oneDown.seasonOutcome().outcome === OUTCOME.HOLD
+      && oneDown.verdictLine().includes('2 of 3 places')
+      && oneDown.verdictLine().includes('100% of the country'),
+    oneDown.verdictLine());
+
+  for (const h of valley.homesteads) h.lost = true;
+  const noneLeft = new Day(valley, { seed: 7, number: 3 });
+  check('nothing standing is gone even with the whole country unburnt',
+    noneLeft.seasonOutcome().outcome === OUTCOME.GONE
+      && noneLeft.seasonOutcome().country.fraction === 1
+      && noneLeft.verdictLine().includes('Nothing left standing')
+      && noneLeft.verdictLine().includes('100% of the country'),
+    noneLeft.verdictLine());
+
+  // The other axis: doors standing over a country burnt down to patches. Nineteen cells in
+  // twenty of the stock taken out leaves five per cent, under the eight the season calls spent.
+  const stripped = makeWorld(20261206, 220, 150);
+  let burnable = 0;
+  for (let i = 0; i < stripped.load.length; i += 1) {
+    if (stripped.fuel[i] === FUEL.BARREN) continue;
+    burnable += 1;
+    if (burnable % 20 !== 0) stripped.load[i] = 0;
+  }
+  const parched = new Day(stripped, { seed: 7, number: 3 });
+  const dry = parched.seasonOutcome();
+  check('and a country down to patches is thin rather than holding, every door and all',
+    Math.round(100 * dry.country.fraction) === 5
+      && parched.standing() === dry.houses && dry.spent && parched.countrySpent()
+      && dry.outcome === OUTCOME.THIN
+      && parched.verdictLine().includes('the country is spent'),
+    `${dry.kept} of ${dry.houses} on ${Math.round(100 * dry.country.fraction)}%: `
+      + parched.verdictLine());
+
+  // Both axes empty at once. A sentence that printed "0% of the country still carries fuel" here
+  // would be quoting a stock that does not exist, which is the one thing the line may do wrong.
+  const emptied = makeWorld(20261206, 220, 150);
+  emptied.load.fill(0);
+  for (const h of emptied.homesteads) h.lost = true;
+  const both = new Day(emptied, { seed: 7, number: 3 });
+  check('and with nothing standing and nothing to burn it says exactly that',
+    both.seasonOutcome().outcome === OUTCOME.GONE
+      && both.verdictLine() === 'Nothing left standing, and nothing left to burn.',
+    both.verdictLine());
 }
 
 console.log(`${checks - failures}/${checks} season checks passed`);

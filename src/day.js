@@ -11,7 +11,7 @@
  * something the simulation is not doing.
  */
 
-import { CELL, CONSUMABLE_LOAD, FUEL, cutCostMetres } from './world.js';
+import { CELL, CONSUMABLE_LOAD, FUEL, countryStanding, cutCostMetres } from './world.js';
 import { BREAK_FLAME_LENGTHS, BURNING, FMC_DRIEST, buildTable, isBlack, metresPerMinute, moistureFactor } from './fire.js';
 import { clock, dayMoisture, REGIMES, weatherAt } from './weather.js';
 
@@ -136,6 +136,22 @@ export function seasonRegime(kind, number) {
 
 /** Share of the valley's fuel that ends the season when the country falls below it. */
 const COUNTRY_SPENT_FRACTION = 0.08;
+
+/** Whether a measured country share is low enough that no afternoon of fire is left. */
+const isSpent = (country) => country.burnable > 0 && country.fraction < COUNTRY_SPENT_FRACTION;
+
+/**
+ * How the close of a season is tinted.
+ *
+ * Three readings rather than three medals, because the season's own arithmetic has already said
+ * what is winnable: felling all three places bare before the lightning costs 405 m of a 520 m
+ * shift, which is this project's own number for why somebody is given up on day one. A card that
+ * reserved its best word for "every building standing" would be holding a word the shipped valley
+ * cannot pay for -- measured over eighteen played seasons here, no policy got past one building
+ * and nine per cent of the country. So these say what is left and no more: whether doors stand,
+ * and whether there is still country able to carry a fire.
+ */
+export const OUTCOME = { HOLD: 'hold', THIN: 'thin', GONE: 'gone' };
 
 export const LABOUR_START = 520;
 
@@ -627,29 +643,16 @@ export class Day {
   }
 
   /**
-   * The share of the valley that still carries fuel a front could run in.
+   * Whether there is enough left standing for an afternoon of fire.
    *
-   * Counted against the country as it was made -- every cell whose formation has a consumable
-   * load, whether or not this season has eaten it -- so the number says what the season has
-   * done to the map rather than what today happened to burn. Eight per cent is the line: below
-   * it the remaining fuel is scattered in patches too small and too broken to give a crew
-   * something to answer, which is the difference between a bad day and no day.
-   *
-   * A full pass of the grid, once per call and twice a frame at most, which is 33,000
-   * comparisons: cheap next to the fire's own eight-neighbour exchange, and the alternative --
-   * carrying the count on the fire and updating it at every transition -- would put a second
-   * copy of the fuel stock somewhere it can disagree with the first.
+   * Eight per cent is the line, and it is a statement about fragmentation rather than about
+   * scarcity: below it the remaining fuel is scattered in patches too small and too broken to
+   * give a crew something to answer, which is the difference between a bad day and no day.
    */
   countrySpent() {
-    const { load, fuel } = this.world;
-    let standing = 0;
-    let burnable = 0;
-    for (let i = 0, n = load.length; i < n; i += 1) {
-      if (CONSUMABLE_LOAD[fuel[i]] <= 0) continue;
-      burnable += 1;
-      if (load[i] > 0) standing += 1;
-    }
-    return burnable > 0 && standing / burnable < COUNTRY_SPENT_FRACTION;
+    // A full pass of the grid, once per call and twice a frame at most, which is 33,000
+    // comparisons: cheap next to the fire's own eight-neighbour exchange.
+    return isSpent(countryStanding(this.world));
   }
 
   /**
@@ -799,6 +802,55 @@ export class Day {
       ? ` ${this.burntOutHa().toFixed(0)} ha has burnt in ${this.number} ${this.number === 1 ? 'day' : 'days'}.`
       : '';
     return `${why}${total} Press ${this.nextLabel()} to start the valley again.`;
+  }
+
+  /**
+   * What the season left, from one pass over the country.
+   *
+   * Two axes, because a season can fail on either: the doors and the country. `HOLD` is the valley
+   * still being a valley -- something on its legs, and stock enough for a front to run in. `THIN`
+   * is doors over a country burnt down to patches, which is the ending `seasonOver` calls empty.
+   * `GONE` is no door left whatever the country holds, since a valley with nothing to defend has
+   * ended however much grass is standing.
+   *
+   * Both tests are the model's own numbers -- the buildings on their legs, and the spent threshold
+   * that already ends the season -- so there is no score to tune here and no way for the card to
+   * praise a run the valley disputes. Meaningful at the close only: mid-season every door is up
+   * and the country is above the line, and the page asks inside `seasonOver`.
+   */
+  seasonOutcome() {
+    const country = countryStanding(this.world);
+    const kept = this.standing();
+    const spent = isSpent(country);
+    const outcome = kept === 0 ? OUTCOME.GONE : spent ? OUTCOME.THIN : OUTCOME.HOLD;
+    return { outcome, kept, houses: this.houses.length, country, spent };
+  }
+
+  /**
+   * The close in one line: what is still standing, and what is still left to burn.
+   *
+   * Four shapes rather than one template, because either half can be the news and the sentence has
+   * to lead with the true one: doors over a spent country is not the position doors over a living
+   * one describes, and at nought per cent there is no stock left to quote, so "0% still carries
+   * fuel" would be reading out a store that is not there. The door count belongs here even though
+   * the day's own line counts doors, because they are two measurements -- that one is how the last
+   * afternoon ended, this one is the season's, and on a season cut short they differ by whatever
+   * the final day took. The country share is new to the close either way: the ledger counts what
+   * each day cost and never what the valley still holds.
+   */
+  verdictLine() {
+    const { kept, houses, country, spent } = this.seasonOutcome();
+    const perCent = Math.round(100 * country.fraction);
+    if (kept === 0) {
+      return spent
+        ? 'Nothing left standing, and nothing left to burn.'
+        : `Nothing left standing, and ${perCent}% of the country still carries fuel.`;
+    }
+    return spent
+      ? `${kept} of ${houses} places still standing, and the country is spent — `
+        + `${perCent}% left to carry a fire.`
+      : `${kept} of ${houses} places still standing, and ${perCent}% of the country `
+        + 'still carries fuel.';
   }
 
   /** Burn a building down, in the valley as well as in the day. */
