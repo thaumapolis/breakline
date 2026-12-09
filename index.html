@@ -150,6 +150,16 @@ canvas#map { display: block; width: 100%; height: auto; aspect-ratio: 22 / 15; t
   min-height: calc(2 * 1.3em); color: var(--ink); background: var(--panel); }
 .hourband.warn { border-left-color: var(--flame); }
 .hourband.bad { border-left-color: var(--bad); }
+/* Whether the sentence can be paid for is a question about the rail, not the window, and the
+ * two come apart: the rail is `width - (height - 168px) * 22/15`, so at 768x360 it is 436 px and
+ * the three verbs wrap to two rows, while at 780x360 it is 447 and they do not. No single
+ * `width` threshold can say both, and the same pair recurs at every height -- which is the
+ * family of mistake this file has now made twice (see the `min-aspect-ratio` note above). So the panel
+ * asks the question instead: 440 px is measured -- 436 wraps, 447 fits -- and it is the same
+ * floor the desktop rail already holds itself to. `inline-size` containment is safe on this
+ * column: nothing under it is positioned absolutely, and its block size still comes from its
+ * content. */
+.panel { container-type: inline-size; }
 
 /* The zoom, and the scale it is measured against. The pair of buttons is the verb and the bar
  * is the reason: it spans ground, so it says what a zoomed-in cell has become in metres, which
@@ -492,11 +502,24 @@ footer a { color: var(--ember); }
    * the canvas by the column instead left it wider than the map it holds: the painter fits
    * the whole valley inside the element, so the surplus became two dead bars -- black
    * columns where a visitor was looking for the fire. 168 px, measured: the heading is 105 and
-   * the readout row under the map wraps to two lines at this width, which needs 55 -- at 150 the
-   * crew pill lost its bottom edge to the fold in both landscape baselines. `dvh` because a phone's browser
+   * the readout row under the map wants the rest -- at 150 the crew pill lost its bottom edge to
+   * the fold in both landscape baselines. That row's share was re-measured on 2026-12-09, and it
+   * is not a constant: see the `max-height: 379px` rule below. `dvh` because a phone's browser
    * hides its own chrome, and 100vh on Android is the height with the bar still out. */
   main { grid-template-columns: calc((100vh - 168px) * 22 / 15) minmax(280px, 1fr);
     grid-template-columns: calc((100dvh - 168px) * 22 / 15) minmax(280px, 1fr); }
+  /* 55 px was the readout row when this constant was written, and at a 282 px column -- which is
+   * what 168px leaves on a 360 px glass -- it is 86 px: three lines of 13 px, because the wind
+   * pill gets 99 px for "wind 35 km/h, grass at 6%". So the frame's own bottom edge landed at 382
+   * of 360, and the hour, the wind and the damp -- the only place the damp figure is written at
+   * all -- hung off the glass at rest, over the fire they describe. At 12 px in a tighter pill the
+   * same three figures set in two lines (54 px) and the frame ends at 349. Where the column is
+   * wide enough for two lines at 13 px the size stays: measured 56 px at 325 px of column, 71 at
+   * 287, 86 at 282. */
+  @media (max-height: 379px) {
+    .clockbar { gap: 6px; padding: 6px; }
+    .pill { font-size: 12px; padding: 4px 8px; }
+  }
   .panel { padding: 6px; gap: 6px; }
   canvas#strip { height: 56px; }
   /* Short glass is a control budget, not a prose budget. The tool sentence describes the button
@@ -526,15 +549,14 @@ footer a { color: var(--ember); }
   /* The shape the band exists for, and the reason it leads: `#pace-home` takes -1, so -2 puts the
    * sentence about the fire above the row that drives the clock. The `[hidden]` rule is what keeps
    * the season's close from showing a sentence the plate has already said. */
-  .hourband { display: block; order: -2; }
+  .hourband { order: -2; }
   .hourband[hidden] { display: none; }
-  /* ...but only on a rail wide enough to pay for it, which is a measured line and not a round
-   * number. The band costs the rail 61 px; at 640x360 the rail is 316 px, the three verbs wrap to
-   * two rows, and `Cool the edge` finished at 404 of a 360 px glass -- a primary verb off the
-   * screen so that a sentence could be on it, which is the wrong trade. The rail is
-   * `width - (height - 168px) * 22/15`, so the wrap happens below about 700 px of width here, and
-   * on those phones the card under the map says it instead, one flick down, exactly as before. */
-  @media (max-width: 719px) { .hourband { display: none; } }
+  /* ...and only where the rail can pay the 61 px. On a 740x360 handset the rail is 409 px, the
+   * three verbs are already two rows deep, and the band pushed `Cool the edge` to 346-389 of a
+   * 360 px glass: a primary verb chopped at its middle so that a sentence could be on the
+   * screen. The card under the map says it instead on those phones, one flick down -- the same
+   * bargain the base rule makes, decided by the column that actually has to hold it. */
+  @container (min-width: 440px) { .hourband { display: block; } }
 }
 </style>
 </head>
