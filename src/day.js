@@ -11,7 +11,7 @@
  * something the simulation is not doing.
  */
 
-import { CELL, CONSUMABLE_LOAD, FUEL, countryStanding, cutCostMetres, walkableMornings } from './world.js';
+import { CELL, CONSUMABLE_LOAD, FUEL, FUEL_NAME, countryStanding, cutCostMetres, walkableMornings } from './world.js';
 import { BREAK_FLAME_LENGTHS, BURNING, FMC_DRIEST, buildTable, isBlack, metresPerMinute, moistureFactor } from './fire.js';
 import { clock, dayMoisture, REGIMES, weatherAt } from './weather.js';
 
@@ -1233,10 +1233,34 @@ function downwindDistance(fire, house, day) {
   return best;
 }
 
+/**
+ * Where the strike came down, in the units a player is actually holding: what it landed on, how
+ * high, and how far from the nearest place with a name on it.
+ *
+ * The valley is 3.3 km across and nobody playing it has a plan of the valley, which is what the
+ * first version of this sentence assumed: "1545 m east and 2175 m south of the corner of the
+ * map" gave the day's whole problem as two numbers nobody can read off a picture, while the three
+ * places the day is really about are drawn on the map and named on it. Distance is rounded to
+ * 10 m and the bearing to eight points because a cell is 15 m: anything finer is not a fact about
+ * the ground. `tests/day.test.mjs` recomputes both from the cell geometry, so the words have to
+ * agree with the map rather than with this function.
+ */
 function metresFrom(cell, world) {
   const x = cell % world.cols;
   const y = (cell / world.cols) | 0;
-  return `on the ${world.fuel[cell] === FUEL.FOREST ? 'forest' : 'grass'} at ${Math.round(world.elev[cell])} m, ${Math.round(x * CELL)} m east and ${Math.round(y * CELL)} m south of the corner of the map`;
+  let near = null;
+  for (const place of world.homesteads) {
+    const d = Math.hypot(x - place.x, y - place.y) * CELL;
+    if (near === null || d < near.d) near = { place, d };
+  }
+  // +x is east and +y is south, so the eight-point reading is a claim about the picture.
+  const dx = x - near.place.x;
+  const dy = y - near.place.y;
+  const bearing = Math.abs(dx) > 2 * Math.abs(dy) ? (dx > 0 ? 'east' : 'west')
+    : Math.abs(dy) > 2 * Math.abs(dx) ? (dy > 0 ? 'south' : 'north')
+    : `${dy < 0 ? 'north' : 'south'}${dx < 0 ? 'west' : 'east'}`;
+  return `on the ${FUEL_NAME[world.fuel[cell]]} at ${Math.round(world.elev[cell])} m, `
+    + `${Math.round(near.d / 10) * 10} m ${bearing} of ${near.place.name}`;
 }
 
 /**

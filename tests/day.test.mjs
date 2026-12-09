@@ -940,6 +940,43 @@ console.log('an afternoon read back quotes the air the day was actually given');
     worst ?? `${compared} hours sampled from 09:10 on, each matching the day's own air to the printed figure`);
 }
 
+// Where the day begins, in words a player can walk by. The strike note is the first thing the
+// page says and the only instruction the day gives, and it used to locate the day's whole
+// problem "1545 m east and 2175 m south of the corner of the map": surveyor's coordinates over a
+// valley nobody has a plan of, when three places with names on the map are what every other
+// sentence of the day is spoken about. The bearing is recomputed here off the cell geometry --
+// +x is east, +y is south, which is what makes it a claim about the picture -- rather than by
+// calling `metresFrom` again, because the thing under test is that the words agree with the map.
+{
+  for (const regime of Object.values(REGIMES)) {
+    const world = makeWorld(20261205, 220, 150);
+    const day = new Day(world, { seed: 7, regime });
+    const fire = new Fire(world, { seed: 13 });
+    runTo(day, fire, day.strike.at + 0.01);
+    const note = day.notes.find((n) => /^lightning /.test(n.text));
+    const cell = day.strike.cell;
+    const x = cell % world.cols;
+    const y = (cell / world.cols) | 0;
+    const near = world.homesteads
+      .map((p) => ({ ...p, metres: Math.hypot(x - p.x, y - p.y) * CELL }))
+      .sort((a, b) => a.metres - b.metres)[0];
+    const dx = x - near.x;
+    const dy = y - near.y;
+    const bearing = Math.abs(dx) > 2 * Math.abs(dy) ? (dx > 0 ? 'east' : 'west')
+      : Math.abs(dy) > 2 * Math.abs(dx) ? (dy > 0 ? 'south' : 'north')
+      : `${dy < 0 ? 'north' : 'south'}${dx < 0 ? 'west' : 'east'}`;
+    const stated = note === undefined ? null
+      : note.text.match(/(\d+) m (northeast|northwest|southeast|southwest|north|south|east|west) of (.+?) \u2014/);
+    check(`the ${regime} strike note puts the fire somewhere a player can look`,
+      note !== undefined && stated !== null && !/corner of the map/.test(note.text)
+        && stated[3] === near.name
+        && Number(stated[1]) === Math.round(near.metres / 10) * 10
+        && stated[2] === bearing,
+      `${note?.text ?? 'no lightning note'} -- the nearest place is ${near.name}, `
+        + `${Math.round(near.metres / 10) * 10} m ${bearing} of it`);
+  }
+}
+
 console.log('');
 console.log(`${checks - failures}/${checks} checks passed`);
 // `exitCode`, not `process.exit()`: the hard exit was measured parking node 24.21.0 after the

@@ -3339,6 +3339,45 @@ for (const frame of FRAMES) {
   await tryCtx.close();
 }
 
+// The first sentence the day says, on the screen. The model suite pins the words and recomputes
+// their bearing from the cell geometry; that only proves a function agrees with itself about a
+// sentence the page might never draw, so this drives the clock over the strike hour and asks the
+// log. The claim a player can check with their eyes: the line that opens the day names one of the
+// three places drawn on the map, and does not locate the fire by the corner of the map, which is
+// where it used to say "1545 m east and 2175 m south" of -- numbers nobody can read off a picture.
+for (const vp of VIEWPORTS) {
+  const strikeCtx = await browser.newContext({
+    viewport: { width: vp.width, height: vp.height }, deviceScaleFactor: vp.dpr,
+    hasTouch: vp.touch, isMobile: vp.touch,
+  });
+  const strikePage = await strikeCtx.newPage();
+  await strikePage.goto(pageUrl);
+  await strikePage.waitForFunction(() => window.breakline !== undefined, { timeout: 20000 });
+  // One evaluate, and no wait: measured 2026-12-09, a page stepped 4800 s shows the line without
+  // needing another painted frame. The hour and the note count come back with it so that a failure
+  // says where the day got to rather than only that the page was quiet. The line begins with the
+  // hour it was said at -- `textContent` runs the <time> and the sentence together, which is why
+  // this asks for the word rather than matching it at a word boundary.
+  const said = await strikePage.evaluate(() => {
+    const b = window.breakline;
+    b.reset();
+    b.speed(0);
+    b.step(4800);
+    return {
+      strike: [...document.querySelectorAll('#notes li')]
+        .map((li) => li.textContent).find((t) => t.includes('lightning')) ?? null,
+      hour: b.day.hour,
+      notes: b.day.notes.length,
+      names: b.world.homesteads.map((h) => h.name),
+    };
+  });
+  check(`${vp.name}: the strike line on the screen puts the fire by a place that is drawn there`,
+    said.strike !== null && !/corner of the map/.test(said.strike)
+      && said.names.some((name) => said.strike.includes(name)),
+    said.strike ?? `hour ${said.hour.toFixed(2)} with ${said.notes} notes, none of them the lightning`);
+  await strikeCtx.close();
+}
+
 // Where the answer sits. The pencil's comparison is the longest thing the page says and it is
 // about chalk on the map, so a card pinned to the bottom of the picture spent fourteen seconds
 // on a phone covering the very line it was describing -- the answer hid its own subject. The
