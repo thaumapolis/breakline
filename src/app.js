@@ -919,8 +919,8 @@ export function boot() {
   }
 
   /**
-   * How much of the country's own writing a card would sit on: chalk you are aiming at counts
-   * double, a place's name once.
+   * How much of the country a card would sit on: chalk you are aiming at counts double, a
+   * place's name once, the whole of the burning front three.
    *
    *  Measured on a phone held upright, where the valley is about 250 px tall and a two-line card
    *  is a third of it: with nothing chalked the card went to the bottom edge and put itself over
@@ -928,9 +928,43 @@ export function boot() {
    *  the chalk made that possible, because the chalk is not the only thing on the picture worth
    *  looking at. The places come from `painter.placeBoxes`, which is where the label pass writes
    *  what it drew, so this cannot drift from the map's own idea of where a name is.
+   *
+   *  The front was the third thing, and it was missing until it was measured: on a laptop window
+   *  the fire spends the afternoon in the bottom third of the valley while all three names sit
+   *  above it, so the bottom edge won on writing every time and stood in front of the thing the
+   *  sentence was describing -- 816 of 1179 alight cells at 13:15, with the top edge offering
+   *  none of them. Weighted above every name on the map together, because a name tells you where
+   *  a place is and the front tells you where the fire is.
    */
   function underCard(card) {
-    return 2 * chalkUnderCard(card) + placesUnderCard(card);
+    return 2 * chalkUnderCard(card) + placesUnderCard(card) + 3 * frontUnderCard(card);
+  }
+
+  /**
+   * What share of the burning front the card, as it is laid out right now, would hide.
+   *
+   *  A share and not a count: the front is two cells at 10:15 and four thousand by mid-afternoon,
+   *  and hiding the only flame on the map is the worst thing a sentence can do to the picture,
+   *  not the least. Cells go through the painter's own transform -- the same one the labels use
+   *  -- so the count stays right after the valley has been dragged or pinched, where a ratio of
+   *  the box to the grid would not.
+   */
+  function frontUnderCard(card) {
+    if (card.hidden) return 0;
+    const lit = fire.burningCells;
+    if (lit.length === 0) return 0;
+    const scene = card.parentElement.getBoundingClientRect();
+    const box = card.getBoundingClientRect();
+    const canvas = painter.canvas.getBoundingClientRect();
+    let under = 0;
+    for (const i of lit) {
+      const cx = canvas.left - scene.left + painter.ox + ((i % world.cols) + 0.5) * painter.cellPx;
+      const cy = canvas.top - scene.top + painter.oy
+        + (Math.floor(i / world.cols) + 0.5) * painter.cellPx;
+      if (cx >= box.left - scene.left && cx <= box.right - scene.left
+        && cy >= box.top - scene.top && cy <= box.bottom - scene.top) under += 1;
+    }
+    return under / lit.length;
   }
 
   function placesUnderCard(card) {

@@ -403,7 +403,7 @@ for (const viewport of VIEWPORTS) {
   // The frames come before the fixtures. The fixtures rewrite the ground -- one of them
   // replaces the fuel with a monoculture to isolate the width rule -- and a baseline belongs
   // to the day as the seeds made it, not to whatever the last check left behind.
-  for (const frame of FRAMES) {
+for (const frame of FRAMES) {
     await page.evaluate(([seconds, mark, season]) => {
       window.breakline.reset();
       if (season) {
@@ -661,7 +661,55 @@ for (const viewport of VIEWPORTS) {
     }
   }
 
-  // The fire consumes the fuel, not the valley. Both halves of that were broken once, and
+  // The sentence is drawn over the country, and the rule that picks which edge it sits on
+  // counted the chalk you are aiming at and the map's own names -- but not the fire. Measured
+  // on the shipped page at 13:15 with the look ahead open: the bottom edge put 816 of 1179
+  // alight cells behind the panel on a 1280x800 window, where the top edge had none of the
+  // front on it, and the card is gone before any golden frame settles, so no picture was ever
+  // asked about it. The promise a player can feel is the relative one: the page may cover some
+  // of a front that is everywhere, but it may not cover more of it than the edge it did not
+  // choose, and it may not bury more than a twentieth of the front when a kinder edge existed.
+  await fresh();
+  const cardOverFront = await page.evaluate(async () => {
+    const b = window.breakline;
+    b.step(4.25 * 3600);
+    b.lookAhead();
+    await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+    const card = document.getElementById('note-card');
+    const scene = card.parentElement.getBoundingClientRect();
+    const box = card.getBoundingClientRect();
+    const kx = scene.width / b.world.cols;
+    const ky = scene.height / b.world.rows;
+    const shareOver = (rect) => {
+      const lit = b.fire.burningCells;
+      if (lit.length === 0) return 0;
+      let under = 0;
+      for (const i of lit) {
+        const x = ((i % b.world.cols) + 0.5) * kx;
+        const y = (Math.floor(i / b.world.cols) + 0.5) * ky;
+        if (x >= rect.left - scene.left && x <= rect.right - scene.left
+          && y >= rect.top - scene.top && y <= rect.bottom - scene.top) under += 1;
+      }
+      return under / lit.length;
+    };
+    const chosen = shareOver(box);
+    // The edge the page did not take, laid out at the card's own height.
+    const other = card.classList.contains('high')
+      ? { left: box.left, right: box.right, top: scene.bottom - box.height, bottom: scene.bottom }
+      : { left: box.left, right: box.right, top: scene.top, bottom: scene.top + box.height };
+    const alt = shareOver(other);
+    const spoken = !card.hidden;
+    card.hidden = true;
+    return { chosen, alt, lit: b.fire.burningCells.length, spoken,
+      edge: card.classList.contains('high') ? 'top' : 'bottom' };
+  });
+  check(`${viewport.name}: the sentence does not stand between the player and the fire`,
+    cardOverFront.spoken
+      && (cardOverFront.chosen <= 0.05 || cardOverFront.chosen <= cardOverFront.alt),
+    `${cardOverFront.edge} edge covers ${(cardOverFront.chosen * 100).toFixed(0)}% of `
+    + `${cardOverFront.lit} alight cells, the other edge ${(cardOverFront.alt * 100).toFixed(0)}%`);
+
+    // The fire consumes the fuel, not the valley. Both halves of that were broken once, and
   // both were found by looking rather than by assertion: ash drawn from a per-cell tone
   // alone carries no shading, so the ridge vanishes into a flat sheet, and an ash keyed to
   // the same luminance as the forest it replaced stops reading as aftermath at all.
