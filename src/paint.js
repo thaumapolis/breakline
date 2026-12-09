@@ -1785,6 +1785,10 @@ export class Painter {
     // thing inside them, so both start empty every frame: a box left over from the frame before
     // is a fact about a map that has since moved.
     this.fireBox = null;
+    // What is standing on the picture this frame -- the card the page speaks through, the chips,
+    // the loupe's panel -- read once, because three passes ask and a hidden overlay is in nobody's
+    // way. The boxes are the map's own CSS pixels, the same space the label boxes are written in.
+    this.overlay = typeof this.siteAvoid === 'function' ? this.siteAvoid() : [];
     if (game) this.#houses(game, px, py, cell);
     if (review === null) this.#findable(fire, px, py, cell);
     this.#sitePlate();
@@ -1908,9 +1912,7 @@ export class Painter {
     // chip, two by a name, and the cheapest of the four ate 55 px off the end of the ridge hut's
     // price. A loupe is allowed to slide.
     const blocks = [];
-    if (typeof this.siteAvoid === 'function') {
-      for (const r of this.siteAvoid()) blocks.push({ ...r, cost: 3 });
-    }
+    for (const r of this.overlay) blocks.push({ ...r, cost: 3 });
     for (const box of this.placeBoxes ?? []) {
       // The plate's own place is not in the way of the plate about it.
       if (box.i !== site.i) blocks.push({ ...box, cost: 1 });
@@ -2365,11 +2367,36 @@ export class Painter {
       }
       ctx.restore();
 
-      {
-        const w = Math.max(ctx.measureText(house.name).width, size) + 6 * this.dpr;
-        this.placeBoxes.push({ i: house.i, x: (cx - w / 2) / this.dpr, y: (cy - size) / this.dpr,
-          width: w / this.dpr, height: (size * 2.6) / this.dpr });
+      const ty = cy + size * 1.05;
+      // What this door still has to do, in cells and in the crew's own metres, under its own
+      // name. The width a place needs is not something an eye can judge -- 15 m is one cell and
+      // 30 m is two, and both are smaller than the roof -- so the map says the count instead,
+      // where you are already looking at the place; and the price travels with it because eight
+      // cells of grass and eight cells of forest are not the same job, and on a phone held
+      // upright the list beside the map, which says both, is below the screen. It moves while
+      // you cut: 24, then 12, then nothing, because a place whose ground is bare stops asking.
+      // Worked out here, before the box below, because the box has to cover the words that get
+      // drawn and drawing them is how you find out how wide they are.
+      const need = house.lost ? null : game.exposure(house);
+      const say = need === null || need.standing <= 0
+        ? null : `${need.standing} to clear \u00b7 ${Math.round(need.cost)} m`;
+      let subW = 0;
+      if (say !== null) {
+        ctx.font = `500 ${Math.round(9.5 * this.dpr)}px ${this.uiFont}`;
+        subW = ctx.measureText(say).width;
+        ctx.font = `600 ${Math.round(11 * this.dpr)}px ${this.uiFont}`;
       }
+      // The roof and both lines under it are one thing on the map, so they get one box: a plate
+      // that lands between a name and its price leaves the price stranded, reading as nobody's.
+      // The box is measured from the words that get drawn rather than guessed from the cell,
+      // which is what lets the card, the loupe and the fire's label dodge the whole of it.
+      const boxW = Math.max(ctx.measureText(house.name).width, subW, size) + 6 * this.dpr;
+      const boxTop = cy - size * 0.8;
+      const boxBottom = ty + (say === null ? 11 * this.dpr : 21 * this.dpr);
+      const box = { i: house.i, x: (cx - boxW / 2) / this.dpr, y: boxTop / this.dpr,
+        width: boxW / this.dpr, height: (boxBottom - boxTop) / this.dpr };
+      box.shown = !this.onGlass(box);
+      this.placeBoxes.push(box);
 
       if (house.threat) {
         ctx.strokeStyle = 'rgba(255,176,64,0.95)';
@@ -2378,8 +2405,7 @@ export class Painter {
         ctx.arc(cx, cy, size * 1.22, 0, Math.PI * 2);
         ctx.stroke();
       }
-      {
-        const ty = cy + size * 1.05;
+      if (box.shown) {
         ctx.lineWidth = 3.5 * this.dpr;
         ctx.strokeStyle = 'rgba(16,13,11,0.9)';
         // Round joins, or the halo gets points: a miter join on the outline of a letter --
@@ -2392,25 +2418,14 @@ export class Painter {
         ctx.fillStyle = house.lost ? 'rgba(206,196,184,0.72)' : 'rgba(241,231,214,0.96)';
         ctx.fillText(house.name, cx, ty);
 
-        // What this door still has to do, in cells and in the crew's own metres, under its own
-        // name. The width a place needs is not something an eye can judge -- 15 m is one cell and
-        // 30 m is two, and both are smaller than the roof -- so the map says the count instead,
-        // where you are already looking at the place; and the price travels with it because eight
-        // cells of grass and eight cells of forest are not the same job, and on a phone held
-        // upright the list beside the map, which says both, is below the screen. It moves while
-        // you cut: 24, then 12, then nothing, because a place whose ground is bare stops asking.
-        if (!house.lost) {
-          const need = game.exposure(house);
-          if (need.standing > 0) {
-            ctx.font = `500 ${Math.round(9.5 * this.dpr)}px ${this.uiFont}`;
-            const say = `${need.standing} to clear \u00b7 ${Math.round(need.cost)} m`;
-            ctx.lineWidth = 3 * this.dpr;
-            ctx.strokeStyle = 'rgba(16,13,11,0.9)';
-            ctx.strokeText(say, cx, ty + 11.5 * this.dpr);
-            ctx.fillStyle = 'rgba(232,161,60,0.98)';
-            ctx.fillText(say, cx, ty + 11.5 * this.dpr);
-            ctx.font = `600 ${Math.round(11 * this.dpr)}px ${this.uiFont}`;
-          }
+        if (say !== null) {
+          ctx.font = `500 ${Math.round(9.5 * this.dpr)}px ${this.uiFont}`;
+          ctx.lineWidth = 3 * this.dpr;
+          ctx.strokeStyle = 'rgba(16,13,11,0.9)';
+          ctx.strokeText(say, cx, ty + 11.5 * this.dpr);
+          ctx.fillStyle = 'rgba(232,161,60,0.98)';
+          ctx.fillText(say, cx, ty + 11.5 * this.dpr);
+          ctx.font = `600 ${Math.round(11 * this.dpr)}px ${this.uiFont}`;
         }
       }
     }
@@ -2428,6 +2443,21 @@ export class Painter {
    * Static on purpose. A pulse would be prettier and would make every pixel baseline of a
    * burning valley depend on when the frame was taken.
    */
+  /**
+   * Whether a box of the map's words is under something opaque right now.
+   *
+   * Words under a panel are not being read, and words with half of them under a panel read as a
+   * page that drew the same name twice. Measured on a phone lying on its side at 10:20, where the
+   * note card cut `the mill` away from `7 to clear -- 200 m` and left the price stranded with no
+   * name over it, and on a phone held upright at 13:30, where the card took the name and left the
+   * same price outside. So the panel wins the ground it covers and the words wait for it.
+   */
+  onGlass(box) {
+    return this.overlay.some((r) => Math.min(box.x + box.width, r.x + r.width)
+      > Math.max(box.x, r.x)
+      && Math.min(box.y + box.height, r.y + r.height) > Math.max(box.y, r.y));
+  }
+
   #findable(fire, px, py, cell) {
     const cells = fire.burningCells;
     if (cells.length === 0 || cells.length > FINDABLE_CELLS) return;
@@ -2473,18 +2503,51 @@ export class Painter {
     // label there lost its first two words outside the frame. Measured rather than assumed --
     // this crop was reported as "fire -- small enough to put out" at 390 px wide.
     const halfWidth = ctx.measureText(label).width / 2 + 6 * this.dpr;
-    const lx = Math.min(Math.max(cx, halfWidth), this.canvas.width - halfWidth);
-    // Above the ring, unless the ring is under the clock and the wind, in which case below it.
-    let ty = cy - ry - 7 * this.dpr;
-    if (ty < 40 * this.dpr) ty = cy + ry + 17 * this.dpr;
-    ctx.strokeText(label, lx, ty);
-    ctx.fillStyle = cool ? 'rgba(255,226,180,0.97)' : 'rgba(241,231,214,0.9)';
-    ctx.fillText(label, lx, ty);
+    const line = 11 * 1.2 * this.dpr;
+    const inside = (x) => Math.min(Math.max(x, halfWidth), this.canvas.width - halfWidth);
+    // Where to say it. Above the ring reads best and on a desktop it stays there; but the ring
+    // lands on a place's words more often than not on a small map -- measured on both phone
+    // shapes at 10:20, where this label was painted straight through `the ridge hut` and its own
+    // price, and the one picture on the page that has to be legible was two sentences at once.
+    // So the ring keeps its ground and the words move: every spot on the map that is clear of the
+    // clock and the wind is scored by how much of the places' words it would sit on, and the
+    // least crowded wins. A phone held sideways has the fire on the hut's doorstep and the frame
+    // is 221 px tall, which is why sliding sideways is one of the choices and not only up or down,
+    // and why one of the rows is the middle of the ring itself -- words inside a dashed ring are
+    // unambiguous, and 35 spots cost a frame less than one illegible label costs the page.
+    const above = cy - ry - 7 * this.dpr;
+    const below = cy + ry + 17 * this.dpr;
+    const spots = [];
+    const rows = [above, below, above - line, below + line, cy - line / 2];
+    const columns = [-1, -0.6, -0.3, 0, 0.3, 0.6, 1];
+    for (const t of rows) {
+      if (t < 40 * this.dpr || t + line > this.canvas.height) continue;
+      for (const k of columns) spots.push({ x: inside(cx + k * halfWidth), y: t });
+    }
+    const onWords = (s) => this.placeBoxes.reduce((sum, p) => p.shown === false ? sum : sum
+      + Math.max(0, Math.min(s.x + halfWidth, (p.x + p.width) * this.dpr)
+        - Math.max(s.x - halfWidth, p.x * this.dpr))
+      * Math.max(0, Math.min(s.y + line, (p.y + p.height) * this.dpr) - Math.max(s.y, p.y * this.dpr)),
+      0);
+    const wordsAt = (s) => ({ x: (s.x - halfWidth) / this.dpr, y: s.y / this.dpr,
+      width: (halfWidth * 2) / this.dpr, height: 11 * 1.2 });
+    // A panel over the words costs more than a place's name under them: the ring still says
+    // where the fire is, and the sentence goes into the log under the map either way.
+    const free = spots.filter((s) => !this.onGlass(wordsAt(s)));
+    const pool = free.length === 0 ? spots : free;
+    const spot = pool.length === 0 ? { x: inside(cx), y: above < 40 * this.dpr ? below : above }
+      : pool.reduce((best, s) => (onWords(s) < onWords(best) ? s : best), pool[0]);
     // Where those words sit, in CSS pixels, for the one thing on the map that chooses a corner:
     // a sentence about the fire must not stand on the only words saying where the fire is. The
     // line box is the font size the line was drawn at, and CSS pixels do not scale with density.
-    this.fireBox = { x: (lx - halfWidth) / this.dpr, y: ty / this.dpr,
-      width: (halfWidth * 2) / this.dpr, height: 11 * 1.2 };
+    const words = wordsAt(spot);
+    words.shown = free.length > 0;
+    if (words.shown) {
+      ctx.strokeText(label, spot.x, spot.y);
+      ctx.fillStyle = cool ? 'rgba(255,226,180,0.97)' : 'rgba(241,231,214,0.9)';
+      ctx.fillText(label, spot.x, spot.y);
+    }
+    this.fireBox = words;
     ctx.restore();
   }
 

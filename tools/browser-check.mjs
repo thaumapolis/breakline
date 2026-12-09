@@ -553,11 +553,32 @@ for (const frame of FRAMES) {
         const ctx = canvas.getContext('2d');
         // A stride across the canvas rather than every pixel: the question is whether the picture
         // moved, and 3,400 samples say that with a mean over 765 per sample.
+        //
+        // The words the map paints are left out of the count, and that is a deliberate change made
+        // on 2026-12-09 with the reason measured: walking the mornings leaves a sentence on the
+        // glass that was not there to begin with (measured: the card was at 0x0 with nothing
+        // hidden before the walk and 430x56 hiding one place after it), and a name under a panel
+        // is not painted at all -- `Painter.onGlass`. So what has to come back pixel for pixel is
+        // the country: the ground, the front, the ash, the chalk. Whether the words follow the
+        // panels rather than the ground is the job of the four label checks below, and the words
+        // are held by the frames in tests/golden.
+        const ground = () => {
+          const p = window.breakline.painter;
+          const marks = [...(p.placeBoxes ?? [])];
+          if (p.fireBox !== null && p.fireBox !== undefined) marks.push(p.fireBox);
+          return marks.map((b) => ({ x0: b.x * p.dpr, x1: (b.x + b.width) * p.dpr,
+            y0: b.y * p.dpr, y1: (b.y + b.height) * p.dpr }));
+        };
         const look = () => {
           const d = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+          const marks = ground();
           let sum = 0;
           let seen = 0;
           for (let o = 0; o < d.length; o += 4 * 97) {
+            const n = o / 4;
+            const x = n % canvas.width;
+            const y = (n - x) / canvas.width;
+            if (marks.some((b) => x >= b.x0 && x <= b.x1 && y >= b.y0 && y <= b.y1)) continue;
             sum += d[o] + d[o + 1] + d[o + 2];
             seen += 1;
           }
@@ -570,7 +591,16 @@ for (const frame of FRAMES) {
         const settle = () => new Promise((done) => {
           requestAnimationFrame(() => requestAnimationFrame(done));
         });
-        const before = look();
+        const said = () => ({
+          card: (() => {
+            const r = document.getElementById('note-card').getBoundingClientRect();
+            return `${Math.round(r.left)},${Math.round(r.top)} ${Math.round(r.width)}x${Math.round(r.height)}`;
+          })(),
+          hidden: (window.breakline.painter.placeBoxes ?? []).filter((x) => x.shown === false)
+            .map((x) => x.i).join('+') || 'none',
+        });
+        const at = { ...look(), ...said() };
+        const before = at;
         const labels = [];
         let step = 0;
         let on = null;
@@ -581,12 +611,14 @@ for (const frame of FRAMES) {
           if (button.textContent.trim() === 'The mornings') break;
           if (on === null) on = look();
         }
-        const after = look();
+        const after = { ...look(), ...said() };
         document.getElementById('note-card').hidden = true;
         return {
           hidden: button.hidden, labels, shown: window.breakline.painter.morning,
           pressed: button.getAttribute('aria-pressed'),
           plainDelta: Math.abs(after.sum - before.sum) / before.seen,
+          samples: after.seen, beforeCard: before.card, afterCard: after.card,
+          beforeHidden: before.hidden, afterHidden: after.hidden,
           litDelta: on === null ? null : Math.abs(on.sum - before.sum) / before.seen,
         };
       });
@@ -607,7 +639,9 @@ for (const frame of FRAMES) {
         `mean change ${cycle.litDelta === null ? 'none' : cycle.litDelta.toFixed(1)} of 765 per sample`);
       check(`${viewport.name}: and putting it away gives back the frame that was there before`,
         cycle.shown === 0 && cycle.pressed === 'false' && cycle.plainDelta < 0.05,
-        `mean residue ${cycle.plainDelta.toFixed(2)} with the layer off`);
+        `mean ground residue ${cycle.plainDelta.toFixed(3)} with the layer off, over `
+        + `${cycle.samples} pixels outside the map's words; the card was at ${cycle.beforeCard} `
+        + `hiding ${cycle.beforeHidden} and is at ${cycle.afterCard} hiding ${cycle.afterHidden}`);
       // The button arrives at the close with a name, and `The mornings` is not a label that
       // explains itself. The card that explains it measured 1027 of 800 on this state, so the
       // close has to introduce the walk where the player is already looking -- in the page's own
@@ -3353,17 +3387,25 @@ for (const frame of FRAMES) {
   await tryCtx.close();
 }
 
-// Two claims about the words painted on the map, because both are read by the thing that chooses
-// where a card sits, and each was wrong in a way no picture of a desktop frame could show.
+// Four claims about the words painted on the map. Every one of them is a claim about the picture,
+// and each was wrong in a way no screenshot of a desktop frame could show -- the desktop map is
+// 499 px tall and there is room for everything, while a phone lying on its side gives the valley
+// 221 px for three places, a fire and a sentence at once.
 //
-//  - `painter.placeBoxes` is the label pass writing down where it drew a place's name, in CSS
-//    pixels, for the card and the loupe to dodge. Its x, y and width were divided by the device
-//    pixel ratio and its height was not, so on a phone at 2.75 the box stood 2.75 times too tall
-//    and its centre fell 25 px under the name it claims to describe. The check is that the box the
-//    pass writes still contains the centre of the cell it was drawn from.
-//  - The fire's own label was never recorded at all, so at 10:20 on a laptop the note card took
-//    the bottom edge and sat on `the fire -- small enough to put out`, with only its last two
-//    letters left outside.
+//  - A place's box covers the roof and both lines painted under it. It used to be a guess from
+//    the cell, with its height in device pixels while its x, y and width were CSS pixels, so on a
+//    phone at 2.75 it stood 28 px under the name it claimed to describe.
+//  - Words under something opaque stop being painted. The panel is not transparent, so the words
+//    were unreadable anyway -- what they did instead was half-read: measured at 10:20 on a phone
+//    on its side the note card cut `the mill` away from `7 to clear -- 200 m`, and at 13:30 on one
+//    held upright it took the name and left the price stranded below it with nothing over it.
+//  - Nothing is hidden for no reason: a label is off the picture only when a box really is on it.
+//  - The map's names do not print on top of each other. `the fire -- small enough to put out`
+//    was measured straight through the ridge hut and its price on both phone shapes. The boxes
+//    carry the roof and 6 px of halo, so a few pixels of shared padding is not two words over
+//    each other; the ceiling below is twice the worst seen after the fix (88 px squared, on a
+//    phone on its side, where the fire's label ends a hand's width from the hut's price) and the
+//    frames were looked at.
 {
   for (const vp of VIEWPORTS) {
     const boxCtx = await browser.newContext({
@@ -3373,46 +3415,75 @@ for (const frame of FRAMES) {
     const boxPage = await boxCtx.newPage();
     await boxPage.goto(pageUrl);
     await boxPage.waitForFunction(() => window.breakline !== undefined, { timeout: 20000 });
-    const marks = await boxPage.evaluate(() => {
+    const marks = await boxPage.evaluate(async () => {
       const b = window.breakline;
       b.reset();
       b.speed(0);
       b.step(4800);
+      // The card is placed after the frame that asks for it and coverage is read from the live
+      // panel, so a read taken too early is a picture of the panel in motion.
       const card = document.getElementById('note-card');
-      const scene = card.parentElement.getBoundingClientRect();
-      const canvas = b.painter.canvas.getBoundingClientRect();
-      const to = (p) => ({ x: canvas.left - scene.left + p.x, y: canvas.top - scene.top + p.y,
-        width: p.width, height: p.height });
-      const centre = (p) => ({ cx: p.x + p.width / 2, cy: p.y + p.height / 2 });
-      const cellCentre = (i) => ({
-        cx: canvas.left - scene.left + b.painter.ox + ((i % b.world.cols) + 0.5) * b.painter.cellPx,
-        cy: canvas.top - scene.top + b.painter.oy
-          + (Math.floor(i / b.world.cols) + 0.5) * b.painter.cellPx,
+      let last = '';
+      for (let i = 0; i < 90; i += 1) {
+        await new Promise((r) => requestAnimationFrame(r));
+        const r = card.getBoundingClientRect();
+        const key = [r.left, r.top, r.width, r.height].map((v) => Math.round(v)).join(',');
+        if (key === last && i > 6) break;
+        last = key;
+      }
+      for (let i = 0; i < 4; i += 1) await new Promise((r) => requestAnimationFrame(r));
+      const overlap = (p, q) => Math.max(0, Math.min(p.x + p.width, q.x + q.width)
+        - Math.max(p.x, q.x))
+        * Math.max(0, Math.min(p.y + p.height, q.y + q.height) - Math.max(p.y, q.y));
+      const glass = b.painter.overlay ?? [];
+      // The boxes and the panels are both in the map's own CSS pixels, so this needs no DOM math
+      // at all -- which is the point of asking the painter rather than the page.
+      const boxes = [...(b.painter.placeBoxes ?? [])];
+      if (b.painter.fireBox !== null && b.painter.fireBox !== undefined) boxes.push(b.painter.fireBox);
+      const shown = boxes.filter((p) => p.shown !== false);
+      const hidden = boxes.filter((p) => p.shown === false);
+      const onGlass = (p) => glass.reduce((sum, r) => Math.max(sum, overlap(p, r)), 0);
+      const cellCentre = (i) => ({ x: b.painter.ox + ((i % b.world.cols) + 0.5) * b.painter.cellPx,
+        y: b.painter.oy + (Math.floor(i / b.world.cols) + 0.5) * b.painter.cellPx });
+      const places = (b.painter.placeBoxes ?? []).map((p) => {
+        const at = cellCentre(p.i);
+        return { xOff: Math.abs(at.x - (p.x + p.width / 2)),
+          roof: at.y >= p.y && at.y <= p.y + p.height };
       });
-      const byCell = new Map(b.world.homesteads.map((h) => [h.i, cellCentre(h.i)]));
-      const boxes = (b.painter.placeBoxes ?? []).map((p) => ({ p, at: byCell.get(p.i) }));
-      const off = boxes.map(({ p, at }) => {
-        const c = centre(to(p));
-        return at === undefined ? 1e3 : Math.hypot(c.cx - at.cx, c.cy - at.cy);
-      });
-      const box = card.getBoundingClientRect();
-      const fire = b.painter.fireBox === null ? null : { ...to(b.painter.fireBox), ...centre(to(b.painter.fireBox)) };
-      const inCard = (p) => p !== null && p.cx >= box.left - scene.left && p.cx <= box.right - scene.left
-        && p.cy >= box.top - scene.top && p.cy <= box.bottom - scene.top;
+      let worstPair = 0;
+      for (let i = 0; i < shown.length; i += 1) {
+        for (let j = i + 1; j < shown.length; j += 1) {
+          worstPair = Math.max(worstPair, overlap(shown[i], shown[j]));
+        }
+      }
       return {
-        worstOff: off.length === 0 ? -1 : Math.max(...off),
-        namesUnder: (b.painter.placeBoxes ?? []).map(to).map(centre).filter(inCard).length,
-        fireUnder: inCard(fire),
-        fireBox: b.painter.fireBox === null ? null : to(b.painter.fireBox),
+        places: places.length,
+        worstXOff: places.length === 0 ? 1e3 : Math.max(...places.map((p) => p.xOff)),
+        roofs: places.filter((p) => p.roof).length,
+        painted: shown.length,
+        hidden: hidden.length,
+        worstPaintedOnGlass: Math.max(0, ...shown.map(onGlass)),
+        worstHiddenClear: Math.max(0, ...hidden.map((p) => -onGlass(p))),
+        worstPair,
+        glass: glass.length,
       };
     });
-    check(`${vp.name}: a place's box is where the map painted that place`,
-      marks.worstOff >= 0 && marks.worstOff < 12,
-      `the furthest place box sits ${marks.worstOff.toFixed(1)} px from its own cell centre`);
-    check(`${vp.name}: the note card does not sit on the words the map says`,
-      marks.namesUnder === 0 && !marks.fireUnder,
-      `${marks.namesUnder} place name box(es) and ${marks.fireUnder ? 'the fire label' : 'no fire label'}`
-        + ` under a card at ${JSON.stringify(marks.fireBox ?? 'no fire label on the map')}`);
+    check(`${vp.name}: a place's box holds the roof and the words painted under it`,
+      marks.worstXOff < 2 && marks.roofs === marks.places && marks.places === 3,
+      `the furthest box centre sits ${marks.worstXOff.toFixed(1)} px off its place sideways and `
+        + `${marks.roofs} of ${marks.places} boxes hold the roof they name`);
+    check(`${vp.name}: nothing the map paints stands under a panel`,
+      marks.worstPaintedOnGlass === 0,
+      `${marks.painted} label(s) painted with ${marks.glass} panel(s) over the map, the worst `
+        + `standing ${marks.worstPaintedOnGlass.toFixed(0)} px squared under one`);
+    check(`${vp.name}: a label is hidden only when something is standing on it`,
+      marks.worstHiddenClear === 0,
+      `${marks.hidden} label(s) off the picture; the clearest of them is `
+        + `${(-marks.worstHiddenClear).toFixed(0)} px squared away from any panel`);
+    check(`${vp.name}: no two things the map names are printed over each other`,
+      marks.worstPair < 140,
+      `the worst pair of painted labels share ${marks.worstPair.toFixed(0)} px squared, counted `
+        + `including the roof and the 6 px of halo each box carries`);
     await boxCtx.close();
   }
 }

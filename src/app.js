@@ -920,7 +920,8 @@ export function boot() {
 
   /**
    * How much of the country a card would sit on: chalk you are aiming at counts double, a word
-   * the map painted once -- a place's name or the fire's own label -- the front three.
+   * the map painted once -- a place's name and price, or the fire's own label -- and the front
+   * three.
    *
    *  Measured on a phone held upright, where the valley is about 250 px tall and a two-line card
    *  is a third of it: with nothing chalked the card went to the bottom edge and put itself over
@@ -978,12 +979,21 @@ export function boot() {
     // leaving `out` outside on the right. The sentence was describing the fire from on top of
     // the only words on the map that say where it is.
     if (painter.fireBox !== null && painter.fireBox !== undefined) boxes.push(painter.fireBox);
+    const cardLeft = box.left - scene.left;
+    const cardTop = box.top - scene.top;
+    const cardRight = box.right - scene.left;
+    const cardBottom = box.bottom - scene.top;
     let under = 0;
     for (const p of boxes) {
-      const cx = canvas.left - scene.left + p.x + p.width / 2;
-      const cy = canvas.top - scene.top + p.y + p.height / 2;
-      if (cx >= box.left - scene.left && cx <= box.right - scene.left
-        && cy >= box.top - scene.top && cy <= box.bottom - scene.top) under += 1;
+      const left = canvas.left - scene.left + p.x;
+      const top = canvas.top - scene.top + p.y;
+      const cross = Math.max(0, Math.min(cardRight, left + p.width) - Math.max(cardLeft, left));
+      const down = Math.max(0, Math.min(cardBottom, top + p.height) - Math.max(cardTop, top));
+      if (cross === 0 || down === 0) continue;
+      // Whatever the card touches stops being painted at all -- `Painter.onGlass` -- so the
+      // count here is the count of labels this edge swallows, whole or in part, and the edge
+      // that swallows the fewest is the one taken.
+      under += 1;
     }
     return under;
   }
