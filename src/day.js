@@ -680,6 +680,17 @@ export class Day {
   }
 
   /**
+   * The band's line for the hours after a day has stopped, and `''` when the season is closed.
+   *
+   * Empty is a real answer: the close puts its own sentence over the valley in the plate, so the
+   * band stands down rather than competing with it for the same edge. One place writes the
+   * sentence, because three cards used to be able to say three things about the same afternoon.
+   */
+  get bandOver() {
+    return this.seasonOver() ? '' : `The afternoon is over \u2014 press ${this.nextLabel()}.`;
+  }
+
+  /**
    * Hectares the valley has already been through this season.
    *
    * Ground with no stock left that nobody cut. It is a count rather than a tally, because
@@ -1040,6 +1051,18 @@ export class Day {
       return {
         hour: clock(this.hour),
         tone: 'calm',
+        // The same three decisions as the line below, in about a fifth of the words, for the band
+        // that sits on the country when the glass is too short for this card. Truncating the card
+        // would print half a claim, so the short form is written here rather than cut later;
+        // `tests/day.test.mjs` walks every hour of a day and asserts the two agree about which of
+        // these cases is the news.
+        brief: this.outcome !== null
+          ? this.bandOver
+          : this.hour < this.strike.at
+            ? (this.stillDay
+              ? `Lightning around ${clock(this.strike.at)} \u2014 air this still will not let it run.`
+              : `Lightning on the high ground around ${clock(this.strike.at)} \u2014 cut your lines before it.`)
+            : 'Drag to cut a line, torch to burn one back, mop from the black.',
         lines: [
           // Day 1 is the same day for everyone, so only later mornings have anything to
           // report about the season: what the last fire left, and the fact that the crew
@@ -1079,6 +1102,11 @@ export class Day {
       return {
         hour: clock(this.hour),
         tone: 'ok',
+        // Out where the fire is dying on its feet, the band's job is to say the ground is safe to
+        // walk up to -- which is the difference between mopping and cutting -- and once the day
+        // has stopped, to say where the next morning is.
+        brief: this.outcome !== null ? this.bandOver
+          : `${t.alight} ${t.alight === 1 ? 'cell is' : 'cells are'} still alight with no flame \u2014 cool enough to mop.`,
         lines: [
           ...woke(this),
           // The clause about lighting the ground beside it is not decoration. `flame[i]` is the
@@ -1112,7 +1140,17 @@ export class Day {
       lines.push('Nothing worth saving is downwind of it.');
     }
     if (this.outcome !== null) lines.push(this.duskLine(fire));
-    return { hour: clock(this.hour), tone: t.crowning ? 'bad' : ros > 10 ? 'warn' : 'ok', lines };
+    return { hour: clock(this.hour), tone: t.crowning ? 'bad' : ros > 10 ? 'warn' : 'ok', lines,
+      // Width and a clock, in that order: the width is what a line has to be and the clock is
+      // how long the nearest door has. Both numbers are the ones the card above is built from.
+      brief: this.outcome !== null
+        ? (this.seasonOver() ? '' : `Still alight \u2014 press ${this.nextLabel()} and it burns on.`)
+        : threat === null ? `A ${need.toFixed(0)} m line would hold a ${flame.toFixed(0)} m flame.`
+          : !Number.isFinite(threat.minutes)
+            ? `${threat.house.name} is ${Math.round(threat.metres)} m downwind and not gaining yet.`
+            : threat.metres / 1000 > 0.15
+              ? `${threat.house.name} is about ${minutes(threat.minutes)} away \u2014 a ${need.toFixed(0)} m line would hold it.`
+              : `${threat.house.name} is in the fire now \u2014 a ${need.toFixed(0)} m line would hold it.` };
   }
 }
 

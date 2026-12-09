@@ -54,6 +54,28 @@ function check(name, ok, detail) {
  * sits there until the suite ceiling kills it. Every loop here that plays out an afternoon means
  * "to this hour, or as far as the day gets", so they all come through here.
  */
+/**
+ * Do the card and the rail's short line agree about which case this hour is?
+ *
+ * Both come out of `advisory()` in the same call, and the short one is written beside the long
+ * one rather than cut from it, so the failure mode is not a wrong number -- it is the two of them
+ * describing different hours after somebody edits one arm and not the other. The test is
+ * therefore prose about prose: whichever case the card took, the band has an answer of that kind.
+ * It deliberately does not pin *which* arm the valley takes, because that is a model fact that has
+ * already moved once this week: a day whose strike hour passes with nothing alight settles at
+ * once, so the card's "cut a line by dragging" arm is all but unreachable in play.
+ */
+function sameCase(advice) {
+  const card = advice.lines.join(' ');
+  const band = advice.brief;
+  if (/is over|Press Next day|will be burning at 09:00|another forecast/.test(card)) {
+    return band === '' || /Next day|New season|Still alight/.test(band);
+  }
+  if (/Nothing is alight/.test(card)) return /Lightning|Drag to cut/.test(band);
+  if (/burning out/.test(card)) return /mop/.test(band);
+  return /\d+ m/.test(band) || /in the fire now|not gaining yet/.test(band);
+}
+
 function runTo(day, fire, hour) {
   while (day.hour < hour - 1e-9 && day.outcome === null) advance(day, fire, 60);
 }
@@ -230,21 +252,114 @@ console.log('the day says when the morning stops holding the fire back');
   // away at this rate". A day is stepped by the page at every hour, so the sentences are
   // swept for a number that does not exist rather than trusted at one hour.
   const absurd = [];
+  let bandLongest = 0;
   for (let hour = 9.05; hour < 19; hour += 0.05) {
     const { day, fire } = at(hour);
-    for (const line of day.advisory(fire).lines) {
+    const advice = day.advisory(fire);
+    for (const line of advice.lines) {
       if (/Infinity|NaN|undefined/.test(line)) absurd.push(`${hour.toFixed(2)}: ${line}`);
       const off = disagrees(line);
       if (off !== null) absurd.push(`${hour.toFixed(2)}: "${off}" in ${line}`);
     }
+    // The rail's short line comes off the same call, so it gets swept for the same nonsense. Its
+    // length is measured rather than assumed and printed below, because the cost of a long one is
+    // not typographic: 84 px of rail is what pushes `Cool the edge` off a short glass.
+    if (/Infinity|NaN|undefined/.test(advice.brief)) absurd.push(`${hour.toFixed(2)}: ${advice.brief}`);
+    if (advice.brief.length > bandLongest) bandLongest = advice.brief.length;
+    if (!sameCase(advice)) absurd.push(`${hour.toFixed(2)}: band "${advice.brief}" against card ${advice.lines.join(' ').slice(0, 90)}`);
   }
   check('no sentence the page can print holds a number that does not exist, or one that does '
     + 'not agree with its noun',
     absurd.length === 0, absurd.slice(0, 2).join(' | '));
+  check('and the short line the rail prints stays inside the room the rail has',
+    bandLongest <= 90, `longest ${bandLongest} characters against the two lines the rail will give it`);
 
   check('the fire is really slower in the morning than in the afternoon',
     moistureFactor(morning.day.weather.fmc) < 0.5 && moistureFactor(afternoon.day.weather.fmc) > 0.99,
     `morning ${moistureFactor(morning.day.weather.fmc).toFixed(2)} against afternoon ${moistureFactor(afternoon.day.weather.fmc).toFixed(2)}`);
+}
+
+console.log('');
+console.log('the band says the hour the card says');
+{
+  // A phone held sideways has no room for the card: 278 px of frame with its clock pills, 193 px
+  // of card, 390 px of glass, so for the whole sideways game the sentence about the fire was off
+  // the screen while the fire was on it. The day therefore says the hour twice, once at each
+  // length, and the short one is written from the same numbers rather than cut out of the card
+  // afterwards -- half a sentence prints half a claim. Every case it can be in, reached the way
+  // the page reaches it, read against the card it is standing in for.
+  const world = makeWorld(20261205, 220, 150);
+
+  const before = new Day(world, { seed: 4, strike: { at: 10.3, cell: null } });
+  runTo(before, new Fire(world, { seed: 3 }), 9.5);
+  const waitLine = before.advisory(new Fire(world, { seed: 3 })).brief;
+  // The two arms of that hour differ because a still day cannot burn: what is pinned is that the
+  // band names the strike and its hour either way, and picks one of the two verbs the model owns.
+  check('an hour before the strike, it names the lightning and the hour it is due',
+    /Lightning/.test(waitLine) && waitLine.includes(clock(before.strike.at))
+      && (/cut your lines before it/.test(waitLine) || /will not let it run/.test(waitLine)),
+    waitLine);
+
+  // A day whose strike hour passes with nothing alight is settled by the model on the spot, so by
+  // noon this one has stopped and the band says where the next morning is. Measured here rather
+  // than assumed, because the sentence worth pinning is that the band went with the card into that
+  // case and not that the case was expected.
+  const struck = new Day(world, { seed: 4, strike: { at: 9.2, cell: null } });
+  const struckFire = new Fire(world, { seed: 3 });
+  runTo(struck, struckFire, 12);
+  const struckAdvice = struck.advisory(struckFire);
+  check('and a day that settled after its strike sends both lengths to the next morning',
+    struck.outcome !== null && /Next day/.test(struckAdvice.brief) && sameCase(struckAdvice),
+    `outcome at ${clock(struck.hour)}: ${struckAdvice.brief}`);
+
+  // A front carried into dusk is the other arm of the same stopped day, and the only one a player
+  // actually reads at 19:00: the card says it will still be burning at nine, and the band has to
+  // say the same thing rather than the width of a line nobody is going to cut tonight.
+  // Its own world: `Fire` writes states onto the grid it was handed, and a valley shared with the
+  // case below would arrive already burnt and report nothing alight.
+  const nightWorld = makeWorld(20261205, 220, 150);
+  const running2 = new Day(nightWorld, { seed: 7, strike: { at: 99, cell: null } });
+  const nightFire = new Fire(nightWorld, { seed: 5 });
+  runTo(running2, nightFire, 14);
+  for (let y = 6; y < 19; y += 1) nightFire.ignite(y * nightWorld.cols + 45, running2.table);
+  runTo(running2, nightFire, running2.endHour + 0.05);
+  const night = running2.advisory(nightFire);
+  check('a front still running at dusk sends the band to the same button the card names',
+    running2.outcome !== null && night.brief.includes(running2.nextLabel()) && sameCase(night),
+    `${clock(running2.hour)}: ${night.brief}`);
+
+  const last = new Day(world, { seed: 4, number: SEASON_DAYS });
+  check('and a closed season hands the edge back to the plate',
+    last.seasonOver() && last.bandOver === '', `"${last.bandOver}" on day ${last.number}`);
+
+  const running = new Day(world, { seed: 4, strike: { at: 99, cell: null } });
+  const runningFire = new Fire(world, { seed: 3 });
+  runTo(running, runningFire, 14);
+  for (let y = 6; y < 19; y += 1) runningFire.ignite(y * world.cols + 45, running.table);
+  runTo(running, runningFire, 14.25);
+  const hot = running.advisory(runningFire);
+  const width = hot.lines.join(' ').match(/has to be (\d+) m wide/);
+  check('a running front gets its width, and the width is the one the card printed',
+    width !== null && (hot.brief.includes(`${width[1]} m`)
+      || /in the fire now|not gaining yet/.test(hot.brief)),
+    `card says ${width === null ? hot.lines[1] : `${width[1]} m wide`} -- band says ${hot.brief}`);
+
+  const damp = makeWorld(11, 60, 40);
+  const cooling = new Day(damp, { seed: 4, strike: { at: 99, cell: null } });
+  const coolingFire = new Fire(damp, { seed: 3 });
+  runTo(cooling, coolingFire, 9.2);
+  coolingFire.ignite(damp.fuel.indexOf(FUEL.GRASS), cooling.table);
+  coolingFire.step(60, cooling.table);
+  coolingFire.step(60, cooling.table);
+  const cool = cooling.advisory(coolingFire);
+  check('and ground alight with no flame standing is told as ground you can walk up to',
+    cool.lines.join(' ').includes('burning out') && /mop/.test(cool.brief)
+      && cool.brief.includes(`${coolingFire.tally().alight}`), cool.brief);
+
+  check('no band sentence disagrees with its own noun',
+    [waitLine, struckAdvice.brief, night.brief, hot.brief, cool.brief]
+      .every((line) => disagrees(line) === null),
+    `${hot.brief} | ${cool.brief}`);
 }
 
 console.log('');

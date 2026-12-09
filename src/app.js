@@ -751,6 +751,17 @@ export function boot() {
     // and tapping it did nothing at all: `cycleMornings` refused below two. Same rule, one place.
     const walk = over ? walkableMornings(world) : [];
     el('mornings').hidden = walk.length === 0;
+    // The band is the same hour's news at the length a sideways glass can hold. It stands down
+    // when the season closes -- `advice.brief` is empty then, which is how the plate keeps the
+    // edge to itself -- and the stylesheet decides whether it paints at all.
+    const band = el('hour-band');
+    const shown = `${advice.tone}\u0000${advice.brief}`;
+    if (band.dataset.shown !== shown) {
+      band.dataset.shown = shown;
+      band.textContent = advice.brief;
+      band.className = `hourband ${advice.tone === 'calm' ? '' : advice.tone}`;
+      band.hidden = advice.brief === '';
+    }
     // The frame carries the same fact, because the note card has to know to step above the
     // verdict while it is up -- and both are decided here, so the two cannot disagree about
     // whether the season is closed.
