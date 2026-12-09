@@ -3,6 +3,8 @@
  *
  *   node tools/capture-docs.mjs        # docs/page.jpg, shot-phone.jpg, shot-landscape.jpg,
                                       # docs/answer.jpg, docs/try.jpg, thumb.png
+ *   CAPTURE_ONLY=landscape node tools/capture-docs.mjs   # one figure, so the other nine
+                                      # keep the bytes they were committed with
  *
  * Two figures are the map alone, captured by asking for the canvas element rather than the
  * page, so they are the map and nothing else: `docs/thumb.png`, the picture this repository
@@ -144,7 +146,14 @@ const FIGURES = [
 const browser = await engine.launch({
   args: engineName === 'chromium' ? ['--no-sandbox', '--disable-dev-shm-usage', '--use-gl=swiftshader'] : [],
 });
-for (const figure of FIGURES) {
+// `CAPTURE_ONLY` is a substring of one figure's path. Every figure costs a fresh page, a run
+// of the afternoon and a re-encode, and a JPEG re-encode moves bytes even when the frame it
+// paints is the frame already committed -- so refreshing one figure after one layout change
+// should not put nine untouched pictures in the diff. The whole list stays the default.
+const only = process.env.CAPTURE_ONLY ?? '';
+const picked = only === '' ? FIGURES : FIGURES.filter((f) => f.file.includes(only));
+if (picked.length === 0) throw new Error(`CAPTURE_ONLY="${only}" matches no figure`);
+for (const figure of picked) {
   const context = await browser.newContext({
     viewport: { width: figure.width, height: figure.height },
     deviceScaleFactor: figure.dpr,
