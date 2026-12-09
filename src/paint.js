@@ -1781,6 +1781,10 @@ export class Painter {
     } else {
       this.#reviewFront(review, px, py, cell);
     }
+    // Both boxes the card and the plate have to dodge are written by the pass that draws the
+    // thing inside them, so both start empty every frame: a box left over from the frame before
+    // is a fact about a map that has since moved.
+    this.fireBox = null;
     if (game) this.#houses(game, px, py, cell);
     if (review === null) this.#findable(fire, px, py, cell);
     this.#sitePlate();
@@ -2364,7 +2368,7 @@ export class Painter {
       {
         const w = Math.max(ctx.measureText(house.name).width, size) + 6 * this.dpr;
         this.placeBoxes.push({ i: house.i, x: (cx - w / 2) / this.dpr, y: (cy - size) / this.dpr,
-          width: w / this.dpr, height: size * 2.6 });
+          width: w / this.dpr, height: (size * 2.6) / this.dpr });
       }
 
       if (house.threat) {
@@ -2476,6 +2480,11 @@ export class Painter {
     ctx.strokeText(label, lx, ty);
     ctx.fillStyle = cool ? 'rgba(255,226,180,0.97)' : 'rgba(241,231,214,0.9)';
     ctx.fillText(label, lx, ty);
+    // Where those words sit, in CSS pixels, for the one thing on the map that chooses a corner:
+    // a sentence about the fire must not stand on the only words saying where the fire is. The
+    // line box is the font size the line was drawn at, and CSS pixels do not scale with density.
+    this.fireBox = { x: (lx - halfWidth) / this.dpr, y: ty / this.dpr,
+      width: (halfWidth * 2) / this.dpr, height: 11 * 1.2 };
     ctx.restore();
   }
 

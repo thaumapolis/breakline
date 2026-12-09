@@ -919,8 +919,8 @@ export function boot() {
   }
 
   /**
-   * How much of the country a card would sit on: chalk you are aiming at counts double, a
-   * place's name once, the whole of the burning front three.
+   * How much of the country a card would sit on: chalk you are aiming at counts double, a word
+   * the map painted once -- a place's name or the fire's own label -- the front three.
    *
    *  Measured on a phone held upright, where the valley is about 250 px tall and a two-line card
    *  is a third of it: with nothing chalked the card went to the bottom edge and put itself over
@@ -937,7 +937,7 @@ export function boot() {
    *  a place is and the front tells you where the fire is.
    */
   function underCard(card) {
-    return 2 * chalkUnderCard(card) + placesUnderCard(card) + 3 * frontUnderCard(card);
+    return 2 * chalkUnderCard(card) + mapTextUnderCard(card) + 3 * frontUnderCard(card);
   }
 
   /**
@@ -967,13 +967,19 @@ export function boot() {
     return under / lit.length;
   }
 
-  function placesUnderCard(card) {
+  function mapTextUnderCard(card) {
     if (card.hidden) return 0;
     const scene = card.parentElement.getBoundingClientRect();
     const box = card.getBoundingClientRect();
     const canvas = painter.canvas.getBoundingClientRect();
+    const boxes = [...(painter.placeBoxes ?? [])];
+    // The fire's label is a name too, and the card was measured standing on it: at 10:20 on a
+    // laptop the note took the bottom edge and covered `the fire -- small enough to put out`,
+    // leaving `out` outside on the right. The sentence was describing the fire from on top of
+    // the only words on the map that say where it is.
+    if (painter.fireBox !== null && painter.fireBox !== undefined) boxes.push(painter.fireBox);
     let under = 0;
-    for (const p of painter.placeBoxes ?? []) {
+    for (const p of boxes) {
       const cx = canvas.left - scene.left + p.x + p.width / 2;
       const cy = canvas.top - scene.top + p.y + p.height / 2;
       if (cx >= box.left - scene.left && cx <= box.right - scene.left

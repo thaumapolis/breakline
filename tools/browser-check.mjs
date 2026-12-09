@@ -1513,24 +1513,38 @@ for (const frame of FRAMES) {
     b.lookAhead();
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
     const card = document.getElementById('note-card');
-    const scene = card.parentElement.getBoundingClientRect();
-    const canvas = document.getElementById('map').getBoundingClientRect();
-    const box = card.getBoundingClientRect();
-    const on = (p) => {
-      const cx = canvas.left - scene.left + p.x + p.width / 2;
-      const cy = canvas.top - scene.top + p.y + p.height / 2;
-      return cx >= box.left - scene.left && cx <= box.right - scene.left
-        && cy >= box.top - scene.top && cy <= box.bottom - scene.top;
+    const chosen = card.classList.contains('high');
+    // Both edges are counted, not just the one the page took, because on a map held sideways the
+    // cheapest edge still has a name under it and a check that only looked where the card went
+    // could not tell "chose the best of two" from "chose badly".
+    const at = (high) => {
+      card.classList.toggle('high', high);
+      card.style.top = '';
+      const scene = card.parentElement.getBoundingClientRect();
+      const canvas = document.getElementById('map').getBoundingClientRect();
+      const box = card.getBoundingClientRect();
+      const under = b.painter.placeBoxes.filter((p) => {
+        const cx = canvas.left - scene.left + p.x + p.width / 2;
+        const cy = canvas.top - scene.top + p.y + p.height / 2;
+        return cx >= box.left - scene.left && cx <= box.right - scene.left
+          && cy >= box.top - scene.top && cy <= box.bottom - scene.top;
+      }).length;
+      return { under, height: Math.round(box.height), map: Math.round(scene.height) };
     };
-    return { hidden: card.hidden, high: card.classList.contains('high'),
-      cardHeight: Math.round(box.height), mapHeight: Math.round(scene.height),
-      covered: b.painter.placeBoxes.filter(on).map((q) => Math.round(q.y)),
-      said: card.textContent.slice(0, 44) };
+    const low = at(false);
+    const high = at(true);
+    at(chosen);
+    return { hidden: card.hidden, chosen, low, high,
+      said: card.textContent.slice(0, 44),
+      boxes: (b.painter.placeBoxes ?? []).map((q) => [Math.round(q.x), Math.round(q.y),
+        Math.round(q.width), Math.round(q.height)]) };
   });
-  check(`${viewport.name}: the answer card does not stand on a place's name`,
-    !noteHome.hidden && noteHome.covered.length === 0,
-    `the ${noteHome.cardHeight} px card took the ${noteHome.high ? 'top' : 'bottom'} edge of a `
-    + `${noteHome.mapHeight} px map and covers ${noteHome.covered.length} of three names `
+  const took = noteHome.chosen ? noteHome.high : noteHome.low;
+  const other = noteHome.chosen ? noteHome.low : noteHome.high;
+  check(`${viewport.name}: the answer card takes the edge with the fewest names under it`,
+    !noteHome.hidden && took.under <= other.under && took.under <= 1,
+    `the ${took.height} px card of a ${took.map} px map covers ${took.under} of three names on `
+    + `the ${noteHome.chosen ? 'top' : 'bottom'} edge where the other covers ${other.under} `
     + `("${noteHome.said}...")`);
 
   // The third tool, driven the way a finger drives it: press the button, press the ground the
@@ -3337,6 +3351,70 @@ for (const frame of FRAMES) {
     `t pressed the pencil ${keyed.on} and took the saw's click ${keyed.inert}; a second press `
       + `let it go ${keyedOff}`);
   await tryCtx.close();
+}
+
+// Two claims about the words painted on the map, because both are read by the thing that chooses
+// where a card sits, and each was wrong in a way no picture of a desktop frame could show.
+//
+//  - `painter.placeBoxes` is the label pass writing down where it drew a place's name, in CSS
+//    pixels, for the card and the loupe to dodge. Its x, y and width were divided by the device
+//    pixel ratio and its height was not, so on a phone at 2.75 the box stood 2.75 times too tall
+//    and its centre fell 25 px under the name it claims to describe. The check is that the box the
+//    pass writes still contains the centre of the cell it was drawn from.
+//  - The fire's own label was never recorded at all, so at 10:20 on a laptop the note card took
+//    the bottom edge and sat on `the fire -- small enough to put out`, with only its last two
+//    letters left outside.
+{
+  for (const vp of VIEWPORTS) {
+    const boxCtx = await browser.newContext({
+      viewport: { width: vp.width, height: vp.height }, deviceScaleFactor: vp.dpr,
+      hasTouch: vp.touch, isMobile: vp.touch,
+    });
+    const boxPage = await boxCtx.newPage();
+    await boxPage.goto(pageUrl);
+    await boxPage.waitForFunction(() => window.breakline !== undefined, { timeout: 20000 });
+    const marks = await boxPage.evaluate(() => {
+      const b = window.breakline;
+      b.reset();
+      b.speed(0);
+      b.step(4800);
+      const card = document.getElementById('note-card');
+      const scene = card.parentElement.getBoundingClientRect();
+      const canvas = b.painter.canvas.getBoundingClientRect();
+      const to = (p) => ({ x: canvas.left - scene.left + p.x, y: canvas.top - scene.top + p.y,
+        width: p.width, height: p.height });
+      const centre = (p) => ({ cx: p.x + p.width / 2, cy: p.y + p.height / 2 });
+      const cellCentre = (i) => ({
+        cx: canvas.left - scene.left + b.painter.ox + ((i % b.world.cols) + 0.5) * b.painter.cellPx,
+        cy: canvas.top - scene.top + b.painter.oy
+          + (Math.floor(i / b.world.cols) + 0.5) * b.painter.cellPx,
+      });
+      const byCell = new Map(b.world.homesteads.map((h) => [h.i, cellCentre(h.i)]));
+      const boxes = (b.painter.placeBoxes ?? []).map((p) => ({ p, at: byCell.get(p.i) }));
+      const off = boxes.map(({ p, at }) => {
+        const c = centre(to(p));
+        return at === undefined ? 1e3 : Math.hypot(c.cx - at.cx, c.cy - at.cy);
+      });
+      const box = card.getBoundingClientRect();
+      const fire = b.painter.fireBox === null ? null : { ...to(b.painter.fireBox), ...centre(to(b.painter.fireBox)) };
+      const inCard = (p) => p !== null && p.cx >= box.left - scene.left && p.cx <= box.right - scene.left
+        && p.cy >= box.top - scene.top && p.cy <= box.bottom - scene.top;
+      return {
+        worstOff: off.length === 0 ? -1 : Math.max(...off),
+        namesUnder: (b.painter.placeBoxes ?? []).map(to).map(centre).filter(inCard).length,
+        fireUnder: inCard(fire),
+        fireBox: b.painter.fireBox === null ? null : to(b.painter.fireBox),
+      };
+    });
+    check(`${vp.name}: a place's box is where the map painted that place`,
+      marks.worstOff >= 0 && marks.worstOff < 12,
+      `the furthest place box sits ${marks.worstOff.toFixed(1)} px from its own cell centre`);
+    check(`${vp.name}: the note card does not sit on the words the map says`,
+      marks.namesUnder === 0 && !marks.fireUnder,
+      `${marks.namesUnder} place name box(es) and ${marks.fireUnder ? 'the fire label' : 'no fire label'}`
+        + ` under a card at ${JSON.stringify(marks.fireBox ?? 'no fire label on the map')}`);
+    await boxCtx.close();
+  }
 }
 
 // The first sentence the day says, on the screen. The model suite pins the words and recomputes
